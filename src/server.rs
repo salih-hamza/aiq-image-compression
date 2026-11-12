@@ -177,6 +177,11 @@ pub fn run(cfg: Config) -> Result<(), String> {
             match (method, path.as_str()) {
                 (Method::Get, "/") | (Method::Get, "/index.html") => Ok(Response::from_string(PAGE)
                     .with_header(Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap())),
+                (Method::Get, "/api/refs") => {
+                    let list: Vec<String> =
+                        reference_codecs().iter().map(|c| format!("{{\"id\":\"{}\",\"name\":\"{}\"}}", c.0, c.1)).collect();
+                    Ok(json_resp(format!("[{}]", list.join(",")), 200))
+                }
                 (Method::Get, "/samples") => {
                     let list: Vec<String> = SAMPLES.iter().map(|(n, _)| format!("\"{n}\"")).collect();
                     Ok(json_resp(format!("[{}]", list.join(",")), 200))
@@ -200,7 +205,8 @@ pub fn run(cfg: Config) -> Result<(), String> {
                     let q = query(&url);
                     let jq: u8 = q.get("q").and_then(|v| v.parse().ok()).unwrap_or(85).clamp(1, 100);
                     let mode = q.get("mode").cloned().unwrap_or_else(|| "same_quality".into());
-                    let (json, job) = compress(&body, jq, &mode, &strat, &cfg, next_id)?;
+                    let refc = q.get("ref").cloned().unwrap_or_else(|| "jpeg".into());
+                    let (json, job) = compress(&body, jq, &mode, &refc, &strat, &cfg, next_id)?;
                     jobs.push((next_id, job));
                     if jobs.len() > KEEP_JOBS {
                         jobs.remove(0);
@@ -272,14 +278,44 @@ fn read_body(req: &mut tiny_http::Request) -> Result<Vec<u8>, String> {
     Ok(body)
 }
 
+/// A reference codec the app compares AIQ against:
+/// (id, display name, download file name, mime type, name of the file the browser shows).
+pub type RefCodec = (&'static str, &'static str, &'static str, &'static str, &'static str);
+
+/// Reference codecs offered by this build (the public build compares with JPEG).
+pub fn reference_codecs() -> Vec<RefCodec> {
+    vec![("jpeg", "JPEG", "reference.jpg", "image/jpeg", "reference.jpg")]
+}
+
+struct RefOut {
+    file: Vec<u8>,
+    decoded: RgbImage,
+    ms: f64,
+}
+
+fn encode_reference(id: &str, img: &RgbImage, q: u8) -> Result<RefOut, String> {
+    match id {
+        "jpeg" => {
+            let t = Instant::now();
+            let file = crate::jpeg_encode(img, q)?;
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            let decoded = crate::jpeg_decode(&file)?;
+            Ok(RefOut { file, decoded, ms })
+        }
+        _ => Err(format!("unknown reference codec '{id}'")),
+    }
+}
+
 fn compress(
     body: &[u8],
     jq: u8,
     mode: &str,
+    refc: &str,
     strat: &Strategy,
     cfg: &Config,
     id: u64,
 ) -> Result<(String, Job), String> {
+    let codec = reference_codecs().into_iter().find(|c| c.0 == refc).ok_or(format!("unknown reference codec '{refc}'"))?;
     let t_all = Instant::now();
     let img = image::load_from_memory(body).map_err(|e| format!("cannot read image: {e}"))?.to_rgb8();
     if img.width() < 8 || img.height() < 8 || img.width() > 16384 || img.height() > 16384 {
@@ -288,11 +324,11 @@ fn compress(
     let orig_y = color::rgb_to_ycc(&img).y;
     let mp = (img.width() * img.height()) as f64 / 1e6;
 
-    // JPEG reference
-    let t = Instant::now();
-    let jb = crate::jpeg_encode(&img, jq)?;
-    let jpeg_ms = t.elapsed().as_secs_f64() * 1000.0;
-    let jdec = crate::jpeg_decode(&jb)?;
+    // reference (JPEG by default)
+    let RefOut { file: jb, decoded: jdec, ms: jpeg_ms } = encode_reference(codec.0, &img, jq)?;
+    if jdec.dimensions() != img.dimensions() {
+        return Err("reference codec returned a different image size".into());
+    }
     let jssim = color::ssim(&orig_y, &color::rgb_to_ycc(&jdec).y);
     let jpsnr = color::psnr(color::rgb_mse(&img, &jdec));
 
@@ -366,7 +402,12 @@ fn compress(
 
     let mut files: HashMap<&'static str, (Vec<u8>, &'static str)> = HashMap::new();
     files.insert("original.png", (png_bytes(&img)?, "image/png"));
-    files.insert("jpeg.jpg", (jb.clone(), "image/jpeg"));
+    let (_, ref_name, ref_file, ref_mime, ref_view) = codec;
+    if ref_view != ref_file {
+        // the browser cannot show this format: also keep a PNG of the decoded reference
+        files.insert(ref_view, (png_bytes(&jdec)?, "image/png"));
+    }
+    files.insert(ref_file, (jb.clone(), ref_mime));
     files.insert("ai.png", (png_bytes(&arg)?, "image/png"));
     files.insert("ai.aiq", (ai.bytes.clone(), "application/octet-stream"));
     files.insert("map.png", (png_bytes(&mode_map(&img, &ai))?, "image/png"));
@@ -375,6 +416,7 @@ fn compress(
     let json = format!(
         concat!(
             "{{\"id\":{id},\"w\":{w},\"h\":{h},\"mp\":{mp:.2},\"upload_bytes\":{ub},\"mode\":\"{mode}\",",
+            "\"ref\":{{\"id\":\"{rid}\",\"name\":\"{rname}\",\"file\":\"{rfile}\",\"view\":\"{rview}\"}},",
             "\"jpeg\":{{\"q\":{jq},\"bytes\":{jbytes},\"ssim\":{jssim:.5},\"psnr\":{jpsnr:.3},\"ms\":{jms:.1}}},",
             "\"ai\":{{\"q\":{aq},\"bytes\":{abytes},\"ssim\":{assim:.5},\"psnr\":{apsnr:.3},\"ms\":{ams:.1},\"search_steps\":{steps}}},",
             "\"strengths\":[{strengths}],\"share\":[{share}],\"total_ms\":{tms:.0}}}"
@@ -385,6 +427,10 @@ fn compress(
         mp = mp,
         ub = body.len(),
         mode = if same_size { "same_size" } else { "same_quality" },
+        rid = codec.0,
+        rname = ref_name,
+        rfile = ref_file,
+        rview = ref_view,
         jq = jq,
         jbytes = jb.len(),
         jssim = jssim,

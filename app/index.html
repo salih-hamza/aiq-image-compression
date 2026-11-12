@@ -111,6 +111,7 @@
     </div>
     <div class="row">
       <div class="seg" id="mode"><button aria-pressed="true" data-m="same_quality" data-i18n="m_q" data-i18n-title="m_q_t" title="AIQ reaches the JPEG's quality with the smallest file">Same quality, smallest file</button><button data-m="same_size" data-i18n="m_s" data-i18n-title="m_s_t" title="AIQ gives the best quality at the JPEG's file size">Same size, best quality</button></div>
+      <span id="refbox" style="display:none;align-items:center;gap:8px"><span class="note" data-i18n="cmp_with">Compare with:</span><span class="seg" id="refsel"></span></span>
       <span class="note" data-i18n="auto_note">While a photo is loaded, changing the quality or the mode re-runs it immediately.</span>
     </div>
     <div class="busy" id="busy"><div class="spin"></div><span id="busyText"></span></div>
@@ -169,6 +170,7 @@
     v_orig: 'Orijinal ↔ AI', v_map: 'AI\'nın kararları', drag_note: 'Ayırıcıyı sürükle · 2× fotoğrafı 2 parçaya, 4× 4 parçaya böler: yakından bakmak istediğin parçayı seç',
     aiq_file: 'AIQ dosyası', hist_h: 'Bu oturumdaki sonuçlar',
     samples_t: 'Elinde fotoğraf yok mu? Bunlardan birini dene:',
+    cmp_with: 'Karşılaştır:',
   };
   const EN = {}, ENT = {};
   document.querySelectorAll('[data-i18n]').forEach(e => { if (!(e.dataset.i18n in EN)) EN[e.dataset.i18n] = e.innerHTML; });
@@ -257,7 +259,19 @@
   // A dropped photo is kept; any change of quality or mode re-runs it right away with the
   // current setting (no cache). If a run is in progress, the latest setting runs next.
   let running = false, again = false, fileSeq = 0;
-  const key = () => `${$('#level').value}|${mode}`;
+  // reference codec to compare against; the server lists what this build offers (JPEG at least)
+  let refc = 'jpeg';
+  const key = () => `${$('#level').value}|${mode}|${refc}`;
+  const rn = r => (r && r.ref && r.ref.name) || 'JPEG';
+  fetch('/api/refs').then(r => r.ok ? r.json() : []).then(list => {
+    if (list.length < 2) return;
+    $('#refbox').style.display = 'inline-flex';
+    $('#refsel').innerHTML = list.map(c => `<button data-r="${c.id}" aria-pressed="${c.id === refc}">${c.name}</button>`).join('');
+    document.querySelectorAll('#refsel button').forEach(b => b.onclick = () => {
+      document.querySelectorAll('#refsel button').forEach(x => x.setAttribute('aria-pressed', x === b));
+      refc = b.dataset.r; run();
+    });
+  }).catch(() => {});
 
   function handle(f) {
     if (f.name.toLowerCase().endsWith('.aiq')) return openAiq(f);
@@ -270,19 +284,20 @@
     if (!lastFile) return;
     if (running) { again = true; return; }       // run the latest setting when the current one ends
     running = true;
-    const seq = fileSeq, f = lastFile, q = $('#level').value, m = mode;
+    const seq = fileSeq, f = lastFile, q = $('#level').value, m = mode, rc = refc;
     const ms = m === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite');
-    busy(true, L(`Compressing (quality ${pctS(q)}, ${ms}: JPEG + AI search)… large photos can take 10–30 seconds ·`,
-                 `Sıkıştırılıyor (kalite ${pctS(q)}, ${ms}: JPEG + AI arıyor)… büyük fotoğraflarda 10–30 saniye sürebilir ·`));
+    const rname = (document.querySelector(`#refsel button[data-r="${rc}"]`) || {}).textContent || 'JPEG';
+    busy(true, L(`Compressing (quality ${pctS(q)}, ${ms}: ${rname} + AI search)… large photos can take 10–30 seconds ·`,
+                 `Sıkıştırılıyor (kalite ${pctS(q)}, ${ms}: ${rname} + AI arıyor)… büyük fotoğraflarda 10–30 saniye sürebilir ·`));
     try {
-      const r = await fetch(`/api/compress?q=${q}&mode=${m}`, { method: 'POST', body: f });
+      const r = await fetch(`/api/compress?q=${q}&mode=${m}&ref=${encodeURIComponent(rc)}`, { method: 'POST', body: f });
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || r.statusText);
       if (seq === fileSeq) {
         const out = { ...j, name: f.name };
         history.unshift(out);
         // show it only if the user still has this setting selected
-        if (key() === `${q}|${m}`) { res = out; render(true); }
+        if (key() === `${q}|${m}|${rc}`) { res = out; render(true); }
       }
     } catch (e) { $('#err').textContent = L('Error: ', 'Hata: ') + e.message; }
     finally {
@@ -323,14 +338,15 @@
     $('#stats').innerHTML = `
       <div class="card stat"><div class="h">${L('Original', 'Orijinal')}${ext ? ' · ' + ext : ''}</div><div class="big">${KB(j.upload_bytes)}</div>
         <div class="d">${j.w}×${j.h} · ${num(j.mp, 1)} ${L('megapixels', 'megapiksel')} · ${L('uncompressed', 'sıkıştırılmamış')} ${KB(raw)}</div>${ratioBar(j.upload_bytes, maxB)}</div>
-      <div class="card stat"><div class="h">JPEG · ${L('quality', 'kalite')} ${pctS(J.q)}</div><div class="big">${KB(J.bytes)}</div>
+      <div class="card stat"><div class="h">${rn(j)} · ${L('quality', 'kalite')} ${pctS(J.q)}</div><div class="big">${KB(J.bytes)}</div>
         <div class="d">SSIM ${num(J.ssim, 4)} · PSNR ${num(J.psnr, 2)} dB · ${num(J.ms)} ms</div>${ratioBar(J.bytes, maxB)}</div>
       <div class="card stat"><div class="h">AI (${modeTxt})</div>
         <div class="big">${KB(A.bytes)} <span class="${saving > 0.5 ? 'win' : saving < -0.5 ? 'lose' : ''}" style="font-size:18px">${saving >= 0 ? '−' : '+'}${pctS(Math.abs(saving))}</span></div>
-        <div class="d">SSIM ${num(A.ssim, 4)} (${sign(dS, 4)}) · PSNR ${num(A.psnr, 2)} dB (${sign(dP, 2)}) · ${num(A.ms)} ms</div>${ratioBar(A.bytes, maxB)}</div>`;
+        <div class="d">SSIM ${num(A.ssim, 4)} (${sign(dS, 4)}) · PSNR ${num(A.psnr, 2)} dB (${sign(dP, 2)}) · ${num(A.ms)} ms</div>${ratioBar(A.bytes, maxB)}
+        ${j.mode === 'same_size' && A.bytes < 0.95 * J.bytes ? `<div class="d" style="margin-top:6px">${L(`Note: even AIQ's highest quality setting is smaller than this ${rn(j)} file, so "same size" could not be reached.`, `Not: AIQ'nun en yüksek kalite ayarı bile bu ${rn(j)} dosyasından küçük, bu yüzden "aynı boyut"a ulaşılamadı.`)}</div>` : ''}</div>`;
     $('#downloads').innerHTML = `
       <a class="btn" href="/r/${j.id}/ai.aiq?download">${L('Download the AIQ file', 'AIQ dosyasını indir')} (${KB(A.bytes)})</a>
-      <a class="btn" href="/r/${j.id}/jpeg.jpg?download">${L('Download the JPEG', 'JPEG\'i indir')} (${KB(J.bytes)})</a>
+      <a class="btn" href="/r/${j.id}/${j.ref ? j.ref.file : 'reference.jpg'}?download">${L(`Download the ${rn(j)}`, `${rn(j)} dosyasını indir`)} (${KB(J.bytes)})</a>
       <a class="btn" href="/r/${j.id}/ai.png?download">${L('Download the AI result as PNG', 'AI sonucunu PNG olarak indir')}</a>
       <span class="note">${L(`Total time ${num(j.total_ms / 1000, 1)} s (${j.ai.search_steps} tries to find the best AI setting)`, `Toplam süre ${num(j.total_ms / 1000, 1)} s (AI için ${j.ai.search_steps} deneme ile en iyi ayar arandı)`)}</span>`;
     const shades = ['#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#2a78d6', '#1c5cab', '#104281', '#0d366b'];
@@ -345,13 +361,14 @@
     if (!res) return;
     const id = res.id;
     const pairs = {
-      jpeg: [[`/r/${id}/jpeg.jpg`, `JPEG q${res.jpeg.q} · ${KB(res.jpeg.bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
+      jpeg: [[`/r/${id}/${res.ref ? res.ref.view : 'reference.jpg'}`, `${rn(res)} q${res.jpeg.q} · ${KB(res.jpeg.bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
       orig: [[`/r/${id}/original.png`, `${L('Original', 'Orijinal')} · ${KB(res.upload_bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
       map: [[`/r/${id}/ai.png`, 'AI'], [`/r/${id}/map.png`, L('Strength chosen by the AI', 'AI\'nın seçtiği güç')]],
     }[view];
     $('#imgA').src = pairs[0][0]; $('#imgB').src = pairs[1][0];
     $('#tagA').textContent = pairs[0][1]; $('#tagB').textContent = pairs[1][1];
     $('#mapLegend').style.display = view === 'map' ? 'block' : 'none';
+    const vb = document.querySelector('#view button[data-v="jpeg"]'); if (vb) vb.textContent = `${rn(res)} ↔ AI`;
     setSplit(split);
   }
   function setSplit(p) { split = Math.max(0, Math.min(100, p)); $('#topLayer').style.clipPath = `inset(0 0 0 ${split}%)`; $('#vbar').style.left = split + '%'; $('#vknob').style.left = split + '%'; }
@@ -390,8 +407,8 @@
 
   function renderHistory() {
     $('#histBox').style.display = history.length ? 'block' : 'none';
-    $('#hist').innerHTML = `<table><tr><th>${L('File', 'Dosya')}</th><th>${L('Quality', 'Kalite')}</th><th>${L('Mode', 'Mod')}</th><th class="n">JPEG</th><th class="n">AI</th><th class="n">${L('Difference', 'Fark')}</th><th class="n">SSIM JPEG / AI</th></tr>` +
-      history.map(h => `<tr><td>${h.name}</td><td>${pctS(h.jpeg.q)}</td><td>${h.mode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite')}</td><td class="n">${KB(h.jpeg.bytes)}</td><td class="n">${KB(h.ai.bytes)}</td><td class="n">${pctS((1 - h.ai.bytes / h.jpeg.bytes) * 100)}</td><td class="n">${num(h.jpeg.ssim, 4)} / ${num(h.ai.ssim, 4)}</td></tr>`).join('') + '</table>';
+    $('#hist').innerHTML = `<table><tr><th>${L('File', 'Dosya')}</th><th>${L('Quality', 'Kalite')}</th><th>${L('Mode', 'Mod')}</th><th>${L('Compared with', 'Karşılaştırılan')}</th><th class="n">${L('Reference', 'Referans')}</th><th class="n">AI</th><th class="n">${L('Difference', 'Fark')}</th><th class="n">SSIM ${L('ref', 'ref')} / AI</th></tr>` +
+      history.map(h => `<tr><td>${h.name}</td><td>${pctS(h.jpeg.q)}</td><td>${h.mode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite')}</td><td>${rn(h)}</td><td class="n">${KB(h.jpeg.bytes)}</td><td class="n">${KB(h.ai.bytes)}</td><td class="n">${pctS((1 - h.ai.bytes / h.jpeg.bytes) * 100)}</td><td class="n">${num(h.jpeg.ssim, 4)} / ${num(h.ai.ssim, 4)}</td></tr>`).join('') + '</table>';
   }
   setSplit(50);
 })();
