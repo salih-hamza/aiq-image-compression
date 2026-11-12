@@ -10,7 +10,10 @@
 //! (Klein-Silverstein-Carney 1992, Watson DCTune 1997, Ahumada-Watson-Peterson 1993,
 //! Peterson-Ahumada-Watson 1993).
 
-pub const MAX_MODES: usize = 8;
+/// Most modes a table set may have (16 since 2026-11-13; files with <= 8 modes are coded
+/// exactly as before). The released model and its data files still use 8 (see
+/// `select::MODEL_MODES`, `dataset::DATA_MODES`).
+pub const MAX_MODES: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PlaneKind {

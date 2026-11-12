@@ -3,8 +3,12 @@
 //! Record (little endian): f[64] f32 | kind q left above label n pad pad (u8) |
 //! regret[8] f32 | mean f32 | global f32
 
-use crate::quant::MAX_MODES;
 use std::io::{self, Read, Write};
+
+/// Table-set size the record format holds (the v3 data files: 8). Kept separate from
+/// `quant::MAX_MODES` so the existing files stay readable.
+pub const DATA_MODES: usize = 8;
+const MAX_MODES: usize = DATA_MODES;
 
 pub const REC: usize = 64 * 4 + 8 + MAX_MODES * 4 + 4 + 4;
 

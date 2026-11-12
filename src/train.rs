@@ -92,7 +92,7 @@ fn load_streaming(data: &str, max: usize) -> Result<(Split, Vec<Sample>, usize),
     let cap = total_train / keep_every + files.len();
     let mut split = Split {
         x: Vec::with_capacity(cap * NIN),
-        regret: Vec::with_capacity(cap * crate::quant::MAX_MODES),
+        regret: Vec::with_capacity(cap * crate::dataset::DATA_MODES),
         label: Vec::with_capacity(cap),
         n: 0,
     };
@@ -252,6 +252,9 @@ pub fn run_chunked(data: &str, out: &str, cfg: &TrainConfig) -> Result<(), Strin
         }
     }
     let total: usize = chunks.iter().map(|c| c.2).sum();
+    if total == 0 {
+        return Err("no training records".into());
+    }
     let dev = if cfg.gpu {
         println!("backend: GPU (wgpu), chunked training over all records");
         Device::wgpu(DeviceKind::DefaultDevice).autodiff()
@@ -281,8 +284,13 @@ pub fn run_chunked(data: &str, out: &str, cfg: &TrainConfig) -> Result<(), Strin
     // only ever holds one chunk while it is being converted.
     let tu = Instant::now();
     let mut gpu: Vec<(Tensor<2>, Tensor<2>, Tensor<1, Int>, usize)> = Vec::with_capacity(chunks.len());
+    // ~300k training records kept on the CPU: their regret next to the validation regret
+    // shows whether the model starts to memorise (train keeps falling, val does not)
+    let probe_step = (total / 300_000).max(1);
+    let mut probe: Vec<Sample> = Vec::with_capacity(total / probe_step + chunks.len());
     for (ci, &(fi, s, l)) in chunks.iter().enumerate() {
         let v = dataset::read_range(files[fi], s, l).map_err(|e| e.to_string())?;
+        probe.extend(v.iter().step_by(probe_step).cloned());
         let mut split = Split { x: Vec::with_capacity(l * NIN), regret: Vec::with_capacity(l * nm), label: Vec::with_capacity(l), n: 0 };
         for x in &v {
             split.push(x, nm);
@@ -346,12 +354,16 @@ pub fn run_chunked(data: &str, out: &str, cfg: &TrainConfig) -> Result<(), Strin
         }
         let mlp = to_mlp(&model);
         let (vr, va) = select::evaluate(&val, |s| mlp.pick(&select::sample_input(s)));
+        let (tr, ta) = select::evaluate(&probe, |s| mlp.pick(&select::sample_input(s)));
         println!(
-            "epoch {:>2}: loss {:.4}  val regret {:.3} bits/block  val agree {:.1}%  lr {:.5}  {:.1}s",
+            "epoch {:>2}: loss {:.4}  train regret {:.3} ({:.1}%)  val regret {:.3} bits/block  val agree {:.1}%  gap {:+.3}  lr {:.5}  {:.1}s",
             epoch + 1,
             loss_sum / nl.max(1) as f64,
+            tr,
+            ta * 100.0,
             vr,
             va * 100.0,
+            vr - tr,
             lr,
             t.elapsed().as_secs_f64()
         );

@@ -171,13 +171,22 @@ fn parse_strategy_set(s: &str, default: &quant::TableSet) -> Result<(Strategy, q
 fn parse_strategy(s: &str) -> Result<Strategy, String> {
     if let Some(m) = s.strip_prefix("fixed") {
         let m: usize = m.parse().map_err(|_| format!("bad mode {s}"))?;
-        if m >= quant::MAX_MODES {
-            return Err(format!("mode {m} out of range"));
+        // the file header has 3 bits for a fixed mode
+        if m >= 8 {
+            return Err(format!("mode {m} out of range (fixed modes 0..7)"));
         }
         return Ok(Strategy::Fixed(m));
     }
-    if s == "oracle" {
-        return Ok(Strategy::Oracle);
+    // oracle, oracle2 (two passes, neighbour-aware), oracleb (edge-aware SSIM), oracle2b (both)
+    if let Some(rest) = s.strip_prefix("oracle") {
+        let opts = match rest {
+            "" => select::OracleOpts::default(),
+            "2" => select::OracleOpts { two_pass: true, boundary: false },
+            "b" => select::OracleOpts { two_pass: false, boundary: true },
+            "2b" => select::OracleOpts { two_pass: true, boundary: true },
+            _ => return Err(format!("unknown mode '{s}' (oracle, oracle2, oracleb, oracle2b)")),
+        };
+        return Ok(Strategy::Oracle(opts));
     }
     if let Some(p) = s.strip_prefix("rule=") {
         return Ok(Strategy::Rule(Rule::load(p)?));
@@ -909,17 +918,26 @@ fn cmd_gen_data(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
     let rate: f32 = get(o, "sample", 0.02f32)?;
     let limit: usize = get(o, "limit", usize::MAX)?;
     let set = table_set(o)?;
+    if set.n() > dataset::DATA_MODES {
+        return Err(format!("the data format holds at most {} modes", dataset::DATA_MODES));
+    }
+    // --teacher oracle|oracle2|oracleb|oracle2b (default: the original oracle)
+    let teacher = o.get("teacher").map(String::as_str).unwrap_or("oracle");
+    let strat = parse_strategy(teacher)?;
+    if !matches!(strat, Strategy::Oracle(_)) {
+        return Err("--teacher must be an oracle variant".into());
+    }
     let files = list_images(dir, limit)?;
     println!(
-        "gen-data: {} images, q = {:?}, sample rate {rate}, k = {k}, metric = {met:?}, tables = {}",
+        "gen-data: {} images, q = {:?}, sample rate {rate}, k = {k}, metric = {met:?}, tables = {}, teacher = {}",
         files.len(),
         qs,
-        set.describe()
+        set.describe(),
+        strat.name()
     );
     let mut w = std::io::BufWriter::new(std::fs::File::create(out).map_err(|e| e.to_string())?);
     let t = Instant::now();
     let (mut total, mut labels) = (0usize, [0usize; quant::MAX_MODES]);
-    let strat = Strategy::Oracle;
     for (ci, chunk) in files.chunks(32).enumerate() {
         let parts: Vec<Result<Vec<dataset::Sample>, String>> = chunk
             .par_iter()

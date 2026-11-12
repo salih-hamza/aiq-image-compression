@@ -10,7 +10,7 @@
 //! table set: n u8, then n x (base table id u8, strength f32).
 
 use crate::color::{self, Plane};
-use crate::dataset::Sample;
+use crate::dataset::{Sample, DATA_MODES};
 use crate::dct::{dct, ZIGZAG};
 use crate::quant::{tables, PlaneKind, TableSet, Tables, MAX_MODES};
 use crate::rc::{CostEst, Coder, Decoder, Encoder, PROB_INIT};
@@ -24,8 +24,8 @@ const NONE: usize = MAX_MODES;
 
 // ---------------------------------------------------------------- contexts
 pub struct Ctx {
-    /// mode tree (7 nodes) per (left, above) neighbour state
-    mode: [[u16; 7]; (MAX_MODES + 1) * (MAX_MODES + 1)],
+    /// mode tree (up to 15 nodes = 4 levels) per (left, above) neighbour state
+    mode: [[u16; 15]; (MAX_MODES + 1) * (MAX_MODES + 1)],
     dc_nz: [u16; MAX_MODES],
     dc_eg: [[u16; 16]; MAX_MODES],
     last: [[u16; 64]; MAX_MODES],
@@ -37,7 +37,7 @@ pub struct Ctx {
 impl Ctx {
     pub fn new() -> Box<Self> {
         Box::new(Ctx {
-            mode: [[PROB_INIT; 7]; (MAX_MODES + 1) * (MAX_MODES + 1)],
+            mode: [[PROB_INIT; 15]; (MAX_MODES + 1) * (MAX_MODES + 1)],
             dc_nz: [PROB_INIT; MAX_MODES],
             dc_eg: [[PROB_INIT; 16]; MAX_MODES],
             last: [[PROB_INIT; 64]; MAX_MODES],
@@ -55,7 +55,8 @@ pub fn mode_bits(n: usize) -> u32 {
         0 | 1 => 0,
         2 => 1,
         3 | 4 => 2,
-        _ => 3,
+        5..=8 => 3,
+        _ => 4,
     }
 }
 
@@ -111,7 +112,7 @@ fn code_tree6<C: Coder>(c: &mut C, ctx: &mut [u16; 64], v: u32) -> u32 {
 }
 
 /// Binary tree with `nb` levels; contexts are the tree nodes (1..2^nb-1).
-fn code_mode<C: Coder>(c: &mut C, ctx: &mut [u16; 7], nb: u32, m: usize) -> usize {
+fn code_mode<C: Coder>(c: &mut C, ctx: &mut [u16; 15], nb: u32, m: usize) -> usize {
     let mut node = 1usize;
     for i in (0..nb).rev() {
         let b = c.bit(&mut ctx[node - 1], ((m >> i) & 1) as u32);
@@ -256,6 +257,23 @@ fn block_ssim(a: &[f32; 64], b: &[f32; 64]) -> f32 {
     ((2.0 * ma * mb + C1) * (2.0 * cov + C2)) / ((ma * ma + mb * mb + C1) * (va + vb + C2))
 }
 
+/// SSIM of the 8x8 window that starts (dx, dy) pixels left of / above the block at
+/// (x0, y0): its pixels inside the block come from the candidate `px`, the others from
+/// the already reconstructed left / upper neighbours (oracleb: sees blocking at edges).
+fn edge_window_ssim(p: &Plane, recon: &Plane, px: &[f32; 64], x0: usize, y0: usize, dx: usize, dy: usize) -> f32 {
+    let (wx, wy) = (x0 - dx, y0 - dy);
+    let mut a = [0f32; 64];
+    let mut b = [0f32; 64];
+    for j in 0..8 {
+        for i in 0..8 {
+            let (x, y) = (wx + i, wy + j);
+            a[j * 8 + i] = p.at(x, y) - 128.0;
+            b[j * 8 + i] = if x >= x0 && y >= y0 { px[(y - y0) * 8 + (x - x0)] } else { recon.d[y * recon.w + x] - 128.0 };
+        }
+    }
+    block_ssim(&a, &b)
+}
+
 /// Scale that turns (1 - SSIM) into SSE-like units for the whole plane:
 /// 64 * (2 * mean block variance + C2). For a block of average variance (1-SSIM)*norm ~ SSE,
 /// so the same lambda range works for both metrics.
@@ -323,6 +341,19 @@ fn hash01(seed: u64, i: u64) -> f32 {
 }
 
 pub fn encode_plane(p: &Plane, kind: PlaneKind, prm: &EncodeParams) -> PlaneOut {
+    if let Strategy::Oracle(o) = prm.strategy {
+        if o.two_pass && prm.set.n() > 1 {
+            // pass 1 only provides the neighbours' modes for pass 2 (no samples from it)
+            let first = encode_pass(p, kind, &EncodeParams { sample_rate: 0.0, ..*prm }, None);
+            return encode_pass(p, kind, prm, Some(&first.modes));
+        }
+    }
+    encode_pass(p, kind, prm, None)
+}
+
+/// One encoding pass. `prior` = every block's mode from an earlier pass (oracle2): the
+/// oracle then also counts the bits its choice costs the right and lower neighbours.
+fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u8]>) -> PlaneOut {
     let t: Tables = tables(prm.set, kind, prm.q, prm.k_lambda);
     let n = prm.set.n();
     let nb = mode_bits(n);
@@ -339,7 +370,8 @@ pub fn encode_plane(p: &Plane, kind: PlaneKind, prm: &EncodeParams) -> PlaneOut 
     let use_ssim = prm.metric == Metric::Ssim && kind == PlaneKind::Luma;
     // The oracle needs `norm` for the distortion; the model needs it as an input, because the
     // oracle's trade-off depends on this image-wide texture level (one cheap pass).
-    let norm = if use_ssim && matches!(prm.strategy, Strategy::Oracle | Strategy::Model(_)) {
+    let boundary = use_ssim && matches!(prm.strategy, Strategy::Oracle(o) if o.boundary);
+    let norm = if use_ssim && matches!(prm.strategy, Strategy::Oracle(_) | Strategy::Model(_)) {
         ssim_norm(p, bw, bh)
     } else {
         0.0
@@ -366,7 +398,7 @@ pub fn encode_plane(p: &Plane, kind: PlaneKind, prm: &EncodeParams) -> PlaneOut 
                     let m = (*m).min(n - 1);
                     (m, quantize(&coef, &t.step[m], pred))
                 }
-                Strategy::Oracle => {
+                Strategy::Oracle(_) => {
                     let mut js = [0f32; MAX_MODES];
                     let mut best: Option<(usize, QBlock)> = None;
                     let mut best_j = f32::MAX;
@@ -379,11 +411,37 @@ pub fn encode_plane(p: &Plane, kind: PlaneKind, prm: &EncodeParams) -> PlaneOut 
                         let dist = if use_ssim {
                             // the expensive part: reconstruct the pixels for every candidate
                             let px = d.inverse(&qb.rec);
-                            (1.0 - block_ssim(&blk, &px)) * norm
+                            let mut loss = 1.0 - block_ssim(&blk, &px);
+                            if boundary {
+                                // + the windows across the left, top and top-left edges
+                                let mut cnt = 1.0;
+                                for (dx, dy) in [(4usize, 0usize), (0, 4), (4, 4)] {
+                                    if (dx == 0 || bx > 0) && (dy == 0 || by > 0) {
+                                        loss += 1.0 - edge_window_ssim(p, &recon, &px, bx * 8, by * 8, dx, dy);
+                                        cnt += 1.0;
+                                    }
+                                }
+                                loss /= cnt;
+                            }
+                            loss * norm
                         } else {
                             qb.dist
                         };
-                        let j = dist + t.lambda * est.bits;
+                        let mut j = dist + t.lambda * est.bits;
+                        if let Some(pm) = prior {
+                            // bits of the right and lower neighbours' modes (from pass 1),
+                            // which are coded with this block's mode as context
+                            let mut e2 = CostEst::new();
+                            if bx + 1 < bw {
+                                let above_r = (by > 0).then(|| modes[idx - bw + 1]);
+                                code_mode(&mut e2, &mut cx.mode[mode_ctx(Some(m as u8), above_r)], nb, pm[idx + 1] as usize);
+                            }
+                            if by + 1 < bh {
+                                let left_b = (bx > 0).then(|| pm[idx + bw - 1]);
+                                code_mode(&mut e2, &mut cx.mode[mode_ctx(left_b, Some(m as u8))], nb, pm[idx + bw] as usize);
+                            }
+                            j += t.lambda * e2.bits;
+                        }
                         js[m] = j;
                         if j < best_j {
                             best_j = j;
@@ -391,8 +449,8 @@ pub fn encode_plane(p: &Plane, kind: PlaneKind, prm: &EncodeParams) -> PlaneOut 
                         }
                     }
                     let (m, qb) = best.unwrap();
-                    if prm.sample_rate > 0.0 && hash01(prm.seed, idx as u64) < prm.sample_rate {
-                        let mut regret = [0f32; MAX_MODES];
+                    if prm.sample_rate > 0.0 && n <= DATA_MODES && hash01(prm.seed, idx as u64) < prm.sample_rate {
+                        let mut regret = [0f32; DATA_MODES];
                         for k in 0..n {
                             regret[k] = (js[k] - best_j) / t.lambda; // in bits
                         }

@@ -1,14 +1,31 @@
 //! Mode-selection strategies: fixed, oracle (RD search), a simple fitted rule, and a tiny MLP.
 
 use crate::dataset::Sample;
-use crate::quant::{PlaneKind, MAX_MODES};
+use crate::quant::PlaneKind;
 use std::fmt::Write as _;
+
+/// Table-set size the model input is laid out for (the released v3 model: 8).
+pub const MODEL_MODES: usize = 8;
+const MAX_MODES: usize = MODEL_MODES;
+
+/// Variants of the oracle ("teacher"), added 2026-11-13 to see whether a stronger teacher
+/// would be worth retraining the model on.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct OracleOpts {
+    /// Two passes: the second one also counts what a block's mode costs its right and
+    /// lower neighbours (their mode is coded with this block's mode as context; their
+    /// modes are taken from the first pass).
+    pub two_pass: bool,
+    /// SSIM also on the 8x8 windows that straddle the block's left / top / top-left
+    /// edges (closer to the full-image SSIM we report, and it sees blocking at edges).
+    pub boundary: bool,
+}
 
 pub enum Strategy {
     /// Same table for every block (classic JPEG-like baseline).
     Fixed(usize),
-    /// Try all 4 modes and keep the one with the lowest SSE + lambda*bits.
-    Oracle,
+    /// Try every mode and keep the one with the lowest distortion + lambda*bits.
+    Oracle(OracleOpts),
     /// Activity threshold rule fitted on the dataset.
     Rule(Rule),
     /// Small neural net trained to imitate the oracle.
@@ -22,7 +39,9 @@ impl Strategy {
     pub fn name(&self) -> String {
         match self {
             Strategy::Fixed(m) => format!("fixed{m}"),
-            Strategy::Oracle => "oracle".into(),
+            Strategy::Oracle(o) => {
+                format!("oracle{}{}", if o.two_pass { "2" } else { "" }, if o.boundary { "b" } else { "" })
+            }
             Strategy::Rule(_) => "rule".into(),
             Strategy::Model(_) => "model".into(),
         }
@@ -329,7 +348,7 @@ impl Mlp {
             }
             layers.push(Layer { nin, nout, w, b });
         }
-        if layers.first().map(|l| l.nin) != Some(NIN) || layers.last().map_or(true, |l| l.nout > MAX_MODES) {
+        if layers.first().map(|l| l.nin) != Some(NIN) || layers.last().map_or(true, |l| l.nout > MODEL_MODES) {
             return Err(format!("model must have {NIN} inputs and at most {MAX_MODES} outputs (old model? retrain)"));
         }
         if layers.iter().any(|l| l.nout > 128) {
