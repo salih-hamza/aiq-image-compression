@@ -107,7 +107,10 @@ pub fn rgb_mse(a: &RgbImage, b: &RgbImage) -> f64 {
 /// Mean SSIM (Wang et al. 2004: 11x11 Gaussian window, sigma 1.5) between an original
 /// plane and a (possibly padded) reconstruction clamped to 0..255.
 pub fn ssim(orig: &Plane, rec: &Plane) -> f64 {
-    let (w, h) = (orig.w, orig.h);
+    SsimRef::new(orig).ssim(rec)
+}
+
+fn ssim_kernel() -> [f32; 11] {
     let mut g = [0f32; 11];
     let mut s = 0.0;
     for (i, v) in g.iter_mut().enumerate() {
@@ -116,65 +119,99 @@ pub fn ssim(orig: &Plane, rec: &Plane) -> f64 {
         s += *v;
     }
     g.iter_mut().for_each(|v| *v /= s);
-    let n = w * h;
-    let mut maps = vec![vec![0f32; n]; 5];
-    for y in 0..h {
-        for x in 0..w {
-            let a = orig.d[y * w + x];
-            let b = rec.d[y * rec.w + x].clamp(0.0, 255.0);
-            let i = y * w + x;
-            maps[0][i] = a;
-            maps[1][i] = b;
-            maps[2][i] = a * a;
-            maps[3][i] = b * b;
-            maps[4][i] = a * b;
-        }
-    }
-    // separable blur with edge clamping; rows run in parallel (rayon), the per-pixel
-    // arithmetic is unchanged
+    g
+}
+
+/// Separable 11-tap blur with edge clamping; rows run in parallel (rayon).
+fn ssim_blur(m: &[f32], w: usize, h: usize, g: &[f32; 11]) -> Vec<f32> {
     use rayon::prelude::*;
-    let blur = |m: &Vec<f32>| -> Vec<f32> {
-        let mut t = vec![0f32; n];
-        t.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+    let n = w * h;
+    let mut t = vec![0f32; n];
+    t.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            let mut acc = 0.0;
+            for k in 0..11 {
+                let xx = (x as isize + k as isize - 5).clamp(0, w as isize - 1) as usize;
+                acc += g[k] * m[y * w + xx];
+            }
+            row[x] = acc;
+        }
+    });
+    let mut o = vec![0f32; n];
+    o.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            let mut acc = 0.0;
+            for k in 0..11 {
+                let yy = (y as isize + k as isize - 5).clamp(0, h as isize - 1) as usize;
+                acc += g[k] * t[yy * w + x];
+            }
+            row[x] = acc;
+        }
+    });
+    o
+}
+
+/// The original's half of the SSIM computation (its blurred mean and blurred square),
+/// done once and reused for every reconstruction it is compared with (e.g. the app's
+/// quality search). Gives exactly the same numbers as computing everything each time.
+pub struct SsimRef {
+    w: usize,
+    h: usize,
+    g: [f32; 11],
+    a: Vec<f32>,
+    mu_a: Vec<f32>,
+    saa: Vec<f32>,
+}
+
+impl SsimRef {
+    pub fn new(orig: &Plane) -> SsimRef {
+        let (w, h) = (orig.w, orig.h);
+        let g = ssim_kernel();
+        let a: Vec<f32> = orig.d[..w * h].to_vec();
+        let aa: Vec<f32> = a.iter().map(|v| v * v).collect();
+        let (mu_a, saa) = rayon::join(|| ssim_blur(&a, w, h, &g), || ssim_blur(&aa, w, h, &g));
+        SsimRef { w, h, g, a, mu_a, saa }
+    }
+
+    /// Mean SSIM of a (possibly padded) reconstruction clamped to 0..255.
+    pub fn ssim(&self, rec: &Plane) -> f64 {
+        use rayon::prelude::*;
+        let (w, h) = (self.w, self.h);
+        let n = w * h;
+        let mut bm = vec![0f32; n];
+        let mut bb = vec![0f32; n];
+        let mut ab = vec![0f32; n];
+        for y in 0..h {
             for x in 0..w {
-                let mut acc = 0.0;
-                for k in 0..11 {
-                    let xx = (x as isize + k as isize - 5).clamp(0, w as isize - 1) as usize;
-                    acc += g[k] * m[y * w + xx];
+                let i = y * w + x;
+                let a = self.a[i];
+                let b = rec.d[y * rec.w + x].clamp(0.0, 255.0);
+                bm[i] = b;
+                bb[i] = b * b;
+                ab[i] = a * b;
+            }
+        }
+        let g = &self.g;
+        let maps = [bm, bb, ab];
+        let blurred: Vec<Vec<f32>> = maps.par_iter().map(|m| ssim_blur(m, w, h, g)).collect();
+        let (mu_b, sbb, sab) = (&blurred[0], &blurred[1], &blurred[2]);
+        let (c1, c2) = (6.5025f64, 58.5225f64);
+        let row_sums: Vec<f64> = (0..h)
+            .into_par_iter()
+            .map(|y| {
+                let mut s = 0f64;
+                for i in y * w..(y + 1) * w {
+                    let (ma, mb) = (self.mu_a[i] as f64, mu_b[i] as f64);
+                    let va = self.saa[i] as f64 - ma * ma;
+                    let vb = sbb[i] as f64 - mb * mb;
+                    let cov = sab[i] as f64 - ma * mb;
+                    s += ((2.0 * ma * mb + c1) * (2.0 * cov + c2)) / ((ma * ma + mb * mb + c1) * (va + vb + c2));
                 }
-                row[x] = acc;
-            }
-        });
-        let mut o = vec![0f32; n];
-        o.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-            for x in 0..w {
-                let mut acc = 0.0;
-                for k in 0..11 {
-                    let yy = (y as isize + k as isize - 5).clamp(0, h as isize - 1) as usize;
-                    acc += g[k] * t[yy * w + x];
-                }
-                row[x] = acc;
-            }
-        });
-        o
-    };
-    let b: Vec<Vec<f32>> = maps.par_iter().map(blur).collect();
-    let (c1, c2) = (6.5025f64, 58.5225f64);
-    let row_sums: Vec<f64> = (0..h)
-        .into_par_iter()
-        .map(|y| {
-            let mut s = 0f64;
-            for i in y * w..(y + 1) * w {
-                let (ma, mb) = (b[0][i] as f64, b[1][i] as f64);
-                let va = b[2][i] as f64 - ma * ma;
-                let vb = b[3][i] as f64 - mb * mb;
-                let cov = b[4][i] as f64 - ma * mb;
-                s += ((2.0 * ma * mb + c1) * (2.0 * cov + c2)) / ((ma * ma + mb * mb + c1) * (va + vb + c2));
-            }
-            s
-        })
-        .collect();
-    row_sums.iter().sum::<f64>() / n as f64
+                s
+            })
+            .collect();
+        row_sums.iter().sum::<f64>() / n as f64
+    }
 }
 
 /// SSIM on a dB scale, so it can be used like PSNR in BD-rate.

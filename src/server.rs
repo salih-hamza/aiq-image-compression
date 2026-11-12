@@ -168,6 +168,8 @@ pub fn run(cfg: Config) -> Result<(), String> {
     }
     let mut jobs: Vec<(u64, Job)> = Vec::new();
     let mut next_id = 1u64;
+    // (photo+mode+reference hash, JPEG quality, AI quality found) of the last compression
+    let mut last_answer: Option<(u64, u8, u8)> = None;
 
     for mut req in server.incoming_requests() {
         let url = req.url().to_string();
@@ -206,7 +208,22 @@ pub fn run(cfg: Config) -> Result<(), String> {
                     let jq: u8 = q.get("q").and_then(|v| v.parse().ok()).unwrap_or(85).clamp(1, 100);
                     let mode = q.get("mode").cloned().unwrap_or_else(|| "same_quality".into());
                     let refc = q.get("ref").cloned().unwrap_or_else(|| "jpeg".into());
-                    let (json, job) = compress(&body, jq, &mode, &refc, &strat, &cfg, next_id)?;
+                    // same photo, same mode and reference as last time: start the search next
+                    // to the previous answer, shifted by the change of the JPEG quality
+                    let key = {
+                        use std::hash::{Hash, Hasher};
+                        let mut h = std::collections::hash_map::DefaultHasher::new();
+                        body.hash(&mut h);
+                        mode.hash(&mut h);
+                        refc.hash(&mut h);
+                        h.finish()
+                    };
+                    let guess = match last_answer {
+                        Some((k, pjq, paq)) if k == key => Some((paq as i32 + jq as i32 - pjq as i32).clamp(1, 100) as u8),
+                        _ => None,
+                    };
+                    let (json, job, aq) = compress(&body, jq, &mode, &refc, &strat, &cfg, next_id, guess)?;
+                    last_answer = Some((key, jq, aq));
                     jobs.push((next_id, job));
                     if jobs.len() > KEEP_JOBS {
                         jobs.remove(0);
@@ -306,6 +323,62 @@ fn encode_reference(id: &str, img: &RgbImage, q: u8) -> Result<RefOut, String> {
     }
 }
 
+/// Finds the smallest q in 1..=100 for which `probe(q).0` holds (`largest` = false: false
+/// below some q and true from there on), or the largest such q (`largest` = true: true up
+/// to some q), and returns it with its payload. Every round tries 3 qualities at once (in
+/// parallel: one encode keeps only ~3 of the CPU's threads busy), which cuts the range to
+/// a quarter, so ~4 rounds instead of the 7 steps of a binary search. With a guess (the
+/// answer for the same photo at the previous slider position) the first round tries the
+/// guess and its two neighbours, usually the only round needed. Same answer as a binary
+/// search whenever the test really is monotone in q. Also returns the number of tries.
+fn search_q<T: Send>(
+    largest: bool,
+    guess: Option<u8>,
+    probe: impl Fn(u8) -> (bool, T) + Sync,
+) -> (Option<(u8, T)>, usize) {
+    use rayon::prelude::*;
+    // work on t = position in "false ... false true ... true" order
+    let to_q = |t: i32| if largest { 101 - t } else { t } as u8;
+    let (mut lo, mut hi) = (1i32, 100i32);
+    let mut ans: Option<(i32, T)> = None;
+    let mut tries = 0usize;
+    let mut first = guess.map(|g| {
+        let t = if largest { 101 - g.clamp(1, 100) as i32 } else { g.clamp(1, 100) as i32 };
+        vec![t - 1, t, t + 1]
+    });
+    while lo <= hi {
+        let mut pts: Vec<i32> = match first.take() {
+            Some(p) => p,
+            None if hi - lo < 3 => (lo..=hi).collect(),
+            None => (1..=3).map(|i| lo + (hi - lo) * i / 4).collect(),
+        };
+        pts.retain(|t| (lo..=hi).contains(t));
+        pts.dedup();
+        if pts.is_empty() {
+            break;
+        }
+        tries += pts.len();
+        let mut res: Vec<(i32, bool, T)> = pts
+            .par_iter()
+            .map(|&t| {
+                let (ok, p) = probe(to_q(t));
+                (t, ok, p)
+            })
+            .collect();
+        // first passing point; everything below the last failing point is out
+        let fail_max = res.iter().filter(|r| !r.1).map(|r| r.0).max();
+        if let Some(i) = res.iter().position(|r| r.1) {
+            let (t, _, p) = res.swap_remove(i);
+            ans = Some((t, p));
+            hi = t - 1;
+        }
+        if let Some(f) = fail_max {
+            lo = f + 1;
+        }
+    }
+    (ans.map(|(t, p)| (to_q(t), p)), tries)
+}
+
 fn compress(
     body: &[u8],
     jq: u8,
@@ -314,84 +387,80 @@ fn compress(
     strat: &Strategy,
     cfg: &Config,
     id: u64,
-) -> Result<(String, Job), String> {
+    guess: Option<u8>,
+) -> Result<(String, Job, u8), String> {
     let codec = reference_codecs().into_iter().find(|c| c.0 == refc).ok_or(format!("unknown reference codec '{refc}'"))?;
     let t_all = Instant::now();
     let img = image::load_from_memory(body).map_err(|e| format!("cannot read image: {e}"))?.to_rgb8();
     if img.width() < 8 || img.height() < 8 || img.width() > 16384 || img.height() > 16384 {
         return Err("image must be between 8 and 16384 pixels per side".into());
     }
-    let orig_y = color::rgb_to_ycc(&img).y;
+    let t_load = t_all.elapsed().as_secs_f64() * 1000.0;
     let mp = (img.width() * img.height()) as f64 / 1e6;
+    let same_size = mode == "same_size";
 
-    // reference (JPEG by default)
-    let RefOut { file: jb, decoded: jdec, ms: jpeg_ms } = encode_reference(codec.0, &img, jq)?;
+    // reference (JPEG by default), and the original's half of SSIM (reused by every try)
+    let (refo, sref) = rayon::join(
+        || encode_reference(codec.0, &img, jq),
+        || color::SsimRef::new(&color::rgb_to_ycc(&img).y),
+    );
+    let RefOut { file: jb, decoded: jdec, ms: jpeg_ms } = refo?;
     if jdec.dimensions() != img.dimensions() {
         return Err("reference codec returned a different image size".into());
     }
-    let jssim = color::ssim(&orig_y, &color::rgb_to_ycc(&jdec).y);
+    let jssim = sref.ssim(&color::rgb_to_ycc(&jdec).y);
     let jpsnr = color::psnr(color::rgb_mse(&img, &jdec));
+    let t_ref = t_all.elapsed().as_secs_f64() * 1000.0 - t_load;
 
-    // AI: binary search on our quality knob
+    // AI: search on our quality knob. same_quality = smallest q that reaches the JPEG's
+    // SSIM; same_size = largest q that still fits in the JPEG's size.
     let enc = |q: u8| {
         encode_image(&img, &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1 })
     };
-    let same_size = mode == "same_size";
-    let (mut lo, mut hi) = (1u8, 100u8);
-    let mut best: Option<(u8, Encoded, f64)> = None;
-    let mut steps = 0;
-    while lo <= hi {
-        let mid = lo + (hi - lo) / 2;
-        let e = enc(mid);
-        steps += 1;
-        let ok = if same_size {
-            e.bytes.len() <= jb.len()
+    let (found, steps) = search_q(same_size, guess, |q| {
+        let t = Instant::now();
+        let e = enc(q);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let (ok, s) = if same_size {
+            (e.bytes.len() <= jb.len(), None)
         } else {
-            color::ssim(&orig_y, &e.planes[0]) >= jssim
+            let s = sref.ssim(&e.planes[0]);
+            (s >= jssim, Some(s))
         };
-        if same_size {
-            // largest q that still fits in the JPEG's size
-            if ok {
-                let s = color::ssim(&orig_y, &e.planes[0]);
-                best = Some((mid, e, s));
-                lo = mid + 1;
-            } else {
-                if mid == 1 {
-                    break;
-                }
-                hi = mid - 1;
-            }
-        } else if ok {
-            // smallest q that reaches the JPEG's quality
-            let s = color::ssim(&orig_y, &e.planes[0]);
-            best = Some((mid, e, s));
-            if mid == 1 {
-                break;
-            }
-            hi = mid - 1;
-        } else {
-            lo = mid + 1;
+        // failing tries are dropped right away (a 12 MP encode holds ~75 MB)
+        (ok, ok.then_some((e, s, ms)))
+    });
+    let (aq, ai, assim, ai_ms) = match found {
+        Some((q, Some((e, s, ms)))) => {
+            let s = s.unwrap_or_else(|| sref.ssim(&e.planes[0]));
+            (q, e, s, ms)
         }
-    }
-    let (aq, ai, assim) = match best {
-        Some(b) => b,
-        None => {
-            let e = enc(if same_size { 1 } else { 100 });
-            let s = color::ssim(&orig_y, &e.planes[0]);
-            (if same_size { 1 } else { 100 }, e, s)
+        _ => {
+            let q = if same_size { 1 } else { 100 };
+            let t = Instant::now();
+            let e = enc(q);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            let s = sref.ssim(&e.planes[0]);
+            (q, e, s, ms)
         }
     };
-    // timing of one AI encode at the chosen quality (what a user would pay)
-    let t = Instant::now();
-    let _ = enc(aq);
-    let ai_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let t_search = t_all.elapsed().as_secs_f64() * 1000.0 - t_load - t_ref;
     let arg = ai.to_rgb();
-    let apsnr = color::psnr(color::rgb_mse(&img, &arg));
-    // safety: the file must decode to exactly what we show
-    let check = decode_image(&ai.bytes)?;
-    if check.as_raw() != arg.as_raw() {
+    // safety check (the file must decode to exactly what we show) and the previews, in parallel
+    let (_, ref_name, ref_file, ref_mime, ref_view) = codec;
+    let ((check, ai_png), (orig_png, (map_png, ref_png))) = rayon::join(
+        || (decode_image(&ai.bytes), png_bytes(&arg)),
+        || {
+            rayon::join(
+                || png_bytes(&img),
+                || rayon::join(|| png_bytes(&mode_map(&img, &ai)), || (ref_view != ref_file).then(|| png_bytes(&jdec))),
+            )
+        },
+    );
+    if check?.as_raw() != arg.as_raw() {
         return Err("internal error: decode mismatch".into());
     }
+    let apsnr = color::psnr(color::rgb_mse(&img, &arg));
 
     let mut hist = [0u64; 8];
     for &m in &ai.luma_modes {
@@ -401,17 +470,17 @@ fn compress(
     let share: Vec<String> = hist[..cfg.set.n()].iter().map(|&c| format!("{:.1}", 100.0 * c as f64 / tot as f64)).collect();
 
     let mut files: HashMap<&'static str, (Vec<u8>, &'static str)> = HashMap::new();
-    files.insert("original.png", (png_bytes(&img)?, "image/png"));
-    let (_, ref_name, ref_file, ref_mime, ref_view) = codec;
-    if ref_view != ref_file {
+    files.insert("original.png", (orig_png?, "image/png"));
+    if let Some(p) = ref_png {
         // the browser cannot show this format: also keep a PNG of the decoded reference
-        files.insert(ref_view, (png_bytes(&jdec)?, "image/png"));
+        files.insert(ref_view, (p?, "image/png"));
     }
     files.insert(ref_file, (jb.clone(), ref_mime));
-    files.insert("ai.png", (png_bytes(&arg)?, "image/png"));
+    files.insert("ai.png", (ai_png?, "image/png"));
     files.insert("ai.aiq", (ai.bytes.clone(), "application/octet-stream"));
-    files.insert("map.png", (png_bytes(&mode_map(&img, &ai))?, "image/png"));
+    files.insert("map.png", (map_png?, "image/png"));
     let strengths: Vec<String> = cfg.set.modes.iter().map(|m| format!("{}", m.scale)).collect();
+    let t_finish = t_all.elapsed().as_secs_f64() * 1000.0 - t_load - t_ref - t_search;
 
     let json = format!(
         concat!(
@@ -419,8 +488,14 @@ fn compress(
             "\"ref\":{{\"id\":\"{rid}\",\"name\":\"{rname}\",\"file\":\"{rfile}\",\"view\":\"{rview}\"}},",
             "\"jpeg\":{{\"q\":{jq},\"bytes\":{jbytes},\"ssim\":{jssim:.5},\"psnr\":{jpsnr:.3},\"ms\":{jms:.1}}},",
             "\"ai\":{{\"q\":{aq},\"bytes\":{abytes},\"ssim\":{assim:.5},\"psnr\":{apsnr:.3},\"ms\":{ams:.1},\"search_steps\":{steps}}},",
-            "\"strengths\":[{strengths}],\"share\":[{share}],\"total_ms\":{tms:.0}}}"
+            "\"strengths\":[{strengths}],\"share\":[{share}],",
+            "\"timings_ms\":{{\"load\":{t_load:.0},\"reference\":{t_ref:.0},\"search\":{t_search:.0},\"finish\":{t_finish:.0}}},",
+            "\"total_ms\":{tms:.0}}}"
         ),
+        t_load = t_load,
+        t_ref = t_ref,
+        t_search = t_search,
+        t_finish = t_finish,
         id = id,
         w = img.width(),
         h = img.height(),
@@ -446,5 +521,5 @@ fn compress(
         share = share.join(","),
         tms = t_all.elapsed().as_secs_f64() * 1000.0,
     );
-    Ok((json, Job { files }))
+    Ok((json, Job { files }, aq))
 }
