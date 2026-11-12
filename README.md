@@ -1,0 +1,294 @@
+# AIQ — AI-guided adaptive quantization for photos
+
+**AIQ** is a small DCT image codec, written in Rust, in which a tiny neural network decides,
+**for every 8×8 block of a photo, how strongly that block should be quantized.**
+Blocks the eye will scrutinise (smooth skies, skin, edges) keep their detail; blocks where
+errors hide (foliage, feathers, gravel) are compressed harder. The result is a smaller file
+than JPEG at the same visual quality.
+
+## Try it in one minute (no installation)
+
+1. Download the zip for your system from the **[latest release](../../releases/latest)**:
+   `aiq-windows-x64.zip`, `aiq-macos-arm64.zip` or `aiq-linux-x64.zip`.
+2. Unzip and start it: **double-click `aiq.exe`** on Windows; on macOS right-click `aiq` → *Open*
+   (first time only, the binary is unsigned); on Linux `chmod +x aiq && ./aiq`.
+3. Your browser opens the app at `http://127.0.0.1:8099`. Drop a photo, pick a quality, and
+   compare JPEG and AIQ side by side, download the files, or open the
+   **Results and tables** page from the top bar.
+
+One file, ~7 MB, model built in, no GPU needed; your photos never leave your computer.
+See [`docs/HOW_TO_USE.txt`](docs/HOW_TO_USE.txt) (English + Turkish).
+
+![Results website](docs/screenshot_site.png)
+
+* **Results website** (charts, per-band savings, final test, model card, JPEG ↔ AIQ slider):
+  built into the app at `/results/`, or open [`docs/site/index.html`](docs/site/index.html)
+  (the site text is in Turkish).
+* **All result data** (JSON + CSV): [`docs/data/`](docs/data/)
+
+---
+
+## Results at a glance
+
+All numbers compare file size **at equal quality** against a standard baseline JPEG
+(libjpeg quality scale, 4:2:0, optimised Huffman tables). Negative means AIQ is smaller.
+
+### Final test: images never used for training, tuning or model selection
+
+Tecnick SAMPLING set, 40 scenes at 1200×1200. Every design decision (model, table set,
+λ) was locked **before** this test, which was run once; nothing was tuned on it.
+
+| Quality level (JPEG range) | AIQ vs JPEG, SSIM | AIQ vs JPEG, PSNR |
+|---|---:|---:|
+| Low (q10–40) | −10.8 % | −22.1 % |
+| Web (q45–75) | −12.4 % | −26.4 % |
+| **Phone photo (q78–90)** | **−19.8 %** | **−37.8 %** |
+| Near-lossless (q91–97) | −31.8 % | −50.4 % |
+
+The higher the quality, the larger the saving, which is where photos are usually stored.
+
+### Development test set (226 photos)
+
+Kodak (24) + DIV2K validation (100) + CLIC 2020 validation (102). The λ and the table set
+were chosen by looking at these images, so these numbers are **optimistic**; the final test
+above is the realistic expectation.
+
+| Quality level | AIQ codec, fixed table (no AI) | **AIQ (AI)** | Oracle (upper bound) |
+|---|---:|---:|---:|
+| Low | −16.2 % | −14.0 % | −18.2 % |
+| Web | −12.4 % | −18.9 % | −21.6 % |
+| Phone | −14.1 % | −27.1 % | −29.2 % |
+| Near-lossless | −17.8 % | −35.0 % | −36.4 % |
+
+(SSIM-based; savings vs JPEG at equal SSIM.)
+
+### Example images (in [`examples/`](examples/))
+
+AIQ at the **same or better SSIM** than JPEG q85:
+
+| Image | JPEG q85 | AIQ | Saving | SSIM JPEG → AIQ | PSNR JPEG → AIQ |
+|---|---:|---:|---:|---|---|
+| kodim03 | 61,259 B | 45,600 B | **−25.6 %** | 0.9726 → 0.9730 | 38.38 → 39.03 dB |
+| kodim07 | 72,183 B | 58,685 B | **−18.7 %** | 0.9780 → 0.9797 | 37.74 → 38.54 dB |
+| kodim15 | 71,956 B | 51,862 B | **−27.9 %** | 0.9612 → 0.9628 | 36.65 → 36.39 dB |
+| kodim23 | 57,971 B | 46,716 B | **−19.4 %** | 0.9694 → 0.9710 | 38.24 → 38.93 dB |
+
+Each folder holds `original.png`, `jpeg_q85.jpg`, `aiq.aiq` (the compressed file),
+`aiq_decoded.png` (what the `.aiq` decodes to) and `aiq_block_map.png` (which strength the
+AI chose for every block; light = gentle, dark = strong compression).
+
+### Blind eye tests (one viewer, small samples, treat as a signal)
+
+* *Which looks better?* at very low quality: AIQ preferred over JPEG in 4 of 5 pairs.
+* *Which one is the original?* at high quality: the viewer never spotted AIQ at JPEG q90's
+  file size, spotted AIQ at 80 % of that size less often than JPEG q90 itself, and AIQ at
+  70 % as often as JPEG q90. At 60 % the difference became visible. That suggests a
+  **≈ 20–30 % saving at equal perceived quality**, consistent with the SSIM numbers.
+
+---
+
+## How it works
+
+```
+RGB ──► YCbCr 4:2:0 ──► 8×8 blocks ──► DCT ──► quantize with 1 of 8 strengths ──► adaptive
+                                                    ▲                              arithmetic
+                                    tiny MLP picks ─┘                              coder ──► .aiq
+```
+
+1. **Colour and blocks:** YCbCr with 4:2:0 chroma, as in JPEG; each plane is cut into 8×8 blocks.
+2. **DCT:** an orthonormal 8×8 DCT turns 64 pixels into 64 frequencies.
+3. **Per-block quantization (the core idea):** JPEG uses one table for the whole image.
+   AIQ offers **8 modes**: a flat table at strengths ×0.5, 0.7, 0.9, 1.2, 1.6, 2.1, 2.8,
+   3.7 (scaled by the usual libjpeg quality factor). Every block picks one.
+4. **Entropy coding:** a context-adaptive binary range coder (LZMA style) codes the DC
+   prediction residual, the last non-zero position, significance flags and magnitudes. The
+   chosen mode is coded too, conditioned on the neighbouring blocks' modes.
+
+### The oracle (teacher)
+
+For each block the oracle **actually tries all 8 modes**: it counts the bits each costs and
+decodes the block to measure the distortion, then keeps the one minimising
+
+```
+J = (1 − SSIM_block) · scale  +  λ · bits
+```
+
+It is the best possible choice but slow (up to ~0.5 s per megapixel at high quality), and its
+decisions double as **free training labels**: no hand-labelled data is needed.
+
+### The model (student)
+
+A small MLP, **86 → 64 → 32 → 8**, looks at a block once and predicts the oracle's choice.
+
+| Model card | |
+|---|---|
+| Parameters | **7,912** (5,568 + 2,080 + 264) |
+| Compute | 7,808 multiply-adds per 8×8 block (~2.2 G for a 12 MP photo) |
+| File | `models/aiq_v3.txt`, 91 KB plain text |
+| Training data | 24.4 M oracle-labelled blocks from ~5,083 photos |
+| Training | 10 epochs, 286 s on an AMD RX 9070 XT (all data in VRAM, 12.3 GB) |
+| Agreement with the oracle | 84.8 % on held-out blocks; average cost of a wrong pick 1.29 bits/block |
+| One model for all qualities | the quality setting is an input; per-band models were tried and were no better |
+
+Details:
+
+* inputs: the 64 DCT coefficients (normalised by the reference step, square-rooted), block
+  brightness, an image-level texture feature, the quality setting, the plane (luma/chroma)
+  and the modes already chosen for the left and upper neighbours;
+* loss: **expected regret**, i.e. how many bits a wrong choice costs (plus 0.1 × cross-entropy),
+  so expensive mistakes count more than cheap ones;
+* inference runs on the CPU in a few thousand multiply-adds per block; at high quality it is
+  roughly 8× faster than the oracle and reaches about 90–95 % of the oracle's gain on the
+  development set.
+
+### Training
+
+* **Data:** about 5,000 photos (DIV2K train 800, Flickr2K 2,650, CLIC 2020 professional 585
+  and mobile 1,048). The oracle labelled **24.4 million blocks** over four quality bands.
+* **Hardware:** Rust + [Burn](https://github.com/tracel-ai/burn) on the wgpu backend
+  (AMD RX 9070 XT). All 24.4 M records are kept in GPU memory (~12 GB VRAM, 1.4 GB RAM);
+  10 epochs take under 5 minutes.
+* **Table research:** the nine classic tables collected in mozjpeg (Annex K, flat,
+  MS-SSIM/PSNR-HVS-tuned, Robidoux, Klein, Watson, Ahumada, Peterson) were compared. The
+  finding: *per-block strength* is what pays; letting blocks pick between table *shapes*
+  added almost nothing, so the released set is one flat table at eight strengths.
+
+---
+
+## Quick start (from source)
+
+Just want to use it? Take the ready-made download from [Releases](../../releases/latest) (see
+the top of this page). To build it yourself you need a recent Rust toolchain (`rustup`), and
+on Windows the MSVC build tools.
+
+### Hardware
+
+* **Encoding, decoding and the web app run on the CPU**, so any machine works: NVIDIA, AMD,
+  Intel or no GPU at all, on Windows, Linux or macOS.
+* **Training** uses Burn's `wgpu` backend (Vulkan / DirectX 12 / Metal), which runs on
+  NVIDIA, AMD and Intel GPUs without code changes. For NVIDIA, Burn's CUDA backend is an
+  option for more speed (enable Burn's `cuda` feature and pick the CUDA device in
+  `src/train.rs`).
+* `--all` keeps every training record in GPU memory (~12 GB VRAM for 24 M records); on
+  smaller cards use `--max 6000000` (~2 GB).
+* Tested on: AMD Ryzen 5 7500X3D + AMD RX 9070 XT (16 GB), Windows 11. Not yet tested on an
+  NVIDIA GPU.
+
+### Web app (drop a photo, compare with JPEG)
+
+```sh
+cargo build --release
+./target/release/aiq          # no arguments: starts the app and opens http://127.0.0.1:8099
+```
+
+(`aiq serve --port 8099 --no-browser` does the same without opening a browser;
+`--model FILE` loads another model instead of the built-in one.)
+
+Pick a quality anywhere from 10 % to 100 % (presets: web 70, phone 85, high 90,
+near-lossless 95) and a mode. Changing either re-runs the same photo immediately:
+
+* **Same quality, smallest file:** AIQ searches for the smallest file whose SSIM is at least
+  the JPEG's.
+* **Same size, best quality:** AIQ uses the JPEG's byte budget.
+
+You get a slider comparison (JPEG ↔ AIQ, original ↔ AIQ, and the AI's block map) plus
+downloads of the `.aiq`, the `.jpg` and a PNG of the decoded result. Dropping a `.aiq` file
+opens it. Everything runs locally; images never leave the machine. A 12-megapixel photo takes
+about 10 s (most of it is the quality search; one AIQ encode is ~0.5 s).
+
+> Note: phone photos are usually already JPEGs. Re-compressing them is still a fair
+> comparison (both codecs start from the same pixels), but differences are smaller than
+> on lossless sources (PNG/RAW).
+
+### Command line
+
+```sh
+# compress / decompress
+aiq encode photo.png photo.aiq --q 85 --metric ssim --k 0.08 \
+    --tables flat:0.5,flat:0.7,flat:0.9,flat:1.2,flat:1.6,flat:2.1,flat:2.8,flat:3.7 \
+    --mode model=models/aiq_v3.txt
+aiq decode photo.aiq photo_decoded.png
+
+# compare methods on a folder of images, per quality band, vs JPEG
+aiq bench data/kodak --metric ssim --k 0.08 --tables <set> \
+    --q 5,10,15,20,25,30,35,40,45,55,65,75,78,82,86,90,91,93,95,97,98,99 \
+    --bands 10-40,45-75,78-90,91-97 --modes jpeg,fixed0@annexk:1,model=models/aiq_v3.txt,oracle
+```
+
+Run `aiq` without arguments for the full list (`gen-data`, `train`, `fit-rule`, `eval`,
+`demo`, `abtest`, `origtest`, `sitepics`, `serve`). Training needs
+`cargo build --release --features train` (pulls in Burn).
+
+> The `.aiq` file stores its table set in the header, so `decode` needs no options. The
+> model is only needed for encoding.
+
+---
+
+## Repository layout
+
+```
+src/
+  codec.rs     block coding, oracle, per-block mode choice, file format (AIQ2)
+  rc.rs        adaptive binary range coder + bit-cost estimator
+  dct.rs       orthonormal 8×8 DCT, zigzag
+  quant.rs     the 9 base tables, table sets, quality scaling
+  color.rs     YCbCr 4:2:0, PSNR, SSIM (11×11 Gaussian, parallel)
+  select.rs    strategies (fixed / oracle / rule / MLP), model features, MLP inference
+  dataset.rs   training-sample format, streaming reader
+  train.rs     Burn training (GPU), incl. the all-in-VRAM chunked trainer
+  metrics.rs   BD-rate and equal-quality band comparison
+  server.rs    the local web app (tiny_http)
+  main.rs      command-line interface, JPEG baseline, benchmarks
+app/index.html web app UI (embedded into the binary)
+models/        aiq_v3.txt, the released model (plain-text weights, 91 KB)
+examples/      4 Kodak images: original, JPEG q85, .aiq, decoded, block map
+docs/          results website (docs/site/index.html), raw results (JSON), screenshots
+scripts/       run-app.bat / run-app.sh, reproduce.ps1 (full training pipeline)
+.github/       release workflow: builds Windows / Linux / macOS binaries for every v* tag
+```
+
+---
+
+## Reproducing
+
+Datasets are **not** included (size and licences). Download them into `data/`:
+
+| Dataset | Use | Source |
+|---|---|---|
+| DIV2K (train 800, valid 100) | train / dev test | <https://data.vision.ee.ethz.ch/cvl/DIV2K/> |
+| Flickr2K (2,650) | train | <https://huggingface.co/datasets/yangtao9009/Flickr2K> (unofficial mirror) |
+| CLIC 2020 professional + mobile | train / dev test | <https://data.vision.ee.ethz.ch/cvl/clic/> |
+| Kodak (24) | dev test, examples | <http://r0k.us/graphics/kodak/> |
+| Tecnick SAMPLING 8-bit RGB 1200×1200 | final test | <https://testimages.org> |
+
+Then run `scripts/reproduce.ps1`. Oracle labelling is CPU-bound (≈ 1.5 h on a 6-core
+Ryzen); training on the GPU takes minutes.
+
+### Evaluation method
+
+* Every method is run on a dense quality grid (22 points). For a quality band, the band's
+  limits are the SSIM (or PSNR) that **JPEG** reaches at its two ends; each method's file
+  size is read off its own curve at equal quality (piecewise-linear, no curve fitting), and
+  the log-size difference is averaged over the band.
+* Quality is SSIM on luma (11×11 Gaussian window) or PSNR on RGB.
+* Every reported encode was decoded again and checked to be bit-exact.
+
+---
+
+## Limitations, said plainly
+
+* **Much of the SSIM gain is the entropy coder, not the AI.** On the final test, measured by
+  SSIM, the AI beats the same codec with a fixed table only at high quality (+1 % at phone
+  quality, +4 % near-lossless) and loses at low/mid quality. Measured by PSNR, the AI version is
+  clearly ahead in every band.
+* SSIM and PSNR do not model viewing distance; the eye tests are small (one viewer).
+* `.aiq` is a research format; image viewers cannot open it (use `aiq decode` or the app).
+* Baseline JPEG only; mozjpeg/jpegli, WebP, AVIF and JPEG XL are stronger references and were
+  not compared.
+* The model sees one block at a time. A larger network looking at the whole image is the
+  obvious next step.
+
+## License
+
+Code: MIT (see `LICENSE`). Example images are from the Kodak Lossless True Color Image Suite.
+The datasets keep their own licences.

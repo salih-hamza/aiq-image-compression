@@ -1,0 +1,1030 @@
+//! aiq — DCT image codec with per-block quantization-mode choice (fixed / oracle / rule / AI).
+
+mod codec;
+mod color;
+mod dataset;
+mod dct;
+mod metrics;
+mod quant;
+mod rc;
+mod select;
+mod server;
+#[cfg(feature = "train")]
+mod train;
+
+use codec::{decode_image, encode_image, EncodeParams, Metric};
+use rayon::prelude::*;
+use select::{Mlp, Rule, Strategy};
+use std::collections::HashMap;
+use std::time::Instant;
+
+/// Lambda factor; 0.02 gave the best oracle BD-rate on Kodak (sweep 0.006..0.1).
+const DEFAULT_K: f32 = 0.02;
+
+const USAGE: &str = "\
+aiq — AI-guided adaptive quantization codec
+
+  aiq encode <in.png> <out.aiq> [--q 50] [--mode oracle|fixed0..3|rule=FILE|model=FILE] [--k 0.02]
+  aiq decode <in.aiq> <out.png>
+  aiq bench  <image dir> [--q 25,40,55,70,85] [--modes fixed1,oracle,...] [--k 0.02] [--limit N] [--verify]
+  aiq gen-data <image dir> <out.bin> [--q 25,40,55,70,85] [--sample 0.02] [--k 0.02] [--limit N]
+  aiq demo <in.png> <out dir> [--q 40] [--mode oracle] [--k 0.02]
+       same file size: fixed table vs per-block choice, plus a colour map of the chosen tables
+  aiq abtest <a.png,b.png,...> <out dir> [--q 30] [--mode model=FILE]
+       blind-test material: the mode vs JPEG / fixed Annex K / fixed flat at the same file size
+  aiq                                    (no arguments) start the web app and open the browser
+  aiq serve [--model FILE] [--port 8099] [--no-browser]
+       local web app: drop a photo, get JPEG vs AI; results and tables at /results/
+  aiq origtest <a.png,...> <out dir> [--ref-q 90] [--ratios 1,0.8,0.7,0.6] [--mode model=FILE]
+       'which one is the original?' material: JPEG q90 and the mode at fractions of its size
+  all encoding commands accept --metric sse|ssim (what the oracle optimises on luma, default sse)
+  and --tables SET, e.g. robidoux:0.6,robidoux:1,klein:1.6 (default annexk:0.6,1,1.6,2.6).
+  Base tables: annexk flat msssim robidoux psnrhvs klein watson ahumada peterson.
+  In bench --modes, NAME@SET uses its own set with '+' between modes: oracle@klein:1+watson:1
+  aiq fit-rule <data.bin> <rule.txt>
+  aiq eval <data.bin> [--rule rule.txt] [--model model.txt]
+  aiq train <a.bin,b.bin,...> <model.txt> [--backend gpu|cpu] [--epochs 8] [--hidden 64] [--batch 4096] [--lr 0.002]
+       [--max 6000000 (thin to fit RAM) | --all (chunked: every record, ~1.5 GB RAM)]
+";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // No arguments (e.g. double-clicked): start the web app and open the browser.
+    if args.is_empty() {
+        let res = server::run(server::Config {
+            port: 8099,
+            model: None,
+            set: quant::TableSet::parse(RELEASE_SET).expect("valid table set"),
+            k: 0.08,
+            open_browser: true,
+        });
+        if let Err(e) = res {
+            eprintln!("error: {e}");
+            eprintln!("Press Enter to close.");
+            let _ = std::io::stdin().read_line(&mut String::new());
+            std::process::exit(1);
+        }
+        return;
+    }
+    let (pos, opt) = parse_args(&args);
+    let cmd = pos.first().map(String::as_str).unwrap_or("");
+    let res = match cmd {
+        "encode" if pos.len() >= 3 => cmd_encode(&pos[1], &pos[2], &opt),
+        "decode" if pos.len() >= 3 => cmd_decode(&pos[1], &pos[2]),
+        "bench" if pos.len() >= 2 => cmd_bench(&pos[1], &opt),
+        "gen-data" if pos.len() >= 3 => cmd_gen_data(&pos[1], &pos[2], &opt),
+        "demo" if pos.len() >= 3 => cmd_demo(&pos[1], &pos[2], &opt),
+        "abtest" if pos.len() >= 3 => cmd_abtest(&pos[1], &pos[2], &opt),
+        "origtest" if pos.len() >= 3 => cmd_origtest(&pos[1], &pos[2], &opt),
+        "sitepics" if pos.len() >= 3 => cmd_sitepics(&pos[1], &pos[2], &opt),
+        "serve" => cmd_serve(&opt),
+        "fit-rule" if pos.len() >= 3 => cmd_fit_rule(&pos[1], &pos[2]),
+        "eval" if pos.len() >= 2 => cmd_eval(&pos[1], &opt),
+        "train" if pos.len() >= 3 => cmd_train(&pos[1], &pos[2], &opt),
+        _ => {
+            eprint!("{USAGE}");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = res {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+type Opts = HashMap<String, String>;
+
+fn parse_args(args: &[String]) -> (Vec<String>, Opts) {
+    let mut pos = Vec::new();
+    let mut opt = HashMap::new();
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(k) = args[i].strip_prefix("--") {
+            if i + 1 < args.len() && !args[i + 1].starts_with("--") {
+                opt.insert(k.to_string(), args[i + 1].clone());
+                i += 2;
+            } else {
+                opt.insert(k.to_string(), String::new());
+                i += 1;
+            }
+        } else {
+            pos.push(args[i].clone());
+            i += 1;
+        }
+    }
+    (pos, opt)
+}
+
+fn get<T: std::str::FromStr>(o: &Opts, k: &str, d: T) -> Result<T, String> {
+    match o.get(k) {
+        Some(v) => v.parse().map_err(|_| format!("bad value for --{k}: {v}")),
+        None => Ok(d),
+    }
+}
+
+fn qlist(o: &Opts) -> Result<Vec<u8>, String> {
+    o.get("q")
+        .map(String::as_str)
+        .unwrap_or("25,40,55,70,85")
+        .split(',')
+        .map(|s| s.trim().parse::<u8>().map_err(|_| format!("bad quality {s}")))
+        .collect()
+}
+
+fn metric(o: &Opts) -> Result<Metric, String> {
+    match o.get("metric").map(String::as_str).unwrap_or("sse") {
+        "sse" | "psnr" => Ok(Metric::Sse),
+        "ssim" => Ok(Metric::Ssim),
+        m => Err(format!("unknown metric '{m}' (sse|ssim)")),
+    }
+}
+
+/// Lambda factor default: best values found on Kodak (SSE 0.02, SSIM 0.04).
+fn kval(o: &Opts, met: Metric) -> Result<f32, String> {
+    get(o, "k", if met == Metric::Ssim { 0.04 } else { DEFAULT_K })
+}
+
+/// --tables "robidoux:1,klein:1.6" (or with '+' instead of ',')
+fn table_set(o: &Opts) -> Result<quant::TableSet, String> {
+    parse_set(o.get("tables").map(String::as_str).unwrap_or(quant::DEFAULT_SET))
+}
+
+fn parse_set(s: &str) -> Result<quant::TableSet, String> {
+    quant::TableSet::parse(&s.replace('+', ","))
+}
+
+/// "NAME" or "NAME@SET" where SET uses '+' between modes, e.g. oracle@robidoux:1+klein:1.6
+fn parse_strategy_set(s: &str, default: &quant::TableSet) -> Result<(Strategy, quant::TableSet), String> {
+    let (name, set) = match s.split_once('@') {
+        Some((n, set)) => (n, parse_set(set)?),
+        None => (s, default.clone()),
+    };
+    let st = parse_strategy(name)?;
+    if let Strategy::Fixed(m) = st {
+        if m >= set.n() {
+            return Err(format!("{name}: the table set has only {} modes", set.n()));
+        }
+    }
+    Ok((st, set))
+}
+
+fn parse_strategy(s: &str) -> Result<Strategy, String> {
+    if let Some(m) = s.strip_prefix("fixed") {
+        let m: usize = m.parse().map_err(|_| format!("bad mode {s}"))?;
+        if m >= quant::MAX_MODES {
+            return Err(format!("mode {m} out of range"));
+        }
+        return Ok(Strategy::Fixed(m));
+    }
+    if s == "oracle" {
+        return Ok(Strategy::Oracle);
+    }
+    if let Some(p) = s.strip_prefix("rule=") {
+        return Ok(Strategy::Rule(Rule::load(p)?));
+    }
+    if let Some(p) = s.strip_prefix("model=") {
+        return Ok(Strategy::Model(Mlp::load(p)?));
+    }
+    Err(format!("unknown mode '{s}'"))
+}
+
+/// Images in one or more directories (comma separated), each sorted by name, in the given
+/// directory order. `limit` caps the total.
+fn list_images(dir: &str, limit: usize) -> Result<Vec<std::path::PathBuf>, String> {
+    let mut v = Vec::new();
+    for d in dir.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let mut part: Vec<_> = std::fs::read_dir(d)
+            .map_err(|e| format!("{d}: {e}"))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.extension()
+                    .and_then(|x| x.to_str())
+                    .map(|x| matches!(x.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "bmp"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        part.sort();
+        v.extend(part);
+    }
+    v.truncate(limit);
+    if v.is_empty() {
+        return Err(format!("no images in {dir}"));
+    }
+    Ok(v)
+}
+
+/// Standard JPEG at libjpeg quality q (Annex K tables), 4:2:0, optimised Huffman tables.
+fn jpeg_encode(img: &image::RgbImage, q: u8) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    let mut e = jpeg_encoder::Encoder::new(&mut buf, q.clamp(1, 100));
+    // F_2_2 = classic 4:2:0 (luma 2x2, chroma 1x1). The R_4_2_0 variant wrote files that
+    // the `image` decoder misread (green stripes).
+    e.set_sampling_factor(jpeg_encoder::SamplingFactor::F_2_2);
+    e.set_optimized_huffman_tables(true);
+    e.encode(img.as_raw(), img.width() as u16, img.height() as u16, jpeg_encoder::ColorType::Rgb)
+        .map_err(|e| e.to_string())?;
+    Ok(buf)
+}
+
+/// Decodes a JPEG with the `jpeg-decoder` crate (the `image` crate's decoder misread files
+/// from jpeg-encoder; Windows' own decoder confirmed the files are fine).
+fn jpeg_decode(bytes: &[u8]) -> Result<image::RgbImage, String> {
+    let mut d = jpeg_decoder::Decoder::new(bytes);
+    let px = d.decode().map_err(|e| e.to_string())?;
+    let info = d.info().ok_or("no JPEG info")?;
+    if info.pixel_format != jpeg_decoder::PixelFormat::RGB24 {
+        return Err(format!("unexpected JPEG pixel format {:?}", info.pixel_format));
+    }
+    image::RgbImage::from_raw(info.width as u32, info.height as u32, px).ok_or_else(|| "bad JPEG buffer".into())
+}
+
+fn load_rgb(p: &std::path::Path) -> Result<image::RgbImage, String> {
+    Ok(image::open(p).map_err(|e| format!("{}: {e}", p.display()))?.to_rgb8())
+}
+
+// ---------------------------------------------------------------- commands
+fn cmd_encode(inp: &str, out: &str, o: &Opts) -> Result<(), String> {
+    let img = load_rgb(inp.as_ref())?;
+    let met = metric(o)?;
+    let (strat, set) = parse_strategy_set(o.get("mode").map(String::as_str).unwrap_or("oracle"), &table_set(o)?)?;
+    let prm = EncodeParams {
+        q: get(o, "q", 50u8)?,
+        k_lambda: kval(o, met)?,
+        metric: met,
+        set: &set,
+        strategy: &strat,
+        sample_rate: 0.0,
+        seed: 1,
+    };
+    let t = Instant::now();
+    let enc = encode_image(&img, &prm);
+    let dt = t.elapsed().as_secs_f64();
+    std::fs::write(out, &enc.bytes).map_err(|e| e.to_string())?;
+    let rgb_psnr = color::psnr(color::rgb_mse(&img, &enc.to_rgb()));
+    let ssim = color::ssim(&color::rgb_to_ycc(&img).y, &enc.planes[0]);
+    let tot: u64 = enc.mode_hist[0].iter().sum();
+    println!(
+        "{} -> {}: {} bytes, {:.3} bpp, PSNR-YUV {:.2} dB, PSNR-RGB {:.2} dB, SSIM {:.4}, {:.1} ms",
+        inp,
+        out,
+        enc.bytes.len(),
+        enc.bpp(),
+        enc.psnr_yuv(),
+        rgb_psnr,
+        ssim,
+        dt * 1000.0
+    );
+    println!(
+        "luma modes: {:?} (%)",
+        enc.mode_hist[0].iter().map(|&c| (100 * c / tot.max(1)) as u32).collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+fn cmd_decode(inp: &str, out: &str) -> Result<(), String> {
+    let bytes = std::fs::read(inp).map_err(|e| e.to_string())?;
+    let t = Instant::now();
+    let img = decode_image(&bytes)?;
+    let dt = t.elapsed().as_secs_f64();
+    img.save(out).map_err(|e| e.to_string())?;
+    println!("{inp} -> {out}: {}x{}, {:.1} ms", img.width(), img.height(), dt * 1000.0);
+    Ok(())
+}
+
+struct Point {
+    bits: f64,
+    pixels: f64,
+    psnr_yuv: f64,
+    psnr_rgb: f64,
+    /// luma SSIM on a dB scale: -10 log10(1 - SSIM)
+    ssim_db: f64,
+    ssim: f64,
+    secs: f64,
+    hist: [u64; quant::MAX_MODES],
+}
+
+fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
+    let qs = qlist(o)?;
+    let met = metric(o)?;
+    let k: f32 = kval(o, met)?;
+    let limit: usize = get(o, "limit", usize::MAX)?;
+    let verify = o.contains_key("verify");
+    let names: Vec<String> = o
+        .get("modes")
+        .map(String::as_str)
+        .unwrap_or("fixed1,oracle")
+        .split(',')
+        .map(String::from)
+        .collect();
+    let default_set = table_set(o)?;
+    // "jpeg" = a real baseline JPEG file (libjpeg quality scale, 4:2:0, optimised Huffman)
+    let is_jpeg: Vec<bool> = names.iter().map(|s| s == "jpeg").collect();
+    let strats: Vec<(Strategy, quant::TableSet)> = names
+        .iter()
+        .map(|s| if s == "jpeg" { Ok((Strategy::Fixed(0), default_set.clone())) } else { parse_strategy_set(s, &default_set) })
+        .collect::<Result<_, _>>()?;
+    let files = list_images(dir, limit)?;
+    println!("bench: {} images, q = {:?}, k = {k}, metric = {met:?}, modes = {:?}", files.len(), qs, names);
+
+    // results[image][strategy][q]
+    let results: Vec<Result<Vec<Vec<Point>>, String>> = files
+        .par_iter()
+        .map(|f| {
+            let img = load_rgb(f)?;
+            let orig = color::rgb_to_ycc(&img);
+            let orig_y = &orig.y;
+            let mut per_s = Vec::new();
+            for (si, (st, set)) in strats.iter().enumerate() {
+                let mut per_q = Vec::new();
+                if is_jpeg[si] {
+                    for &q in &qs {
+                        let t = Instant::now();
+                        let bytes = jpeg_encode(&img, q)?;
+                        let secs = t.elapsed().as_secs_f64();
+                        let dec = jpeg_decode(&bytes)?;
+                        let dy = color::rgb_to_ycc(&dec);
+                        let ssim = color::ssim(orig_y, &dy.y);
+                        let (my, mb, mr) = (
+                            color::plane_mse(orig_y, &dy.y),
+                            color::plane_mse(&orig.cb, &dy.cb),
+                            color::plane_mse(&orig.cr, &dy.cr),
+                        );
+                        per_q.push(Point {
+                            bits: bytes.len() as f64 * 8.0,
+                            pixels: (img.width() * img.height()) as f64,
+                            psnr_yuv: color::psnr((6.0 * my + mb + mr) / 8.0),
+                            psnr_rgb: color::psnr(color::rgb_mse(&img, &dec)),
+                            ssim_db: color::ssim_db(ssim),
+                            ssim,
+                            secs,
+                            hist: [0; quant::MAX_MODES],
+                        });
+                    }
+                    per_s.push(per_q);
+                    continue;
+                }
+                for &q in &qs {
+                    let prm = EncodeParams {
+                        q,
+                        k_lambda: k,
+                        metric: met,
+                        set,
+                        strategy: st,
+                        sample_rate: 0.0,
+                        seed: 1,
+                    };
+                    let t = Instant::now();
+                    let enc = encode_image(&img, &prm);
+                    let secs = t.elapsed().as_secs_f64();
+                    let rec = enc.to_rgb();
+                    if verify {
+                        let dec = decode_image(&enc.bytes)?;
+                        if dec.as_raw() != rec.as_raw() {
+                            return Err(format!("decode mismatch: {} q{q} {}", f.display(), st.name()));
+                        }
+                    }
+                    let ssim = color::ssim(orig_y, &enc.planes[0]);
+                    per_q.push(Point {
+                        bits: enc.bytes.len() as f64 * 8.0,
+                        pixels: (enc.w * enc.h) as f64,
+                        psnr_yuv: enc.psnr_yuv(),
+                        psnr_rgb: color::psnr(color::rgb_mse(&img, &rec)),
+                        ssim_db: color::ssim_db(ssim),
+                        ssim,
+                        secs,
+                        hist: enc.mode_hist[0],
+                    });
+                }
+                per_s.push(per_q);
+            }
+            Ok(per_s)
+        })
+        .collect();
+    let results: Vec<Vec<Vec<Point>>> = results.into_iter().collect::<Result<_, _>>()?;
+    if verify {
+        println!("verify: every file decoded bit-exactly to the encoder's reconstruction");
+    }
+    let n = results.len() as f64;
+
+    // short labels: "model=C:\...\m.txt" -> "model:m.txt"; "oracle@set" -> "oracle@S2" + legend
+    let label = |i: usize, s: &str| -> String {
+        let (s, tag) = match s.split_once('@') {
+            Some((a, _)) => (a, format!("@S{i}")),
+            None => (s, String::new()),
+        };
+        let base = match s.split_once('=') {
+            Some((a, p)) => {
+                format!("{a}:{}", std::path::Path::new(p).file_name().and_then(|f| f.to_str()).unwrap_or(p))
+            }
+            None => s.to_string(),
+        };
+        format!("{base}{tag}")
+    };
+    for (i, (s, (_, set))) in names.iter().zip(&strats).enumerate() {
+        if s.contains('@') || i == 0 {
+            println!("  S{i}: {}", set.describe());
+        }
+    }
+    let names: Vec<String> = names.iter().enumerate().map(|(i, s)| label(i, s)).collect();
+    println!(
+        "\n{:<20} {:>4} {:>8} {:>9} {:>9} {:>8} {:>8}  luma modes %",
+        "mode", "q", "bpp", "PSNR-YUV", "PSNR-RGB", "SSIM", "ms/MP"
+    );
+    let show_table = qs.len() <= 8 || o.contains_key("table");
+    for (si, name) in names.iter().enumerate().filter(|_| show_table) {
+        let nm = strats[si].1.n();
+        for (qi, q) in qs.iter().enumerate() {
+            let (mut bpp, mut py, mut pr, mut ps, mut ms) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            let mut hist = [0u64; quant::MAX_MODES];
+            for r in &results {
+                let p = &r[si][qi];
+                bpp += p.bits / p.pixels / n;
+                py += p.psnr_yuv / n;
+                pr += p.psnr_rgb / n;
+                ps += p.ssim / n;
+                ms += p.secs * 1000.0 / (p.pixels / 1e6) / n;
+                for m in 0..quant::MAX_MODES {
+                    hist[m] += p.hist[m];
+                }
+            }
+            let tot: u64 = hist.iter().sum::<u64>().max(1);
+            let hp: Vec<String> = hist[..nm].iter().map(|&c| format!("{:>3}", 100 * c / tot)).collect();
+            println!(
+                "{:<20} {:>4} {:>8.4} {:>9.3} {:>9.3} {:>8.4} {:>8.1}  {}",
+                name,
+                q,
+                bpp,
+                py,
+                pr,
+                ps,
+                ms,
+                hp.join(" ")
+            );
+        }
+    }
+
+    println!("\nBD-rate vs {} (negative = smaller files at the same quality):", names[0]);
+    for (si, name) in names.iter().enumerate().skip(1) {
+        let (mut by, mut br, mut bs, mut cnt) = (0.0, 0.0, 0.0, 0.0);
+        for r in &results {
+            // 0 = PSNR-YUV, 1 = PSNR-RGB, 2 = SSIM-dB
+            let curve = |s: usize, which: u8| -> Vec<(f64, f64)> {
+                r[s].iter()
+                    .map(|p| {
+                        let qv = match which {
+                            0 => p.psnr_yuv,
+                            1 => p.psnr_rgb,
+                            _ => p.ssim_db,
+                        };
+                        (p.bits / p.pixels, qv)
+                    })
+                    .collect()
+            };
+            if let (Some(a), Some(b), Some(c)) = (
+                metrics::bd_rate(&curve(0, 0), &curve(si, 0)),
+                metrics::bd_rate(&curve(0, 1), &curve(si, 1)),
+                metrics::bd_rate(&curve(0, 2), &curve(si, 2)),
+            ) {
+                by += a;
+                br += b;
+                bs += c;
+                cnt += 1.0;
+            }
+        }
+        if cnt > 0.0 {
+            println!(
+                "  {:<18} PSNR-YUV {:+7.2}%   PSNR-RGB {:+7.2}%   SSIM {:+7.2}%   ({} images)",
+                name,
+                by / cnt,
+                br / cnt,
+                bs / cnt,
+                cnt
+            );
+        } else {
+            println!("  {name}: need >= 4 quality points");
+        }
+    }
+
+    // --json FILE: averaged curves per method (for the results website)
+    let mut json_bands = String::new();
+    // --bands "10-40,45-75": quality intervals defined by the anchor (first mode) at those q.
+    // Every method's size is read off its own curve at equal quality (no curve fitting).
+    if let Some(bands) = o.get("bands") {
+        println!("\nPer band vs {} at equal quality (negative = smaller files):", names[0]);
+        for band in bands.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let (lo, hi) = band.split_once('-').ok_or(format!("bad band '{band}'"))?;
+            let (lo, hi): (u8, u8) = (lo.parse().map_err(|_| "bad band")?, hi.parse().map_err(|_| "bad band")?);
+            let (ilo, ihi) = match (qs.iter().position(|&q| q == lo), qs.iter().position(|&q| q == hi)) {
+                (Some(a), Some(b)) => (a, b),
+                _ => return Err(format!("band {band}: --q must contain {lo} and {hi}")),
+            };
+            println!("  band q{lo}-q{hi} of {}:", names[0]);
+            for (si, name) in names.iter().enumerate().skip(1) {
+                let (mut ss, mut ps, mut cs, mut cp) = (0.0, 0.0, 0usize, 0usize);
+                for r in &results {
+                    let curve = |s: usize, ssim: bool| -> Vec<(f64, f64)> {
+                        r[s].iter().map(|p| (p.bits / p.pixels, if ssim { p.ssim_db } else { p.psnr_rgb })).collect()
+                    };
+                    let (a_s, a_p) = (curve(0, true), curve(0, false));
+                    if let Some(d) = metrics::band_delta(&a_s, &curve(si, true), a_s[ilo].1, a_s[ihi].1) {
+                        ss += d;
+                        cs += 1;
+                    }
+                    if let Some(d) = metrics::band_delta(&a_p, &curve(si, false), a_p[ilo].1, a_p[ihi].1) {
+                        ps += d;
+                        cp += 1;
+                    }
+                }
+                let f = |s: f64, c: usize| if c > 0 { format!("{:+7.2}% ({c} img)", s / c as f64) } else { "   n/a".into() };
+                println!("    {:<22} SSIM {}   PSNR-RGB {}", name, f(ss, cs), f(ps, cp));
+                json_bands.push_str(&format!(
+                    "{{\"band\":\"{lo}-{hi}\",\"method\":\"{}\",\"ssim\":{:.3},\"psnr\":{:.3},\"n_ssim\":{cs},\"n_psnr\":{cp}}},",
+                    name.replace('\\', "/"),
+                    if cs > 0 { ss / cs as f64 } else { f64::NAN },
+                    if cp > 0 { ps / cp as f64 } else { f64::NAN }
+                ));
+            }
+        }
+    }
+    if let Some(path) = o.get("json") {
+        let mut j = String::from("{\"images\":");
+        j.push_str(&results.len().to_string());
+        j.push_str(",\"methods\":[");
+        for (si, name) in names.iter().enumerate() {
+            j.push_str(&format!("{{\"name\":\"{}\",\"points\":[", name.replace('\\', "/")));
+            for (qi, q) in qs.iter().enumerate() {
+                let (mut bpp, mut ssim, mut sdb, mut prgb, mut ms) = (0.0, 0.0, 0.0, 0.0, 0.0);
+                for r in &results {
+                    let p = &r[si][qi];
+                    bpp += p.bits / p.pixels / n;
+                    ssim += p.ssim / n;
+                    sdb += p.ssim_db / n;
+                    prgb += p.psnr_rgb / n;
+                    ms += p.secs * 1000.0 / (p.pixels / 1e6) / n;
+                }
+                j.push_str(&format!(
+                    "{{\"q\":{q},\"bpp\":{bpp:.5},\"ssim\":{ssim:.5},\"ssim_db\":{sdb:.4},\"psnr_rgb\":{prgb:.4},\"ms_per_mp\":{ms:.2}}}{}",
+                    if qi + 1 < qs.len() { "," } else { "" }
+                ));
+            }
+            j.push_str(&format!("]}}{}", if si + 1 < names.len() { "," } else { "" }));
+        }
+        j.push_str("],\"bands\":[");
+        j.push_str(json_bands.trim_end_matches(','));
+        j.push_str("]}\n");
+        // NaN is not valid JSON
+        std::fs::write(path, j.replace("NaN", "null")).map_err(|e| e.to_string())?;
+        println!("json -> {path}");
+    }
+    Ok(())
+}
+
+/// Table set of the released model.
+const RELEASE_SET: &str = "flat:0.5,flat:0.7,flat:0.9,flat:1.2,flat:1.6,flat:2.1,flat:2.8,flat:3.7";
+
+/// Local web app (see server.rs). Without --model it uses the built-in model.
+fn cmd_serve(o: &Opts) -> Result<(), String> {
+    let model = o.get("model").cloned();
+    let set = parse_set(o.get("tables").map(String::as_str).unwrap_or(RELEASE_SET))?;
+    server::run(server::Config {
+        port: get(o, "port", 8099u16)?,
+        model,
+        set,
+        k: get(o, "k", 0.08f32)?,
+        open_browser: !o.contains_key("no-browser"),
+    })
+}
+
+/// Side-by-side material for the website: per image a JPEG at --ref-q (default 85) and
+/// our mode (a) at the same SSIM (smaller file) and (b) at the same file size.
+fn cmd_sitepics(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
+    let met = metric(o)?;
+    let k = kval(o, met)?;
+    let ref_q: u8 = get(o, "ref-q", 85u8)?;
+    let (strat, set) = parse_strategy_set(o.get("mode").map(String::as_str).unwrap_or("oracle"), &table_set(o)?)?;
+    std::fs::create_dir_all(outdir).map_err(|e| e.to_string())?;
+    let mut js = String::from("window.PICS = [\n");
+    for path in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let img = load_rgb(path.as_ref())?;
+        let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("img").replace(' ', "_");
+        let orig_y = color::rgb_to_ycc(&img).y;
+        let jb = jpeg_encode(&img, ref_q)?;
+        let jdec = jpeg_decode(&jb)?;
+        let jssim = color::ssim(&orig_y, &color::rgb_to_ycc(&jdec).y);
+        let jpsnr = color::psnr(color::rgb_mse(&img, &jdec));
+        img.save(format!("{outdir}/{stem}_orig.png")).map_err(|e| e.to_string())?;
+        jdec.save(format!("{outdir}/{stem}_jpeg.png")).map_err(|e| e.to_string())?;
+        let encs: Vec<(codec::Encoded, f64)> = (1..=100u8)
+            .into_par_iter()
+            .map(|q| {
+                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1 });
+                let s = color::ssim(&orig_y, &e.planes[0]);
+                (e, s)
+            })
+            .collect();
+        // (a) smallest file whose SSIM is at least the JPEG's
+        let same_q = encs
+            .iter()
+            .filter(|(_, s)| *s >= jssim)
+            .min_by_key(|(e, _)| e.bytes.len())
+            .or_else(|| encs.iter().max_by(|a, b| a.1.partial_cmp(&b.1).unwrap()))
+            .unwrap();
+        // (b) closest file size to the JPEG
+        let same_size = encs.iter().min_by_key(|(e, _)| (e.bytes.len() as i64 - jb.len() as i64).abs()).unwrap();
+        let mut entry = format!(
+            "  {{img:\"{stem}\",w:{},h:{},orig:\"{stem}_orig.png\",jpeg:{{file:\"{stem}_jpeg.png\",bytes:{},ssim:{jssim:.4},psnr:{jpsnr:.2}}}",
+            img.width(),
+            img.height(),
+            jb.len()
+        );
+        for (tag, (e, s)) in [("same_quality", same_q), ("same_size", same_size)] {
+            let file = format!("{stem}_ai_{tag}.png");
+            let rgb = e.to_rgb();
+            rgb.save(format!("{outdir}/{file}")).map_err(|e| e.to_string())?;
+            let p = color::psnr(color::rgb_mse(&img, &rgb));
+            entry.push_str(&format!(",{tag}:{{file:\"{file}\",bytes:{},ssim:{s:.4},psnr:{p:.2}}}", e.bytes.len()));
+            println!("  {stem:<24} {tag:<13} AI {:>8} B SSIM {s:.4} PSNR {p:.2} | JPEG q{ref_q} {:>8} B SSIM {jssim:.4} PSNR {jpsnr:.2}", e.bytes.len(), jb.len());
+        }
+        entry.push_str("},\n");
+        js.push_str(&entry);
+    }
+    js.push_str("];\n");
+    std::fs::write(format!("{outdir}/pics.js"), js).map_err(|e| e.to_string())?;
+    println!("site pictures -> {outdir} (pics.js)");
+    Ok(())
+}
+
+/// Visual check: per-block choice vs one fixed table at (almost) the same file size.
+/// Writes original/fixed/adaptive PNGs, a colour map of the chosen tables, a side-by-side
+/// image, and 3x zooms of the region that improved most and the one that got worst.
+fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
+    use image::{Rgb, RgbImage};
+    let img = load_rgb(inp.as_ref())?;
+    let met = metric(o)?;
+    let (strat, set) = parse_strategy_set(o.get("mode").map(String::as_str).unwrap_or("oracle"), &table_set(o)?)?;
+    let k: f32 = kval(o, met)?;
+    let q: u8 = get(o, "q", 40u8)?;
+    std::fs::create_dir_all(outdir).map_err(|e| e.to_string())?;
+    let orig_y = color::rgb_to_ycc(&img).y;
+
+    let ad = encode_image(
+        &img,
+        &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1 },
+    );
+    // baseline: one fixed table (--baseline, default Annex K) at the quality whose file size
+    // is closest to the adaptive file
+    let base_set = parse_set(o.get("baseline").map(String::as_str).unwrap_or("annexk:1"))?;
+    let fixed = Strategy::Fixed(0);
+    let fx = (1..=100u8)
+        .into_par_iter()
+        .map(|fq| {
+            encode_image(
+                &img,
+                &EncodeParams { q: fq, k_lambda: k, metric: met, set: &base_set, strategy: &fixed, sample_rate: 0.0, seed: 1 },
+            )
+        })
+        .min_by_key(|e| (e.bytes.len() as i64 - ad.bytes.len() as i64).abs())
+        .unwrap();
+
+    let (ra, rf) = (ad.to_rgb(), fx.to_rgb());
+    let report = |name: &str, e: &codec::Encoded, rgb: &RgbImage| {
+        println!(
+            "  {:<9} {:>7} bytes  {:.3} bpp  PSNR-RGB {:.2} dB  SSIM {:.4}",
+            name,
+            e.bytes.len(),
+            e.bpp(),
+            color::psnr(color::rgb_mse(&img, rgb)),
+            color::ssim(&orig_y, &e.planes[0])
+        );
+    };
+    println!("demo {inp} (q {q}, {}, metric {met:?}):", strat.name());
+    report("fixed", &fx, &rf);
+    report("adaptive", &ad, &ra);
+
+    // colour map of the chosen tables over a grey copy of the image
+    let (w, h) = (img.width(), img.height());
+    let bw = (w as usize + 7) / 8;
+    let pal = [[40u8, 110, 255], [40, 200, 80], [250, 210, 30], [235, 50, 40]];
+    let mut map = RgbImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let m = ad.luma_modes[(y as usize / 8) * bw + x as usize / 8] as usize;
+            let g = orig_y.d[y as usize * w as usize + x as usize];
+            let c = pal[m];
+            let mix = |cc: u8| (0.45 * g + 0.55 * cc as f32).clamp(0.0, 255.0) as u8;
+            map.put_pixel(x, y, Rgb([mix(c[0]), mix(c[1]), mix(c[2])]));
+        }
+    }
+
+    let mut side = RgbImage::new(w * 3, h);
+    for (i, im) in [&rf, &ra, &map].iter().enumerate() {
+        image::imageops::replace(&mut side, *im, (i as u32 * w) as i64, 0);
+    }
+
+    // windows where the per-block choice helped most / hurt most (luma squared error)
+    let win = 96u32.min(w).min(h);
+    let err = |e: &codec::Encoded, x0: u32, y0: u32| -> f64 {
+        let mut s = 0.0;
+        for y in y0..y0 + win {
+            for x in x0..x0 + win {
+                let a = orig_y.d[(y * w + x) as usize] as f64;
+                let b = e.planes[0].d[y as usize * e.planes[0].w + x as usize].clamp(0.0, 255.0) as f64;
+                s += (a - b) * (a - b);
+            }
+        }
+        s
+    };
+    let (mut best, mut worst) = ((0u32, 0u32, f64::MIN), (0u32, 0u32, f64::MAX));
+    for y0 in (0..=h - win).step_by(32) {
+        for x0 in (0..=w - win).step_by(32) {
+            let gain = err(&fx, x0, y0) - err(&ad, x0, y0);
+            if gain > best.2 {
+                best = (x0, y0, gain);
+            }
+            if gain < worst.2 {
+                worst = (x0, y0, gain);
+            }
+        }
+    }
+    let zoom = |x0: u32, y0: u32| -> RgbImage {
+        let z = 3;
+        let mut out = RgbImage::new(win * z * 3 + 8, win * z);
+        for (i, im) in [&img, &rf, &ra].iter().enumerate() {
+            for y in 0..win * z {
+                for x in 0..win * z {
+                    let p = *im.get_pixel(x0 + x / z, y0 + y / z);
+                    out.put_pixel(i as u32 * (win * z + 4) + x, y, p);
+                }
+            }
+        }
+        out
+    };
+    let p = |n: &str| format!("{outdir}/{n}");
+    let save = |im: &RgbImage, n: &str| im.save(p(n)).map_err(|e| e.to_string());
+    save(&img, "0_original.png")?;
+    save(&rf, "1_fixed.png")?;
+    save(&ra, "2_adaptive.png")?;
+    save(&map, "3_mode_map.png")?;
+    save(&side, "4_side_by_side.png")?;
+    save(&zoom(best.0, best.1), "5_zoom_most_improved.png")?;
+    save(&zoom(worst.0, worst.1), "6_zoom_most_worse.png")?;
+    let tot = ad.luma_modes.len().max(1);
+    let colours = ["blue", "green", "yellow", "red", "purple", "cyan", "orange", "white"];
+    let share: Vec<String> = (0..set.n())
+        .map(|m| {
+            let c = ad.luma_modes.iter().filter(|&&x| x as usize == m).count() as f64;
+            format!("{} ({}) {:.0}%", set.describe().split(',').nth(m).unwrap_or("?"), colours[m], 100.0 * c / tot as f64)
+        })
+        .collect();
+    println!("  luma table share: {}", share.join(" / "));
+    println!("  zoom most improved at ({}, {}), most worse at ({}, {}); files in {outdir}", best.0, best.1, worst.0, worst.1);
+    Ok(())
+}
+
+/// Blind A/B material: for each image, the chosen strategy (usually the AI) against a real
+/// JPEG, fixed Annex K and fixed flat (both in our codec), each at the closest file size.
+/// Writes PNGs plus pairs.js (window.PAIRS) for the HTML viewer.
+fn cmd_abtest(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
+    let met = metric(o)?;
+    let k = kval(o, met)?;
+    let q: u8 = get(o, "q", 30u8)?;
+    let (strat, set) = parse_strategy_set(o.get("mode").map(String::as_str).unwrap_or("oracle"), &table_set(o)?)?;
+    std::fs::create_dir_all(outdir).map_err(|e| e.to_string())?;
+    let mut js = String::from("window.PAIRS = [\n");
+    for path in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let img = load_rgb(path.as_ref())?;
+        let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("img").to_string();
+        let orig_y = color::rgb_to_ycc(&img).y;
+        let enc = |s: &Strategy, set: &quant::TableSet, q: u8| {
+            encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set, strategy: s, sample_rate: 0.0, seed: 1 })
+        };
+        let ai = enc(&strat, &set, q);
+        let target = ai.bytes.len() as i64;
+        // (label, bytes, decoded rgb, luma plane for SSIM)
+        let mut versions: Vec<(String, usize, image::RgbImage, color::Plane)> = Vec::new();
+        versions.push((format!("AI ({} mod)", set.n()), ai.bytes.len(), ai.to_rgb(), ai.planes[0].clone()));
+        let jp = (1..=100u8)
+            .into_par_iter()
+            .map(|jq| jpeg_encode(&img, jq).map(|b| (jq, b)))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .min_by_key(|(_, b)| (b.len() as i64 - target).abs())
+            .unwrap();
+        let jdec = jpeg_decode(&jp.1)?;
+        std::fs::write(format!("{outdir}/{stem}_jpeg_q{}.jpg", jp.0), &jp.1).map_err(|e| e.to_string())?;
+        versions.push(("JPEG".into(), jp.1.len(), jdec.clone(), color::rgb_to_ycc(&jdec).y));
+        for (label, tbl) in [("Sabit Annex K", "annexk:1"), ("Sabit flat", "flat:1")] {
+            let bs = parse_set(tbl)?;
+            let fx = (1..=100u8)
+                .into_par_iter()
+                .map(|fq| enc(&Strategy::Fixed(0), &bs, fq))
+                .min_by_key(|e| (e.bytes.len() as i64 - target).abs())
+                .unwrap();
+            versions.push((label.into(), fx.bytes.len(), fx.to_rgb(), fx.planes[0].clone()));
+        }
+        img.save(format!("{outdir}/{stem}_orig.png")).map_err(|e| e.to_string())?;
+        let mut entries = Vec::new();
+        for (i, (label, bytes, rgb, y)) in versions.iter().enumerate() {
+            let file = format!("{stem}_v{i}.png");
+            rgb.save(format!("{outdir}/{file}")).map_err(|e| e.to_string())?;
+            let ssim = color::ssim(&orig_y, y);
+            let psnr = color::psnr(color::rgb_mse(&img, rgb));
+            println!("  {stem:<8} {label:<14} {bytes:>7} bytes  SSIM {ssim:.4}  PSNR-RGB {psnr:.2} dB");
+            entries.push(format!(
+                "{{file:\"{file}\",label:\"{label}\",bytes:{bytes},ssim:{ssim:.4},psnr:{psnr:.2}}}"
+            ));
+        }
+        // AI against each competitor
+        for c in 1..entries.len() {
+            js.push_str(&format!("  {{img:\"{stem}\",orig:\"{stem}_orig.png\",a:{},b:{}}},\n", entries[0], entries[c]));
+        }
+    }
+    js.push_str("];\n");
+    std::fs::write(format!("{outdir}/pairs.js"), js).map_err(|e| e.to_string())?;
+    println!("abtest material -> {outdir} (pairs.js)");
+    Ok(())
+}
+
+/// "Which one is the original?" material for high quality: per image a reference JPEG
+/// (--ref-q, default 90) and our mode at --ratios of that JPEG's size (default
+/// 1,0.8,0.7,0.6). Writes PNGs plus trials.js (window.TRIALS) for the HTML viewer.
+fn cmd_origtest(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
+    let met = metric(o)?;
+    let k = kval(o, met)?;
+    let ref_q: u8 = get(o, "ref-q", 90u8)?;
+    let ratios: Vec<f64> = o
+        .get("ratios")
+        .map(String::as_str)
+        .unwrap_or("1,0.8,0.7,0.6")
+        .split(',')
+        .map(|s| s.trim().parse::<f64>().map_err(|_| format!("bad ratio {s}")))
+        .collect::<Result<_, _>>()?;
+    let (strat, set) = parse_strategy_set(o.get("mode").map(String::as_str).unwrap_or("oracle"), &table_set(o)?)?;
+    std::fs::create_dir_all(outdir).map_err(|e| e.to_string())?;
+    let mut js = String::from("window.TRIALS = [\n");
+    for path in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let img = load_rgb(path.as_ref())?;
+        let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("img").replace(' ', "_");
+        let orig_y = color::rgb_to_ycc(&img).y;
+        img.save(format!("{outdir}/{stem}_orig.png")).map_err(|e| e.to_string())?;
+        let jb = jpeg_encode(&img, ref_q)?;
+        let jdec = jpeg_decode(&jb)?;
+        let jfile = format!("{stem}_jpeg{ref_q}.png");
+        jdec.save(format!("{outdir}/{jfile}")).map_err(|e| e.to_string())?;
+        let jssim = color::ssim(&orig_y, &color::rgb_to_ycc(&jdec).y);
+        println!("  {stem:<22} JPEG q{ref_q:<3}        {:>8} bytes  SSIM {jssim:.4}", jb.len());
+        js.push_str(&format!(
+            "  {{img:\"{stem}\",orig:\"{stem}_orig.png\",file:\"{jfile}\",label:\"JPEG q{ref_q}\",ratio:1,bytes:{},ssim:{jssim:.4}}},\n",
+            jb.len()
+        ));
+        // our encodes for every quality once, then pick the closest size per ratio
+        let encs: Vec<codec::Encoded> = (1..=100u8)
+            .into_par_iter()
+            .map(|q| encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1 }))
+            .collect();
+        for &r in &ratios {
+            let target = (jb.len() as f64 * r) as i64;
+            let e = encs.iter().min_by_key(|e| (e.bytes.len() as i64 - target).abs()).unwrap();
+            let file = format!("{stem}_ai{:.0}.png", r * 100.0);
+            e.to_rgb().save(format!("{outdir}/{file}")).map_err(|e| e.to_string())?;
+            let ssim = color::ssim(&orig_y, &e.planes[0]);
+            let label = format!("AI %{:.0}", r * 100.0);
+            println!("  {stem:<22} {label:<16} {:>8} bytes  SSIM {ssim:.4}", e.bytes.len());
+            js.push_str(&format!(
+                "  {{img:\"{stem}\",orig:\"{stem}_orig.png\",file:\"{file}\",label:\"{label}\",ratio:{r},bytes:{},ssim:{ssim:.4}}},\n",
+                e.bytes.len()
+            ));
+        }
+    }
+    js.push_str("];\n");
+    std::fs::write(format!("{outdir}/trials.js"), js).map_err(|e| e.to_string())?;
+    println!("origtest material -> {outdir} (trials.js)");
+    Ok(())
+}
+
+fn cmd_gen_data(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
+    let qs = qlist(o)?;
+    let met = metric(o)?;
+    let k: f32 = kval(o, met)?;
+    let rate: f32 = get(o, "sample", 0.02f32)?;
+    let limit: usize = get(o, "limit", usize::MAX)?;
+    let set = table_set(o)?;
+    let files = list_images(dir, limit)?;
+    println!(
+        "gen-data: {} images, q = {:?}, sample rate {rate}, k = {k}, metric = {met:?}, tables = {}",
+        files.len(),
+        qs,
+        set.describe()
+    );
+    let mut w = std::io::BufWriter::new(std::fs::File::create(out).map_err(|e| e.to_string())?);
+    let t = Instant::now();
+    let (mut total, mut labels) = (0usize, [0usize; quant::MAX_MODES]);
+    let strat = Strategy::Oracle;
+    for (ci, chunk) in files.chunks(32).enumerate() {
+        let parts: Vec<Result<Vec<dataset::Sample>, String>> = chunk
+            .par_iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let img = load_rgb(f)?;
+                let mut v = Vec::new();
+                for &q in &qs {
+                    let seed = ((ci * 32 + i) as u64) << 8 | q as u64;
+                    let prm = EncodeParams {
+                        q,
+                        k_lambda: k,
+                        metric: met,
+                        set: &set,
+                        strategy: &strat,
+                        sample_rate: rate,
+                        seed,
+                    };
+                    v.extend(encode_image(&img, &prm).samples);
+                }
+                Ok(v)
+            })
+            .collect();
+        for p in parts {
+            let p = p?;
+            for s in &p {
+                labels[s.label as usize] += 1;
+            }
+            total += p.len();
+            dataset::append(&mut w, &p).map_err(|e| e.to_string())?;
+        }
+        println!(
+            "  {}/{} images, {} samples, {:.0}s",
+            (ci * 32 + chunk.len()).min(files.len()),
+            files.len(),
+            total,
+            t.elapsed().as_secs_f64()
+        );
+    }
+    use std::io::Write;
+    w.flush().map_err(|e| e.to_string())?;
+    let pct: Vec<String> =
+        labels[..set.n()].iter().map(|&c| format!("{:.1}%", 100.0 * c as f64 / total.max(1) as f64)).collect();
+    println!("done: {total} samples -> {out}; oracle mode share {:?}", pct);
+    Ok(())
+}
+
+fn report_baselines(s: &[dataset::Sample]) {
+    let nm = s.first().map_or(0, |x| x.n as usize);
+    for m in 0..nm {
+        let (r, a) = select::evaluate(s, |_| m);
+        println!("  always mode {m}: regret {r:.3} bits/block, agrees with oracle {:.1}%", a * 100.0);
+    }
+}
+
+fn cmd_fit_rule(data: &str, out: &str) -> Result<(), String> {
+    let s = dataset::load(data).map_err(|e| e.to_string())?;
+    println!("{} samples", s.len());
+    report_baselines(&s);
+    let rule = select::fit_rule(&s);
+    let (r, a) = select::evaluate(&s, |x| rule.pick(if x.kind == 0 { quant::PlaneKind::Luma } else { quant::PlaneKind::Chroma }, &x.f));
+    println!("  fitted rule:   regret {r:.3} bits/block, agrees with oracle {:.1}%", a * 100.0);
+    rule.save(out).map_err(|e| e.to_string())?;
+    println!("rule -> {out}");
+    Ok(())
+}
+
+fn cmd_eval(data: &str, o: &Opts) -> Result<(), String> {
+    let s = dataset::load(data).map_err(|e| e.to_string())?;
+    println!("{} samples", s.len());
+    report_baselines(&s);
+    let kind = |x: &dataset::Sample| if x.kind == 0 { quant::PlaneKind::Luma } else { quant::PlaneKind::Chroma };
+    if let Some(p) = o.get("rule") {
+        let rule = Rule::load(p)?;
+        let (r, a) = select::evaluate(&s, |x| rule.pick(kind(x), &x.f));
+        println!("  rule:  regret {r:.3} bits/block, agrees with oracle {:.1}%", a * 100.0);
+    }
+    if let Some(p) = o.get("model") {
+        let net = Mlp::load(p)?;
+        let (r, a) = select::evaluate(&s, |x| net.pick(&select::sample_input(x)));
+        println!("  model: regret {r:.3} bits/block, agrees with oracle {:.1}%", a * 100.0);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "train")]
+fn cmd_train(data: &str, out: &str, o: &Opts) -> Result<(), String> {
+    let cfg = train::TrainConfig {
+        epochs: get(o, "epochs", 8usize)?,
+        hidden: get(o, "hidden", 64usize)?,
+        batch: get(o, "batch", 4096usize)?,
+        lr: get(o, "lr", 0.002f64)?,
+        gpu: o.get("backend").map(String::as_str).unwrap_or("gpu") == "gpu",
+        // ~370 bytes per record in memory: 6M records ~ 2.2 GB
+        max: get(o, "max", 6_000_000usize)?,
+    };
+    // --all: chunked training over every record instead of thinning to --max
+    if o.contains_key("all") {
+        train::run_chunked(data, out, &cfg)
+    } else {
+        train::run(data, out, &cfg)
+    }
+}
+
+#[cfg(not(feature = "train"))]
+fn cmd_train(_: &str, _: &str, _: &Opts) -> Result<(), String> {
+    Err("built without training support; rebuild with: cargo build --release --features train".into())
+}

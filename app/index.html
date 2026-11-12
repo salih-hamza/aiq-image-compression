@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIQ · Fotoğraf sıkıştır ve JPEG ile karşılaştır</title>
+<style>
+  :root { color-scheme: light; --page:#e9ecf1; --surface:#f7f8fa; --line:#d5dae2; --ink:#0b0b0b; --ink-2:#4a4f5a; --muted:#7d828d; --acc:#2a78d6; --good:#006300; --bad:#b3261e; }
+  :root[data-theme="dark"] { color-scheme: dark; --page:#1d2330; --surface:#262d3b; --line:#3a4356; --ink:#f0efec; --ink-2:#c3c6cf; --muted:#8e95a3; --acc:#3987e5; --good:#0ca30c; --bad:#e66767; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--page); color:var(--ink); font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  .wrap { max-width:1180px; margin:0 auto; padding:0 24px; }
+  header { border-bottom:1px solid var(--line); }
+  header .wrap { display:flex; align-items:center; gap:14px; height:56px; }
+  header b { font-size:16px; } header .note { margin-right:auto; }
+  .note { font-size:13px; color:var(--muted); }
+  h1 { font-size:28px; margin:28px 0 6px; } h2 { font-size:18px; margin:0 0 10px; }
+  .sub { color:var(--ink-2); margin:0 0 18px; }
+  button, select { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  button[aria-pressed="true"] { background:var(--acc); border-color:var(--acc); color:#fff; }
+  button.primary { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+  a.btn { display:inline-block; text-decoration:none; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:7px 12px; }
+  a.btn:hover { border-color:var(--acc); }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; border-right:1px solid var(--line); }
+  .seg button:last-child { border-right:0; }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
+  .drop { border:2px dashed var(--line); border-radius:12px; padding:34px; text-align:center; cursor:pointer; transition:border-color .15s, background .15s; }
+  .drop.over { border-color:var(--acc); background:color-mix(in srgb, var(--acc) 8%, transparent); }
+  .drop b { font-size:17px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:14px 0 0; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:16px 0; }
+  .stat .h { font-size:13px; color:var(--ink-2); }
+  .stat .big { font-size:26px; font-weight:650; }
+  .stat .d { font-size:13px; color:var(--muted); }
+  .win { color:var(--good); font-weight:650; } .lose { color:var(--bad); font-weight:650; }
+  .viewer { position:relative; overflow:hidden; border-radius:10px; background:#111; user-select:none; touch-action:none; cursor:ew-resize; }
+  .viewer .layer { position:absolute; inset:0; }
+  .viewer img { width:100%; height:100%; object-fit:contain; display:block; }
+  .viewer.zoomed img { image-rendering:pixelated; }
+  .viewer .bar { position:absolute; top:0; bottom:0; width:2px; background:#fff; left:50%; box-shadow:0 0 0 1px #0006; }
+  .viewer .knob { position:absolute; top:50%; left:50%; width:34px; height:34px; margin:-17px 0 0 -17px; border-radius:50%; background:#fff; box-shadow:0 2px 8px #0008; display:grid; place-items:center; color:#222; }
+  .viewer .tag { position:absolute; top:10px; background:#000a; color:#fff; font-size:13px; padding:3px 8px; border-radius:6px; }
+  .ramp { display:flex; gap:2px; margin-top:10px; }
+  .ramp div { flex:1; font-size:11px; text-align:center; padding:4px 0; border-radius:4px; }
+  .busy { display:none; align-items:center; gap:10px; color:var(--ink-2); margin-top:14px; }
+  .busy.on { display:flex; }
+  .spin { width:18px; height:18px; border:3px solid var(--line); border-top-color:var(--acc); border-radius:50%; animation:r 1s linear infinite; }
+  @keyframes r { to { transform:rotate(360deg); } }
+  .err { color:var(--bad); margin-top:12px; }
+  table { border-collapse:collapse; width:100%; font-size:14px; }
+  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+  section { margin-bottom:22px; }
+  .quality { margin-top:16px; }
+  .qhead { display:flex; align-items:flex-end; gap:18px; flex-wrap:wrap; margin-bottom:10px; }
+  .qval { font-size:34px; font-weight:650; line-height:1; min-width:110px; }
+  .presets { display:flex; gap:8px; flex-wrap:wrap; }
+  .presets button { line-height:1.25; padding:6px 12px; text-align:left; }
+  .presets button small { color:var(--muted); }
+  .presets button[aria-pressed="true"] small { color:#fffc; }
+  input[type=range] { width:100%; accent-color:var(--acc); height:28px; cursor:pointer; }
+  .scale { display:flex; justify-content:space-between; gap:10px; font-size:12px; color:var(--muted); }
+  .scale #qdesc { color:var(--ink-2); font-weight:600; }
+  .ratio { display:flex; align-items:center; gap:8px; margin-top:6px; font-size:12px; color:var(--muted); }
+  .ratio .track { flex:1; height:6px; background:var(--line); border-radius:3px; overflow:hidden; }
+  .ratio .fill { height:100%; background:var(--acc); border-radius:3px; }
+  @media (max-width:820px) { .stats { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header><div class="wrap"><b>AIQ</b><span class="note">yapay zekâ destekli görüntü sıkıştırma · yerel uygulama</span><a class="btn" href="/results/" title="Grafikler, kalite seviyesine göre JPEG karşılaştırması, son test, model kartı">Sonuçlar ve tablolar →</a><button id="theme" title="Tema">◐</button></div></header>
+<main class="wrap">
+  <h1>Fotoğrafını sıkıştır, JPEG ile karşılaştır</h1>
+  <p class="sub">Bir fotoğraf bırak: aynı fotoğraf seçtiğin kalitede <b>JPEG</b> ve <b>AIQ (AI)</b> olarak sıkıştırılır, ikisi yan yana karşılaştırılır. Her kalite seviyesinde aynı, tek bir genel yapay zekâ modeli çalışır. Her şey bu bilgisayarda olur, fotoğraf hiçbir yere gönderilmez.</p>
+
+  <section class="card">
+    <div class="drop" id="drop"><b>Fotoğrafı buraya sürükle</b><br><span class="note">ya da tıklayıp seç · PNG / JPG · <b>.aiq</b> dosyası bırakırsan açar</span></div>
+    <input type="file" id="file" accept=".png,.jpg,.jpeg,.aiq" hidden>
+    <div class="quality">
+      <div class="qhead">
+        <div><div class="note">Kalite</div><div class="qval">%<span id="qv">85</span></div></div>
+        <div class="presets" id="presets">
+          <button data-q="70">Web<br><small>%70</small></button>
+          <button data-q="85" aria-pressed="true">Telefon fotoğrafı<br><small>%85</small></button>
+          <button data-q="90">Yüksek<br><small>%90</small></button>
+          <button data-q="95">Neredeyse kayıpsız<br><small>%95</small></button>
+        </div>
+      </div>
+      <input type="range" id="level" min="10" max="100" step="1" value="85" aria-label="Kalite yüzdesi">
+      <div class="scale"><span>%10 · küçük dosya, görünür bozulma</span><span id="qdesc">Telefon fotoğrafı kalitesi</span><span>%100 · en büyük dosya</span></div>
+    </div>
+    <div class="row">
+      <div class="seg" id="mode"><button aria-pressed="true" data-m="same_quality" title="AI, JPEG ile aynı kaliteye en küçük dosyayla ulaşır">Aynı kalite, en küçük dosya</button><button data-m="same_size" title="AI, JPEG ile aynı dosya boyutunda en iyi kaliteyi verir">Aynı boyut, en iyi kalite</button></div>
+      <span class="note">Fotoğraf yüklüyken kaliteyi ya da modu değiştirdiğin an yeniden üretilir.</span>
+    </div>
+    <div class="busy" id="busy"><div class="spin"></div><span id="busyText">İşleniyor…</span></div>
+    <div class="err" id="err"></div>
+  </section>
+
+  <section id="result" style="display:none">
+    <div class="stats" id="stats"></div>
+    <div class="card">
+      <div class="row" style="margin:0 0 12px">
+        <div class="seg" id="view"><button aria-pressed="true" data-v="jpeg">JPEG ↔ AI</button><button data-v="orig">Orijinal ↔ AI</button><button data-v="map">AI'nın kararları</button></div>
+        <div class="seg" id="zoom"><button aria-pressed="true" data-z="1">1×</button><button data-z="2">2×</button><button data-z="4">4×</button></div>
+        <span class="note">Ayırıcıyı sürükle · yakınlaştırınca fareyle gezin</span>
+      </div>
+      <div class="viewer" id="viewer">
+        <div class="layer"><img id="imgA" alt=""></div>
+        <div class="layer" id="topLayer"><img id="imgB" alt=""></div>
+        <div class="bar" id="vbar"></div><div class="knob" id="vknob">⇔</div>
+        <span class="tag" id="tagA" style="left:10px"></span><span class="tag" id="tagB" style="right:10px"></span>
+      </div>
+      <div id="mapLegend" style="display:none"></div>
+      <div class="row" id="downloads"></div>
+    </div>
+  </section>
+
+  <section id="decoded" style="display:none" class="card">
+    <h2>AIQ dosyası</h2>
+    <div id="decInfo" class="note"></div>
+    <img id="decImg" alt="" style="width:100%;border-radius:10px;margin-top:10px">
+    <div class="row" id="decDl"></div>
+  </section>
+
+  <section class="card" id="histBox" style="display:none">
+    <h2>Bu oturumdaki sonuçlar</h2>
+    <div id="hist"></div>
+  </section>
+</main>
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const KB = b => b >= 1048576 ? (b / 1048576).toFixed(2) + ' MB' : (b / 1024).toFixed(0) + ' KB';
+  const saved = localStorage.getItem('aiqTheme');
+  if (saved) document.documentElement.dataset.theme = saved;
+  else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
+  $('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('aiqTheme', t); };
+
+  let lastFile = null, res = null, view = 'jpeg', zoom = 1, split = 50, dragging = false;
+  const history = [];
+  const seg = (sel, attr, cb) => document.querySelectorAll(sel + ' button').forEach(b => b.onclick = () => { document.querySelectorAll(sel + ' button').forEach(x => x.setAttribute('aria-pressed', x === b)); cb(b.dataset[attr]); });
+  let mode = 'same_quality';
+  seg('#mode', 'm', m => { mode = m; run(); });
+
+  // quality: slider + presets, shown as a percentage
+  const level = $('#level');
+  const describe = q => q < 40 ? 'Düşük kalite · çok küçük dosya' : q < 70 ? 'Orta · web görselleri' : q < 78 ? 'Web kalitesi' : q < 91 ? 'Telefon fotoğrafı kalitesi' : q < 98 ? 'Neredeyse kayıpsız' : 'En yüksek kalite';
+  function setQ(q) {
+    level.value = q; $('#qv').textContent = q; $('#qdesc').textContent = describe(+q);
+    document.querySelectorAll('#presets button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.q === +q));
+  }
+  // live: regenerate shortly after the slider stops moving (not on every pixel)
+  let slideTimer = null;
+  level.oninput = () => { setQ(level.value); clearTimeout(slideTimer); slideTimer = setTimeout(run, 300); };
+  document.querySelectorAll('#presets button').forEach(b => b.onclick = () => { setQ(b.dataset.q); run(); });
+  setQ(85);
+  seg('#view', 'v', v => { view = v; show(); });
+  seg('#zoom', 'z', z => { zoom = +z; applyZoom(); });
+
+  const drop = $('#drop'), file = $('#file');
+  drop.onclick = () => file.click();
+  file.onchange = () => file.files[0] && handle(file.files[0]);
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) handle(e.dataTransfer.files[0]); };
+
+  let timer = null;
+  function busy(on, text) {
+    $('#busy').classList.toggle('on', on); $('#err').textContent = '';
+    clearInterval(timer);
+    if (on) { const t0 = Date.now(); const upd = () => $('#busyText').textContent = `${text} ${((Date.now() - t0) / 1000).toFixed(0)} s`; upd(); timer = setInterval(upd, 500); }
+  }
+
+  // A dropped photo is kept; any change of quality or mode re-runs it right away with the
+  // current setting (no cache). If a run is in progress, the latest setting runs next.
+  let running = false, again = false, fileSeq = 0;
+  const key = () => `${$('#level').value}|${mode}`;
+
+  function handle(f) {
+    if (f.name.toLowerCase().endsWith('.aiq')) return openAiq(f);
+    lastFile = f; fileSeq++;
+    run();
+  }
+
+  async function run() {
+    if (!lastFile) return;
+    if (running) { again = true; return; }       // run the latest setting when the current one ends
+    running = true;
+    const seq = fileSeq, f = lastFile, q = $('#level').value, m = mode;
+    busy(true, `Sıkıştırılıyor (kalite %${q}, ${m === 'same_size' ? 'aynı boyut' : 'aynı kalite'}: JPEG + AI arıyor)… büyük fotoğraflarda 10–30 saniye sürebilir ·`);
+    try {
+      const r = await fetch(`/api/compress?q=${q}&mode=${m}`, { method: 'POST', body: f });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+      if (seq === fileSeq) {
+        const out = { ...j, name: f.name };
+        history.unshift(out);
+        // show it only if the user still has this setting selected
+        if (key() === `${q}|${m}`) { res = out; render(); }
+      }
+    } catch (e) { $('#err').textContent = 'Hata: ' + e.message; }
+    finally {
+      busy(false); running = false;
+      if (again) { again = false; run(); }
+    }
+  }
+
+  async function openAiq(f) {
+    busy(true, 'AIQ dosyası açılıyor…');
+    try {
+      const r = await fetch('/api/decode', { method: 'POST', body: f });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+      $('#decoded').style.display = 'block';
+      $('#decInfo').textContent = `${f.name} · ${j.w}×${j.h} · ${KB(j.bytes)} · ${j.ms.toFixed(0)} ms'de açıldı`;
+      $('#decImg').src = `/r/${j.id}/decoded.png`;
+      $('#decDl').innerHTML = `<a class="btn" href="/r/${j.id}/decoded.png?download">PNG olarak indir</a>`;
+      $('#decoded').scrollIntoView({ behavior: 'smooth' });
+    } catch (e) { $('#err').textContent = 'Hata: ' + e.message; }
+    finally { busy(false); }
+  }
+
+  function render() {
+    const j = res, J = j.jpeg, A = j.ai;
+    const saving = (1 - A.bytes / J.bytes) * 100;
+    const dS = A.ssim - J.ssim, dP = A.psnr - J.psnr;
+    const sign = (v, d) => (v >= 0 ? '+' : '') + v.toFixed(d);
+    $('#result').style.display = 'block';
+    // proportions against the uncompressed image (3 bytes per pixel)
+    const raw = j.w * j.h * 3;
+    const pct = b => (100 * b / raw);
+    const fmtPct = p => p >= 10 ? p.toFixed(0) : p.toFixed(1);
+    const ratioBar = (b, max) => `<div class="ratio"><div class="track"><div class="fill" style="width:${Math.max(1.5, 100 * b / max).toFixed(1)}%"></div></div><span>ham boyutun %${fmtPct(pct(b))}'i · 1:${(raw / b).toFixed(0)}</span></div>`;
+    const maxB = Math.max(J.bytes, A.bytes);
+    $('#stats').innerHTML = `
+      <div class="card stat"><div class="h">Orijinal</div><div class="big">${j.w}×${j.h}</div><div class="d">${j.mp.toFixed(1)} megapiksel · sıkıştırılmamış ${KB(raw)} · yüklenen dosya ${KB(j.upload_bytes)}</div></div>
+      <div class="card stat"><div class="h">JPEG · kalite %${J.q}</div><div class="big">${KB(J.bytes)}</div>
+        <div class="d">SSIM ${J.ssim.toFixed(4)} · PSNR ${J.psnr.toFixed(2)} dB · ${J.ms.toFixed(0)} ms</div>${ratioBar(J.bytes, maxB)}</div>
+      <div class="card stat"><div class="h">AI (${j.mode === 'same_size' ? 'aynı boyut' : 'aynı kalite'})</div>
+        <div class="big">${KB(A.bytes)} <span class="${saving > 0.5 ? 'win' : saving < -0.5 ? 'lose' : ''}" style="font-size:18px">${saving >= 0 ? '−' : '+'}%${Math.abs(saving).toFixed(0)}</span></div>
+        <div class="d">SSIM ${A.ssim.toFixed(4)} (${sign(dS, 4)}) · PSNR ${A.psnr.toFixed(2)} dB (${sign(dP, 2)}) · ${A.ms.toFixed(0)} ms</div>${ratioBar(A.bytes, maxB)}</div>`;
+    $('#downloads').innerHTML = `
+      <a class="btn" href="/r/${j.id}/ai.aiq?download">AIQ dosyasını indir (${KB(A.bytes)})</a>
+      <a class="btn" href="/r/${j.id}/jpeg.jpg?download">JPEG'i indir (${KB(J.bytes)})</a>
+      <a class="btn" href="/r/${j.id}/ai.png?download">AI sonucunu PNG olarak indir</a>
+      <span class="note">Toplam süre ${(j.total_ms / 1000).toFixed(1)} s (AI için ${j.ai.search_steps} deneme ile en iyi ayar arandı)</span>`;
+    const shades = ['#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#2a78d6', '#1c5cab', '#104281', '#0d366b'];
+    $('#mapLegend').innerHTML = `<div class="ramp">${j.strengths.map((s, i) => `<div style="background:${shades[i]};color:${i < 3 ? '#0b0b0b' : '#fff'}">×${s}<br>%${j.share[i]}</div>`).join('')}</div>
+      <p class="note">Açık renk = hafif sıkıştırma (ayrıntı korunur), koyu = güçlü sıkıştırma (göz fark etmeyeceği için bit tasarrufu). Altındaki sayı, blokların yüzde kaçında o gücün seçildiği.</p>`;
+    $('#viewer').style.aspectRatio = `${j.w} / ${j.h}`;
+    show(); renderHistory();
+    $('#result').scrollIntoView({ behavior: 'smooth' });
+  }
+
+  function show() {
+    if (!res) return;
+    const id = res.id;
+    const pairs = {
+      jpeg: [[`/r/${id}/jpeg.jpg`, `JPEG q${res.jpeg.q} · ${KB(res.jpeg.bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
+      orig: [[`/r/${id}/original.png`, 'Orijinal'], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
+      map: [[`/r/${id}/ai.png`, 'AI'], [`/r/${id}/map.png`, 'AI\'nın seçtiği güç']],
+    }[view];
+    $('#imgA').src = pairs[0][0]; $('#imgB').src = pairs[1][0];
+    $('#tagA').textContent = pairs[0][1]; $('#tagB').textContent = pairs[1][1];
+    $('#mapLegend').style.display = view === 'map' ? 'block' : 'none';
+    setSplit(split);
+  }
+  function setSplit(p) { split = Math.max(0, Math.min(100, p)); $('#topLayer').style.clipPath = `inset(0 0 0 ${split}%)`; $('#vbar').style.left = split + '%'; $('#vknob').style.left = split + '%'; }
+  function applyZoom(ox = 50, oy = 50) { for (const im of [$('#imgA'), $('#imgB')]) { im.style.transform = `scale(${zoom})`; im.style.transformOrigin = `${ox}% ${oy}%`; } $('#viewer').classList.toggle('zoomed', zoom > 1); }
+  const viewer = $('#viewer');
+  viewer.addEventListener('pointerdown', e => { dragging = true; viewer.setPointerCapture(e.pointerId); mv(e); });
+  viewer.addEventListener('pointerup', () => dragging = false);
+  viewer.addEventListener('pointermove', mv);
+  function mv(e) { const r = viewer.getBoundingClientRect(); const fx = (e.clientX - r.left) / r.width * 100, fy = (e.clientY - r.top) / r.height * 100; if (dragging) setSplit(fx); else if (zoom > 1) applyZoom(fx, fy); }
+
+  function renderHistory() {
+    $('#histBox').style.display = history.length ? 'block' : 'none';
+    $('#hist').innerHTML = '<table><tr><th>Dosya</th><th>Kalite</th><th>Mod</th><th class="n">JPEG</th><th class="n">AI</th><th class="n">Fark</th><th class="n">SSIM JPEG / AI</th></tr>' +
+      history.map(h => `<tr><td>${h.name}</td><td>%${h.jpeg.q}</td><td>${h.mode === 'same_size' ? 'aynı boyut' : 'aynı kalite'}</td><td class="n">${KB(h.jpeg.bytes)}</td><td class="n">${KB(h.ai.bytes)}</td><td class="n">${((1 - h.ai.bytes / h.jpeg.bytes) * 100).toFixed(0)}%</td><td class="n">${h.jpeg.ssim.toFixed(4)} / ${h.ai.ssim.toFixed(4)}</td></tr>`).join('') + '</table>';
+  }
+  setSplit(50);
+})();
+</script>
+</body>
+</html>

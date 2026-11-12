@@ -1,0 +1,37 @@
+AIQ - AI-guided photo compression
+=================================
+
+ENGLISH
+
+1. Unzip this folder anywhere.
+2. Start the app:
+   - Windows: double-click aiq.exe
+     (if SmartScreen warns "unknown publisher": More info -> Run anyway)
+   - macOS:   right-click "aiq" -> Open (first time only, the file is not signed),
+              or in Terminal:  xattr -d com.apple.quarantine ./aiq && ./aiq
+   - Linux:   chmod +x aiq && ./aiq
+3. Your browser opens http://127.0.0.1:8099 . Drop a photo (PNG or JPG),
+   pick a quality, and compare JPEG with AIQ side by side.
+   "Results and tables" at the top shows the charts and measurements.
+4. Keep the small black window open while you use the app; close it to stop.
+
+Everything runs on your own computer; photos are never uploaded anywhere.
+No GPU is needed. The .aiq files can be opened again by dropping them into the app,
+or with:  aiq decode photo.aiq photo.png
+
+
+TÜRKÇE
+
+1. Bu klasörü istediğin yere çıkar.
+2. Uygulamayı başlat:
+   - Windows: aiq.exe'ye çift tıkla
+     ("tanınmayan yayıncı" uyarısı çıkarsa: Ek bilgi -> Yine de çalıştır)
+   - macOS:   "aiq" dosyasına sağ tık -> Aç (sadece ilk sefer, dosya imzalı değil)
+   - Linux:   chmod +x aiq && ./aiq
+3. Tarayıcın http://127.0.0.1:8099 adresini açar. Fotoğrafı (PNG ya da JPG) sürükle,
+   kaliteyi seç, JPEG ile AIQ'yu yan yana karşılaştır.
+   Üstteki "Sonuçlar ve tablolar" grafikleri ve ölçümleri gösterir.
+4. Uygulamayı kullanırken küçük siyah pencere açık kalsın; kapatınca uygulama durur.
+
+Her şey kendi bilgisayarında çalışır, fotoğraflar hiçbir yere gönderilmez.
+Ekran kartı gerekmez. .aiq dosyalarını uygulamaya sürükleyerek tekrar açabilirsin.
