@@ -4,6 +4,7 @@ mod codec;
 mod color;
 mod dataset;
 mod dct;
+mod deblock;
 mod metrics;
 mod quant;
 mod rc;
@@ -33,11 +34,14 @@ aiq — AI-guided adaptive quantization codec
   aiq abtest <a.png,b.png,...> <out dir> [--q 30] [--mode model=FILE]
        blind-test material: the mode vs JPEG / fixed Annex K / fixed flat at the same file size
   aiq                                    (no arguments) start the web app and open the browser
-  aiq serve [--model FILE] [--port 8099] [--no-browser]
+  aiq serve [--model FILE] [--port 8099] [--no-browser] [--no-deblock] [--no-big]
        local web app: drop a photo, get JPEG vs AI; results and tables at /results/
   aiq origtest <a.png,...> <out dir> [--ref-q 90] [--ratios 1,0.8,0.7,0.6] [--mode model=FILE]
        'which one is the original?' material: JPEG q90 and the mode at fractions of its size
-  all encoding commands accept --metric sse|ssim (what the oracle optimises on luma, default sse)
+  all encoding commands accept --metric sse|ssim (what the oracle optimises on luma, default sse),
+  --deblock (decoder-side deblocking filter) and --big (16x16 blocks where they pay off); both
+  write AIQ3 files. In bench --modes a method can take them as suffixes: model=m.txt~16~db.
+  The app (aiq serve / double-click) uses both by default.
   and --tables SET, e.g. robidoux:0.6,robidoux:1,klein:1.6 (default annexk:0.6,1,1.6,2.6).
   Base tables: annexk flat msssim robidoux psnrhvs klein watson ahumada peterson.
   In bench --modes, NAME@SET uses its own set with '+' between modes: oracle@klein:1+watson:1
@@ -56,6 +60,8 @@ fn main() {
             model: None,
             set: quant::TableSet::parse(RELEASE_SET).expect("valid table set"),
             k: 0.08,
+            deblock: true,
+            big: true,
             open_browser: true,
         });
         if let Err(e) = res {
@@ -264,6 +270,8 @@ fn cmd_encode(inp: &str, out: &str, o: &Opts) -> Result<(), String> {
         strategy: &strat,
         sample_rate: 0.0,
         seed: 1,
+        deblock: o.contains_key("deblock"),
+        big: o.contains_key("big"),
     };
     let t = Instant::now();
     let enc = encode_image(&img, &prm);
@@ -328,8 +336,14 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
     let default_set = table_set(o)?;
     // "jpeg" = a real baseline JPEG file (libjpeg quality scale, 4:2:0, optimised Huffman)
     let is_jpeg: Vec<bool> = names.iter().map(|s| s == "jpeg").collect();
+    // suffixes per method: "~db" = deblocking filter, "~16" = 16x16 big blocks
+    // (e.g. model=m.txt~16~db); --deblock / --big turn them on for every method
+    let has = |s: &str, tag: &str| s.split('~').skip(1).any(|t| t == tag);
+    let dbs: Vec<bool> = names.iter().map(|s| has(s, "db") || o.contains_key("deblock")).collect();
+    let bigs: Vec<bool> = names.iter().map(|s| has(s, "16") || o.contains_key("big")).collect();
     let strats: Vec<(Strategy, quant::TableSet)> = names
         .iter()
+        .map(|s| s.split('~').next().unwrap_or(s))
         .map(|s| if s == "jpeg" { Ok((Strategy::Fixed(0), default_set.clone())) } else { parse_strategy_set(s, &default_set) })
         .collect::<Result<_, _>>()?;
     let files = list_images(dir, limit)?;
@@ -381,6 +395,8 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
                         strategy: st,
                         sample_rate: 0.0,
                         seed: 1,
+                        deblock: dbs[si],
+                        big: bigs[si],
                     };
                     let t = Instant::now();
                     let enc = encode_image(&img, &prm);
@@ -600,6 +616,9 @@ fn cmd_serve(o: &Opts) -> Result<(), String> {
         model,
         set,
         k: get(o, "k", 0.08f32)?,
+        // the app uses both new tools unless told not to
+        deblock: !o.contains_key("no-deblock"),
+        big: !o.contains_key("no-big"),
         open_browser: !o.contains_key("no-browser"),
     })
 }
@@ -626,7 +645,7 @@ fn cmd_sitepics(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         let encs: Vec<(codec::Encoded, f64)> = (1..=100u8)
             .into_par_iter()
             .map(|q| {
-                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1 });
+                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") });
                 let s = color::ssim(&orig_y, &e.planes[0]);
                 (e, s)
             })
@@ -678,7 +697,7 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
 
     let ad = encode_image(
         &img,
-        &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1 },
+        &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") },
     );
     // baseline: one fixed table (--baseline, default Annex K) at the quality whose file size
     // is closest to the adaptive file
@@ -689,7 +708,7 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         .map(|fq| {
             encode_image(
                 &img,
-                &EncodeParams { q: fq, k_lambda: k, metric: met, set: &base_set, strategy: &fixed, sample_rate: 0.0, seed: 1 },
+                &EncodeParams { q: fq, k_lambda: k, metric: met, set: &base_set, strategy: &fixed, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") },
             )
         })
         .min_by_key(|e| (e.bytes.len() as i64 - ad.bytes.len() as i64).abs())
@@ -805,7 +824,7 @@ fn cmd_abtest(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("img").to_string();
         let orig_y = color::rgb_to_ycc(&img).y;
         let enc = |s: &Strategy, set: &quant::TableSet, q: u8| {
-            encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set, strategy: s, sample_rate: 0.0, seed: 1 })
+            encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set, strategy: s, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") })
         };
         let ai = enc(&strat, &set, q);
         let target = ai.bytes.len() as i64;
@@ -889,7 +908,7 @@ fn cmd_origtest(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         // our encodes for every quality once, then pick the closest size per ratio
         let encs: Vec<codec::Encoded> = (1..=100u8)
             .into_par_iter()
-            .map(|q| encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1 }))
+            .map(|q| encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") }))
             .collect();
         for &r in &ratios {
             let target = (jb.len() as f64 * r) as i64;
@@ -955,6 +974,8 @@ fn cmd_gen_data(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
                         strategy: &strat,
                         sample_rate: rate,
                         seed,
+                        deblock: false,
+                        big: false,
                     };
                     v.extend(encode_image(&img, &prm).samples);
                 }

@@ -81,9 +81,119 @@ impl Dct {
     }
 }
 
+// ---------------------------------------------------------------- 16x16 (big blocks)
+/// Orthonormal 16x16 DCT-II for the big blocks (since 2026-11-13). Orthonormal like the
+/// 8x8 one, so a coefficient step gives the same per-pixel error in both sizes.
+pub struct Dct16 {
+    c: Vec<[f32; 16]>,
+    /// zigzag[k] = raster index (v*16+u) of the k-th coefficient
+    pub zigzag: [usize; 256],
+}
+
+pub fn dct16() -> &'static Dct16 {
+    static D: OnceLock<Dct16> = OnceLock::new();
+    D.get_or_init(|| {
+        let mut c = vec![[0f32; 16]; 16];
+        for (u, row) in c.iter_mut().enumerate() {
+            let a = if u == 0 { (1.0f64 / 16.0).sqrt() } else { (2.0f64 / 16.0).sqrt() };
+            for (x, v) in row.iter_mut().enumerate() {
+                let ang = ((2 * x + 1) as f64) * (u as f64) * std::f64::consts::PI / 32.0;
+                *v = (a * ang.cos()) as f32;
+            }
+        }
+        // zigzag over anti-diagonals, alternating direction (as JPEG's 8x8 order)
+        let mut zigzag = [0usize; 256];
+        let mut k = 0;
+        for s in 0..31usize {
+            let lo = s.saturating_sub(15);
+            let hi = s.min(15);
+            let range: Vec<usize> = if s % 2 == 0 { (lo..=hi).rev().collect() } else { (lo..=hi).collect() };
+            for v in range {
+                let u = s - v;
+                zigzag[k] = v * 16 + u;
+                k += 1;
+            }
+        }
+        Dct16 { c, zigzag }
+    })
+}
+
+impl Dct16 {
+    /// x: pixels row-major [y*16+x] -> F[v*16+u]
+    pub fn forward(&self, x: &[f32; 256]) -> [f32; 256] {
+        let c = &self.c;
+        let mut r = [0f32; 256];
+        for y in 0..16 {
+            for u in 0..16 {
+                let mut s = 0.0;
+                for xx in 0..16 {
+                    s += c[u][xx] * x[y * 16 + xx];
+                }
+                r[y * 16 + u] = s;
+            }
+        }
+        let mut f = [0f32; 256];
+        for v in 0..16 {
+            for u in 0..16 {
+                let mut s = 0.0;
+                for y in 0..16 {
+                    s += c[v][y] * r[y * 16 + u];
+                }
+                f[v * 16 + u] = s;
+            }
+        }
+        f
+    }
+
+    pub fn inverse(&self, f: &[f32; 256]) -> [f32; 256] {
+        let c = &self.c;
+        let mut r = [0f32; 256];
+        for y in 0..16 {
+            for u in 0..16 {
+                let mut s = 0.0;
+                for v in 0..16 {
+                    s += c[v][y] * f[v * 16 + u];
+                }
+                r[y * 16 + u] = s;
+            }
+        }
+        let mut x = [0f32; 256];
+        for y in 0..16 {
+            for xx in 0..16 {
+                let mut s = 0.0;
+                for u in 0..16 {
+                    s += c[u][xx] * r[y * 16 + u];
+                }
+                x[y * 16 + xx] = s;
+            }
+        }
+        x
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dct16_roundtrip_and_zigzag() {
+        let mut x = [0f32; 256];
+        for (i, v) in x.iter_mut().enumerate() {
+            *v = ((i * 53) % 255) as f32 - 128.0;
+        }
+        let d = dct16();
+        let y = d.inverse(&d.forward(&x));
+        for i in 0..256 {
+            assert!((x[i] - y[i]).abs() < 1e-2);
+        }
+        let mut seen = [false; 256];
+        for &z in d.zigzag.iter() {
+            assert!(!seen[z]);
+            seen[z] = true;
+        }
+        assert_eq!(d.zigzag[0], 0);
+        assert_eq!(d.zigzag[255], 255);
+    }
+
     #[test]
     fn dct_roundtrip() {
         let mut x = [0f32; 64];

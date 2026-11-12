@@ -49,6 +49,10 @@ pub struct Config {
     pub model: Option<String>,
     pub set: TableSet,
     pub k: f32,
+    /// decoder-side deblocking filter (AIQ3 files)
+    pub deblock: bool,
+    /// 16x16 big blocks (AIQ3 files)
+    pub big: bool,
     /// open the app in the default browser once the server is up
     pub open_browser: bool,
 }
@@ -415,7 +419,10 @@ fn compress(
     // AI: search on our quality knob. same_quality = smallest q that reaches the JPEG's
     // SSIM; same_size = largest q that still fits in the JPEG's size.
     let enc = |q: u8| {
-        encode_image(&img, &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1 })
+        encode_image(
+            &img,
+            &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big },
+        )
     };
     let (found, steps) = search_q(same_size, guess, |q| {
         let t = Instant::now();

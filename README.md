@@ -29,6 +29,36 @@ See [`docs/HOW_TO_USE.txt`](docs/HOW_TO_USE.txt) (English + Turkish).
 
 ---
 
+## New in v0.4: deblocking filter and 16×16 blocks
+
+Two classic codec tools, **same AI model (v3), no retraining**:
+
+* **Deblocking filter.** When a file is opened, the decoder smooths the small steps at block
+  edges (only artefact-sized steps between smooth sides; real edges are kept). Its strength
+  follows each block's quantizer step and a per-image level the encoder picks and stores in
+  one header byte.
+* **16×16 blocks.** Every 2×2 group of 8×8 blocks can be coded as one 16×16 block. The AI picks
+  the four 8×8 tables as before; the encoder then compares the cost (distortion + λ·bits) of the
+  four 8×8 blocks with a 16×16 block and keeps the cheaper one. Smooth areas (sky, walls, skin)
+  become 16×16; detail stays 8×8. No fixed quality threshold.
+
+Files that use them are **AIQ3**; AIQ2 files from earlier versions still open. The app uses
+both by default (`aiq serve --no-deblock --no-big` turns them off). Encoding takes about 1.75×
+as long (12 MP: ~0.35 s → ~0.6 s per encode); decoding is unchanged.
+
+Savings vs JPEG at equal quality (SSIM / PSNR-RGB), v0.3 → v0.4:
+
+| Set | Low (q10–40) | Web (q45–75) | Phone (q78–90) | Near-lossless (q91–97) | Overall (BD-rate) |
+|---|---:|---:|---:|---:|---:|
+| Kodak (24) | −11.8 / −17.0 → **−25.5 / −24.1** | −21.2 / −20.0 → **−27.4 / −24.7** | −28.7 / −23.9 → **−32.1 / −27.3** | −34.9 / −28.2 → **−36.5 / −29.9** | −29.6 / −25.4 → **−34.8 / −29.4** |
+| CLIC 2020 valid (102) | −15.1 / −23.7 → **−37.3 / −33.9** | −17.7 / −22.0 → **−29.1 / −30.0** | −26.6 / −26.0 → **−32.4 / −31.6** | −35.6 / −31.8 → **−38.4 / −35.1** | −30.8 / −30.5 → **−40.1 / −37.4** |
+
+These are development images (the filter scale was set on two Kodak photos; CLIC was not used
+for any v0.4 decision), so treat them as optimistic. The final Tecnick test below and the
+results website still describe v0.3; the Tecnick set is not re-run, it stays a one-time test.
+
+---
+
 ## Results at a glance
 
 All numbers compare file size **at equal quality** against a standard baseline JPEG
@@ -229,9 +259,10 @@ Run `aiq` without arguments for the full list (`gen-data`, `train`, `fit-rule`, 
 
 ```
 src/
-  codec.rs     block coding, oracle, per-block mode choice, file format (AIQ2)
+  codec.rs     block coding (8×8 and 16×16), oracle, per-block mode choice, file format (AIQ2/AIQ3)
+  deblock.rs   decoder-side deblocking filter and its per-image level choice
   rc.rs        adaptive binary range coder + bit-cost estimator
-  dct.rs       orthonormal 8×8 DCT, zigzag
+  dct.rs       orthonormal 8×8 and 16×16 DCT, zigzag
   quant.rs     the 9 base tables, table sets, quality scaling
   color.rs     YCbCr 4:2:0, PSNR, SSIM (11×11 Gaussian, parallel)
   select.rs    strategies (fixed / oracle / rule / MLP), model features, MLP inference
