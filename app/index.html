@@ -41,7 +41,11 @@
   .viewer.zoomed img { image-rendering:pixelated; }
   .viewer .bar { position:absolute; top:0; bottom:0; width:2px; background:#fff; left:50%; box-shadow:0 0 0 1px #0006; }
   .viewer .knob { position:absolute; top:50%; left:50%; width:34px; height:34px; margin:-17px 0 0 -17px; border-radius:50%; background:#fff; box-shadow:0 2px 8px #0008; display:grid; place-items:center; color:#222; }
-  .viewer .tag { position:absolute; top:10px; background:#000a; color:#fff; font-size:13px; padding:3px 8px; border-radius:6px; }
+  .viewer .tag { position:absolute; top:10px; background:#000a; color:#fff; font-size:13px; padding:3px 8px; border-radius:6px; z-index:2; }
+  .viewer .grid { position:absolute; inset:0; z-index:3; display:none; }
+  .viewer .grid button { border:1px dashed #fffa; border-radius:0; background:#0004; color:#fff; font-weight:650; font-size:16px; cursor:pointer; }
+  .viewer .grid button:hover { background:#2a78d666; border:2px solid #fff; }
+  .partbar { display:none; }
   .ramp { display:flex; gap:2px; margin-top:10px; }
   .ramp div { flex:1; font-size:11px; text-align:center; padding:4px 0; border-radius:4px; }
   .busy { display:none; align-items:center; gap:10px; color:var(--ink-2); margin-top:14px; }
@@ -119,14 +123,16 @@
       <div class="row" style="margin:0 0 12px">
         <div class="seg" id="view"><button aria-pressed="true" data-v="jpeg">JPEG ↔ AI</button><button data-v="orig" data-i18n="v_orig">Original ↔ AI</button><button data-v="map" data-i18n="v_map">The AI's decisions</button></div>
         <div class="seg" id="zoom"><button aria-pressed="true" data-z="1">1×</button><button data-z="2">2×</button><button data-z="4">4×</button></div>
-        <span class="note" data-i18n="drag_note">Drag the divider · when zoomed in, move the mouse to look around</span>
+        <span class="note" data-i18n="drag_note">Drag the divider · 2× splits the photo into 2 parts, 4× into 4: pick one to look at it up close</span>
       </div>
       <div class="viewer" id="viewer">
         <div class="layer"><img id="imgA" alt=""></div>
         <div class="layer" id="topLayer"><img id="imgB" alt=""></div>
         <div class="bar" id="vbar"></div><div class="knob" id="vknob">⇔</div>
         <span class="tag" id="tagA" style="left:10px"></span><span class="tag" id="tagB" style="right:10px"></span>
+        <div class="grid" id="grid"></div>
       </div>
+      <div class="row" style="margin-top:10px"><div class="seg partbar" id="parts"></div><span class="note" id="pickNote"></span></div>
       <div id="mapLegend" style="display:none"></div>
       <div class="row" id="downloads"></div>
     </div>
@@ -160,7 +166,7 @@
     m_q: 'Aynı kalite, en küçük dosya', m_q_t: 'AI, JPEG ile aynı kaliteye en küçük dosyayla ulaşır',
     m_s: 'Aynı boyut, en iyi kalite', m_s_t: 'AI, JPEG ile aynı dosya boyutunda en iyi kaliteyi verir',
     auto_note: 'Fotoğraf yüklüyken kaliteyi ya da modu değiştirdiğin an yeniden üretilir.',
-    v_orig: 'Orijinal ↔ AI', v_map: 'AI\'nın kararları', drag_note: 'Ayırıcıyı sürükle · yakınlaştırınca fareyle gezin',
+    v_orig: 'Orijinal ↔ AI', v_map: 'AI\'nın kararları', drag_note: 'Ayırıcıyı sürükle · 2× fotoğrafı 2 parçaya, 4× 4 parçaya böler: yakından bakmak istediğin parçayı seç',
     aiq_file: 'AIQ dosyası', hist_h: 'Bu oturumdaki sonuçlar',
     samples_t: 'Elinde fotoğraf yok mu? Bunlardan birini dene:',
   };
@@ -213,8 +219,10 @@
   level.oninput = () => { setQ(level.value); clearTimeout(slideTimer); slideTimer = setTimeout(run, 300); };
   document.querySelectorAll('#presets button').forEach(b => b.onclick = () => { setQ(b.dataset.q); run(); });
   seg('#view', 'v', v => { view = v; show(); });
-  seg('#zoom', 'z', z => { zoom = +z; applyZoom(); });
-  $('#lang').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; localStorage.setItem('aiqLang', lang); applyStatic(); if (res) render(false); };
+  // zoom = split into parts: 2× -> left/right, 4× -> four quarters; the chosen part fills the viewer
+  let part = null, picking = false;
+  seg('#zoom', 'z', z => { zoom = +z; part = null; picking = zoom > 1; layout(); });
+  $('#lang').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; localStorage.setItem('aiqLang', lang); applyStatic(); if (res) render(false); else layout(); };
   applyStatic();
 
   const drop = $('#drop'), file = $('#file');
@@ -329,8 +337,7 @@
     $('#mapLegend').innerHTML = `<div class="ramp">${j.strengths.map((s, i) => `<div style="background:${shades[i]};color:${i < 3 ? '#0b0b0b' : '#fff'}">×${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}</div>
       <p class="note">${L('Light = gentle compression (detail kept), dark = strong compression (bits saved where the eye will not notice). The number below is the share of blocks that got that strength.',
                           'Açık renk = hafif sıkıştırma (ayrıntı korunur), koyu = güçlü sıkıştırma (göz fark etmeyeceği için bit tasarrufu). Altındaki sayı, blokların yüzde kaçında o gücün seçildiği.')}</p>`;
-    $('#viewer').style.aspectRatio = `${j.w} / ${j.h}`;
-    show(); renderHistory();
+    show(); layout(); renderHistory();
     if (scroll) $('#result').scrollIntoView({ behavior: 'smooth' });
   }
 
@@ -348,12 +355,38 @@
     setSplit(split);
   }
   function setSplit(p) { split = Math.max(0, Math.min(100, p)); $('#topLayer').style.clipPath = `inset(0 0 0 ${split}%)`; $('#vbar').style.left = split + '%'; $('#vknob').style.left = split + '%'; }
-  function applyZoom(ox = 50, oy = 50) { for (const im of [$('#imgA'), $('#imgB')]) { im.style.transform = `scale(${zoom})`; im.style.transformOrigin = `${ox}% ${oy}%`; } $('#viewer').classList.toggle('zoomed', zoom > 1); }
+  const partNames = () => zoom === 2 ? [L('Left', 'Sol'), L('Right', 'Sağ')]
+    : [L('Top left', 'Sol üst'), L('Top right', 'Sağ üst'), L('Bottom left', 'Sol alt'), L('Bottom right', 'Sağ alt')];
+  function layout() {
+    if (!res) return;
+    const cols = zoom === 1 ? 1 : 2, rows = zoom === 4 ? 2 : 1;
+    const zoomed = zoom > 1 && !picking && part != null;
+    const c = zoomed ? part % cols : 0, r = zoomed ? Math.floor(part / cols) : 0;
+    const v = $('#viewer'), grid = $('#grid'), bar = $('#parts');
+    v.style.aspectRatio = zoomed ? `${res.w / cols} / ${res.h / rows}` : `${res.w} / ${res.h}`;
+    for (const im of [$('#imgA'), $('#imgB')]) Object.assign(im.style, zoomed
+      ? { position: 'absolute', width: cols * 100 + '%', height: rows * 100 + '%', left: -c * 100 + '%', top: -r * 100 + '%', objectFit: 'fill', maxWidth: 'none' }
+      : { position: '', width: '100%', height: '100%', left: '', top: '', objectFit: 'contain', maxWidth: '' });
+    v.classList.toggle('zoomed', zoomed);
+    const names = partNames();
+    if (picking) {
+      Object.assign(grid.style, { display: 'grid', gridTemplateColumns: `repeat(${cols},1fr)`, gridTemplateRows: `repeat(${rows},1fr)` });
+      grid.innerHTML = names.map((n, i) => `<button data-p="${i}">${n}</button>`).join('');
+      grid.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); part = +b.dataset.p; picking = false; layout(); });
+    } else { grid.style.display = 'none'; grid.innerHTML = ''; }
+    $('#pickNote').textContent = picking ? L('Pick the part you want to look at up close', 'Yakından bakmak istediğin parçayı seç')
+      : zoomed ? L(`${names[part]} part, ${zoom === 2 ? '2' : '4'}×`, `${names[part]} parça, ${zoom === 2 ? '2' : '4'}×`) : '';
+    if (zoomed) {
+      bar.style.display = 'inline-flex';
+      bar.innerHTML = names.map((n, i) => `<button data-p="${i}" aria-pressed="${i === part}">${n}</button>`).join('');
+      bar.querySelectorAll('button').forEach(b => b.onclick = () => { part = +b.dataset.p; layout(); });
+    } else bar.style.display = 'none';
+  }
   const viewer = $('#viewer');
-  viewer.addEventListener('pointerdown', e => { dragging = true; viewer.setPointerCapture(e.pointerId); mv(e); });
+  viewer.addEventListener('pointerdown', e => { if (picking) return; dragging = true; viewer.setPointerCapture(e.pointerId); mv(e); });
   viewer.addEventListener('pointerup', () => dragging = false);
   viewer.addEventListener('pointermove', mv);
-  function mv(e) { const r = viewer.getBoundingClientRect(); const fx = (e.clientX - r.left) / r.width * 100, fy = (e.clientY - r.top) / r.height * 100; if (dragging) setSplit(fx); else if (zoom > 1) applyZoom(fx, fy); }
+  function mv(e) { if (!dragging) return; const r = viewer.getBoundingClientRect(); setSplit((e.clientX - r.left) / r.width * 100); }
 
   function renderHistory() {
     $('#histBox').style.display = history.length ? 'block' : 'none';

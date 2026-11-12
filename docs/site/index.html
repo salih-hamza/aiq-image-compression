@@ -69,7 +69,11 @@
   .viewer .top-layer { clip-path: inset(0 0 0 50%); }
   .viewer .bar { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; left: 50%; box-shadow: 0 0 0 1px #0006; }
   .viewer .knob { position: absolute; top: 50%; left: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px #0008; display: grid; place-items: center; color: #222; font-size: 14px; }
-  .viewer .tag { position: absolute; top: 10px; background: #000a; color: #fff; font-size: 13px; padding: 3px 8px; border-radius: 6px; }
+  .viewer .tag { position: absolute; top: 10px; background: #000a; color: #fff; font-size: 13px; padding: 3px 8px; border-radius: 6px; z-index: 2; }
+  .viewer .grid { position: absolute; inset: 0; z-index: 3; display: none; }
+  .viewer .grid button { border: 1px dashed #fffa; border-radius: 0; background: #0004; color: #fff; font-weight: 650; font-size: 16px; cursor: pointer; }
+  .viewer .grid button:hover { background: #2a78d666; border: 2px solid #fff; }
+  .partbar { display: none; }
   .thumbs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; }
   .thumbs button { padding: 0; border-radius: 8px; overflow: hidden; width: 96px; height: 64px; flex: none; }
   .thumbs button img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -173,14 +177,16 @@
       <div class="row">
         <div class="seg" id="vmode"><button aria-pressed="true" data-m="same_quality" data-i18n="v_q">Same quality</button><button data-m="same_size" data-i18n="v_s">Same file size</button><button data-m="orig" data-i18n="v_o">AI ↔ Original</button></div>
         <div class="seg" id="vzoom"><button aria-pressed="true" data-z="1">1×</button><button data-z="2">2×</button><button data-z="4">4×</button></div>
-        <span class="note" data-i18n="zoom_note">When zoomed in, move the mouse to look around.</span>
+        <span class="note" data-i18n="zoom_note">2× splits the photo into 2 parts, 4× into 4: pick one to look at it up close.</span>
       </div>
       <div class="viewer" id="viewer">
         <div class="layer"><img id="imgA" alt=""></div>
         <div class="layer top-layer" id="topLayer"><img id="imgB" alt=""></div>
         <div class="bar" id="vbar"></div><div class="knob" id="vknob">⇔</div>
         <span class="tag" id="tagA" style="left:10px"></span><span class="tag" id="tagB" style="right:10px"></span>
+        <div class="grid" id="grid"></div>
       </div>
+      <div class="row" style="margin:10px 0 0"><div class="seg partbar" id="parts"></div><span class="note" id="pickNote"></span></div>
       <div class="stats" id="vstats"></div>
       <div class="thumbs" id="thumbs" style="margin-top:12px"></div>
     </div>
@@ -255,7 +261,7 @@
     mc_size_h: 'Boyut kıyası', mc_size: 'Öğrenilmiş görüntü kodeklerindeki sinir ağları çoğunlukla milyonlarca parametre kullanır; AIQ\'nunki ~8 bin parametre ve klasik bir kodeğin içinde sadece "hangi güç?" kararını verir.',
     cmp_h: 'Gözünüzle karşılaştırın: JPEG ↔ AI',
     cmp_sub: 'Soldaki taraf <b>JPEG (q85, telefon kalitesi)</b>, sağdaki <b>AI</b>. Ayırıcıyı sürükleyin. "Aynı kalite"de AI dosyası daha küçüktür; "aynı boyut"ta ikisi eşit büyüklüktedir, AI daha kalitelidir.',
-    v_q: 'Aynı kalite', v_s: 'Aynı dosya boyutu', v_o: 'AI ↔ Orijinal', zoom_note: 'Yakınlaştırınca fareyle gezinebilirsiniz.',
+    v_q: 'Aynı kalite', v_s: 'Aynı dosya boyutu', v_o: 'AI ↔ Orijinal', zoom_note: '2× fotoğrafı 2 parçaya, 4× 4 parçaya böler: yakından bakmak istediğin parçayı seç.',
     how_h: 'Nasıl çalışıyor?', how_sub: 'Kodek ve yapay zekâ Rust ile yazıldı; eğitim ekran kartında (RX 9070 XT) yapıldı.',
     s1_h: '1 · DCT', s1_p: 'Her 8×8 blok 64 frekansa ayrılır: sol üst ortalama parlaklık, sağ alt en ince ayrıntılar.',
     s2_h: '2 · Kuantalama', s2_p: 'Frekanslar bir adım boyuna bölünüp yuvarlanır. Bilgi burada atılır. JPEG her bloğa aynı adımı uygular; AIQ her blok için 8 güçten birini seçer.',
@@ -466,7 +472,7 @@
   function setSplit(p) { split = Math.max(0, Math.min(100, p)); $('#topLayer').style.clipPath = `inset(0 0 0 ${split}%)`; $('#vbar').style.left = split + '%'; $('#vknob').style.left = split + '%'; }
   function showPic() {
     if (!P.length) { const v = $('#viewer'); if (v) v.outerHTML = `<div class="note">${L('Comparison pictures (pics/pics.js) not found.', 'Karşılaştırma görselleri (pics/pics.js) bulunamadı.')}</div>`; return; }
-    const p = P[cur]; viewer.style.aspectRatio = `${p.w} / ${p.h}`;
+    const p = P[cur];
     const ai = vmode === 'orig' ? p.same_quality : p[vmode];
     let A, B;
     if (vmode === 'orig') { A = { file: p.orig, label: L('Original (PNG)', 'Orijinal (PNG)'), bytes: p.origBytes || null }; B = { ...ai, label: 'AI' }; }
@@ -479,15 +485,45 @@
       <div class="card"><div class="h">${L('Original (PNG, lossless)', 'Orijinal (PNG, kayıpsız)')}</div><div class="big">${fmtKB(p.origBytes)}</div><div class="note">${p.w}×${p.h} · ${L('uncompressed', 'sıkıştırılmamış')} ${fmtKB(p.w * p.h * 3)}</div></div>` : '') + `
       <div class="card"><div class="h">JPEG q85</div><div class="big">${fmtKB(j.bytes)}</div><div class="note">SSIM ${num(j.ssim, 4)} · PSNR ${num(j.psnr, 2)} dB</div></div>
       <div class="card"><div class="h">AI (${vmode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite')})</div><div class="big">${fmtKB(ai.bytes)} ${d > 0.5 ? `<span class="delta">−${pct(d)}</span>` : ''}</div><div class="note">SSIM ${num(ai.ssim, 4)} · PSNR ${num(ai.psnr, 2)} dB</div></div>`;
+    layout();
   }
-  function applyZoom(ox = 50, oy = 50) { for (const im of [imgA, imgB]) { im.style.transform = `scale(${zoom})`; im.style.transformOrigin = `${ox}% ${oy}%`; } viewer.classList.toggle('zoomed', zoom > 1); }
+  // zoom = split into parts: 2× -> left/right, 4× -> four quarters; the chosen part fills the viewer
+  let part = null, picking = false;
+  const partNames = () => zoom === 2 ? [L('Left', 'Sol'), L('Right', 'Sağ')]
+    : [L('Top left', 'Sol üst'), L('Top right', 'Sağ üst'), L('Bottom left', 'Sol alt'), L('Bottom right', 'Sağ alt')];
+  function layout() {
+    if (!P.length) return;
+    const p = P[cur];
+    const cols = zoom === 1 ? 1 : 2, rows = zoom === 4 ? 2 : 1;
+    const zoomed = zoom > 1 && !picking && part != null;
+    const c = zoomed ? part % cols : 0, r = zoomed ? Math.floor(part / cols) : 0;
+    const grid = $('#grid'), bar = $('#parts');
+    viewer.style.aspectRatio = zoomed ? `${p.w / cols} / ${p.h / rows}` : `${p.w} / ${p.h}`;
+    for (const im of [imgA, imgB]) Object.assign(im.style, zoomed
+      ? { position: 'absolute', width: cols * 100 + '%', height: rows * 100 + '%', left: -c * 100 + '%', top: -r * 100 + '%', objectFit: 'fill', maxWidth: 'none' }
+      : { position: '', width: '100%', height: '100%', left: '', top: '', objectFit: 'contain', maxWidth: '' });
+    viewer.classList.toggle('zoomed', zoomed);
+    const names = partNames();
+    if (picking) {
+      Object.assign(grid.style, { display: 'grid', gridTemplateColumns: `repeat(${cols},1fr)`, gridTemplateRows: `repeat(${rows},1fr)` });
+      grid.innerHTML = names.map((n, i) => `<button data-p="${i}">${n}</button>`).join('');
+      grid.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); part = +b.dataset.p; picking = false; layout(); });
+    } else { grid.style.display = 'none'; grid.innerHTML = ''; }
+    $('#pickNote').textContent = picking ? L('Pick the part you want to look at up close', 'Yakından bakmak istediğin parçayı seç')
+      : zoomed ? L(`${names[part]} part, ${zoom}×`, `${names[part]} parça, ${zoom}×`) : '';
+    if (zoomed) {
+      bar.style.display = 'inline-flex';
+      bar.innerHTML = names.map((n, i) => `<button data-p="${i}" aria-pressed="${i === part}">${n}</button>`).join('');
+      bar.querySelectorAll('button').forEach(b => b.onclick = () => { part = +b.dataset.p; layout(); });
+    } else bar.style.display = 'none';
+  }
   let dragging = false;
-  viewer.addEventListener('pointerdown', e => { dragging = true; viewer.setPointerCapture(e.pointerId); move(e); });
+  viewer.addEventListener('pointerdown', e => { if (picking) return; dragging = true; viewer.setPointerCapture(e.pointerId); move(e); });
   viewer.addEventListener('pointerup', () => dragging = false);
-  function move(e) { const r = viewer.getBoundingClientRect(); const fx = (e.clientX - r.left) / r.width * 100, fy = (e.clientY - r.top) / r.height * 100; if (dragging) setSplit(fx); else if (zoom > 1) applyZoom(fx, fy); }
+  function move(e) { if (!dragging) return; const r = viewer.getBoundingClientRect(); setSplit((e.clientX - r.left) / r.width * 100); }
   viewer.addEventListener('pointermove', move);
   document.querySelectorAll('#vmode button').forEach(b => b.onclick = () => { document.querySelectorAll('#vmode button').forEach(x => x.setAttribute('aria-pressed', x === b)); vmode = b.dataset.m; showPic(); });
-  document.querySelectorAll('#vzoom button').forEach(b => b.onclick = () => { document.querySelectorAll('#vzoom button').forEach(x => x.setAttribute('aria-pressed', x === b)); zoom = +b.dataset.z; applyZoom(); });
+  document.querySelectorAll('#vzoom button').forEach(b => b.onclick = () => { document.querySelectorAll('#vzoom button').forEach(x => x.setAttribute('aria-pressed', x === b)); zoom = +b.dataset.z; part = null; picking = zoom > 1; layout(); });
   if (P.length) {
     $('#thumbs').innerHTML = P.map((p, i) => `<button aria-pressed="${i === 0}" data-i="${i}" title="${p.img}"><img src="pics/${p.orig}" alt="${p.img}" loading="lazy"></button>`).join('');
     document.querySelectorAll('#thumbs button').forEach(b => b.onclick = () => { document.querySelectorAll('#thumbs button').forEach(x => x.setAttribute('aria-pressed', x === b)); cur = +b.dataset.i; showPic(); });
