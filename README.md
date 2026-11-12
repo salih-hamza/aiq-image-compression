@@ -22,8 +22,8 @@ See [`docs/HOW_TO_USE.txt`](docs/HOW_TO_USE.txt) (English + Turkish).
 ![Results website](docs/screenshot_site.png)
 
 * **Results website** (charts, per-band savings, final test, model card, JPEG ↔ AIQ slider):
-  built into the app at `/results/`, or open [`docs/site/index.html`](docs/site/index.html)
-  (the site text is in Turkish).
+  **<https://salih-hamza.github.io/aiq-image-compression/site/>**, also built into the app at
+  `/results/` and in [`docs/site/`](docs/site/index.html) (the site text is in Turkish).
 * **All result data** (JSON + CSV): [`docs/data/`](docs/data/)
 
 ---
