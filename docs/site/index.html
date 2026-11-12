@@ -74,7 +74,7 @@
   .thumbs button { padding: 0; border-radius: 8px; overflow: hidden; width: 96px; height: 64px; flex: none; }
   .thumbs button img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .thumbs button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--acc); }
-  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 12px; }
   .stats .card { padding: 12px 16px; }
   .stats .h { font-size: 13px; color: var(--ink-2); }
   .stats .big { font-size: 22px; font-weight: 650; }
@@ -469,13 +469,14 @@
     const p = P[cur]; viewer.style.aspectRatio = `${p.w} / ${p.h}`;
     const ai = vmode === 'orig' ? p.same_quality : p[vmode];
     let A, B;
-    if (vmode === 'orig') { A = { file: p.orig, label: L('Original', 'Orijinal'), bytes: null }; B = { ...ai, label: 'AI' }; }
+    if (vmode === 'orig') { A = { file: p.orig, label: L('Original (PNG)', 'Orijinal (PNG)'), bytes: p.origBytes || null }; B = { ...ai, label: 'AI' }; }
     else { A = { ...p.jpeg, label: 'JPEG q85' }; B = { ...ai, label: 'AI' }; }
     imgA.src = 'pics/' + A.file; imgB.src = 'pics/' + B.file;
     $('#tagA').textContent = A.label + (A.bytes ? ' · ' + fmtKB(A.bytes) : '');
     $('#tagB').textContent = B.label + ' · ' + fmtKB(B.bytes);
     const j = p.jpeg, d = (1 - ai.bytes / j.bytes) * 100;
-    $('#vstats').innerHTML = `
+    $('#vstats').innerHTML = (p.origBytes ? `
+      <div class="card"><div class="h">${L('Original (PNG, lossless)', 'Orijinal (PNG, kayıpsız)')}</div><div class="big">${fmtKB(p.origBytes)}</div><div class="note">${p.w}×${p.h} · ${L('uncompressed', 'sıkıştırılmamış')} ${fmtKB(p.w * p.h * 3)}</div></div>` : '') + `
       <div class="card"><div class="h">JPEG q85</div><div class="big">${fmtKB(j.bytes)}</div><div class="note">SSIM ${num(j.ssim, 4)} · PSNR ${num(j.psnr, 2)} dB</div></div>
       <div class="card"><div class="h">AI (${vmode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite')})</div><div class="big">${fmtKB(ai.bytes)} ${d > 0.5 ? `<span class="delta">−${pct(d)}</span>` : ''}</div><div class="note">SSIM ${num(ai.ssim, 4)} · PSNR ${num(ai.psnr, 2)} dB</div></div>`;
   }

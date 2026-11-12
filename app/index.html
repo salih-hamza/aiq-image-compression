@@ -309,10 +309,12 @@
     const share = b => 100 * b / raw;
     const sh = b => { const p = share(b); return pctS(p, p >= 10 ? 0 : 1); };
     const ratioBar = (b, max) => `<div class="ratio"><div class="track"><div class="fill" style="width:${Math.max(1.5, 100 * b / max).toFixed(1)}%"></div></div><span>${L(`${sh(b)} of the raw size`, `ham boyutun ${sh(b)}'i`)} · 1:${num(raw / b)}</span></div>`;
-    const maxB = Math.max(J.bytes, A.bytes);
+    const maxB = Math.max(J.bytes, A.bytes, j.upload_bytes);
     const modeTxt = j.mode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite');
+    const ext = (j.name || '').split('.').pop().toUpperCase();
     $('#stats').innerHTML = `
-      <div class="card stat"><div class="h">${L('Original', 'Orijinal')}</div><div class="big">${j.w}×${j.h}</div><div class="d">${num(j.mp, 1)} ${L('megapixels', 'megapiksel')} · ${L('uncompressed', 'sıkıştırılmamış')} ${KB(raw)} · ${L('uploaded file', 'yüklenen dosya')} ${KB(j.upload_bytes)}</div></div>
+      <div class="card stat"><div class="h">${L('Original', 'Orijinal')}${ext ? ' · ' + ext : ''}</div><div class="big">${KB(j.upload_bytes)}</div>
+        <div class="d">${j.w}×${j.h} · ${num(j.mp, 1)} ${L('megapixels', 'megapiksel')} · ${L('uncompressed', 'sıkıştırılmamış')} ${KB(raw)}</div>${ratioBar(j.upload_bytes, maxB)}</div>
       <div class="card stat"><div class="h">JPEG · ${L('quality', 'kalite')} ${pctS(J.q)}</div><div class="big">${KB(J.bytes)}</div>
         <div class="d">SSIM ${num(J.ssim, 4)} · PSNR ${num(J.psnr, 2)} dB · ${num(J.ms)} ms</div>${ratioBar(J.bytes, maxB)}</div>
       <div class="card stat"><div class="h">AI (${modeTxt})</div>
@@ -337,7 +339,7 @@
     const id = res.id;
     const pairs = {
       jpeg: [[`/r/${id}/jpeg.jpg`, `JPEG q${res.jpeg.q} · ${KB(res.jpeg.bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
-      orig: [[`/r/${id}/original.png`, L('Original', 'Orijinal')], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
+      orig: [[`/r/${id}/original.png`, `${L('Original', 'Orijinal')} · ${KB(res.upload_bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
       map: [[`/r/${id}/ai.png`, 'AI'], [`/r/${id}/map.png`, L('Strength chosen by the AI', 'AI\'nın seçtiği güç')]],
     }[view];
     $('#imgA').src = pairs[0][0]; $('#imgB').src = pairs[1][0];
