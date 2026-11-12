@@ -1,16 +1,16 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AIQ · Yapay zekâ destekli görüntü sıkıştırma</title>
+<title>AIQ · AI-guided image compression</title>
 <style>
   :root {
     color-scheme: light;
     --page: #e9ecf1; --surface: #f7f8fa; --surface-2: #eef1f5; --line: #d5dae2;
-    --ink: #0b0b0b; --ink-2: #4a4f5a; --muted: #7d828d; --grid: #e1e4ea; --axis: #b9bfc9;
+    --ink: #0b0b0b; --ink-2: #4a4f5a; --muted: #5e636e; --grid: #e1e4ea; --axis: #b9bfc9;
     --acc: #2a78d6;
-    --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
+    --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4;
     --good: #006300;
   }
   :root[data-theme="dark"] {
@@ -18,21 +18,22 @@
     --page: #1d2330; --surface: #262d3b; --surface-2: #2d3546; --line: #3a4356;
     --ink: #f0efec; --ink-2: #c3c6cf; --muted: #8e95a3; --grid: #333b4c; --axis: #465063;
     --acc: #3987e5;
-    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181;
     --good: #0ca30c;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
   .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
   header.top { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--page) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
-  header.top .wrap { display: flex; align-items: center; gap: 20px; height: 56px; }
+  header.top .wrap { display: flex; align-items: center; gap: 16px; height: 56px; }
   header.top b { font-size: 16px; letter-spacing: .2px; }
-  header.top nav { display: flex; gap: 16px; margin-left: auto; font-size: 14px; }
-  header.top nav a { color: var(--ink-2); text-decoration: none; }
+  header.top nav { display: flex; gap: 14px; margin-left: auto; font-size: 14px; }
+  header.top nav a { color: var(--ink-2); text-decoration: none; white-space: nowrap; }
   header.top nav a:hover { color: var(--ink); }
   button, .btn { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
-  button:hover { border-color: var(--acc); }
+  button:hover, .btn:hover { border-color: var(--acc); }
   button[aria-pressed="true"] { background: var(--acc); border-color: var(--acc); color: #fff; }
+  #lang { font-weight: 650; min-width: 44px; }
   section { padding: 56px 0 8px; }
   h1 { font-size: 34px; line-height: 1.15; margin: 0 0 12px; letter-spacing: -.3px; }
   h2 { font-size: 22px; margin: 0 0 6px; }
@@ -61,7 +62,6 @@
   th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); }
   td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
   details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; margin-top: 10px; }
-  /* viewer */
   .viewer { position: relative; overflow: hidden; border-radius: 10px; background: #111; user-select: none; touch-action: none; cursor: ew-resize; }
   .viewer .layer { position: absolute; inset: 0; }
   .viewer img { width: 100%; height: 100%; object-fit: contain; display: block; transform-origin: 50% 50%; image-rendering: auto; }
@@ -84,54 +84,58 @@
   .steps .card p { margin: 0; color: var(--ink-2); font-size: 14px; }
   .note { font-size: 13px; color: var(--muted); }
   footer { padding: 40px 0 60px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 980px) { header.top nav { display: none; } }
   @media (max-width: 860px) { .tiles, .steps { grid-template-columns: 1fr 1fr; } .stats { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <b>AIQ</b><span class="note">yapay zekâ destekli görüntü sıkıştırma</span>
-  <nav><a href="#sonuc">Sonuç</a><a href="#egri">Eğriler</a><a href="#bantlar">Bantlar</a><a href="#son">Son test</a><a href="#model">Model</a><a href="#karsilastir">Karşılaştır</a><a href="#nasil">Nasıl çalışıyor</a></nav>
-  <a class="btn" id="tryLink" href="http://127.0.0.1:8099/" style="text-decoration:none;font-size:14px">Kendi fotoğrafını dene →</a>
-  <button id="theme" title="Tema">◐</button>
+  <b>AIQ</b><span class="note" data-i18n="brand_sub">AI-guided image compression</span>
+  <nav>
+    <a href="#sonuc" data-i18n="nav_result">Results</a><a href="#egri" data-i18n="nav_curves">Curves</a><a href="#bantlar" data-i18n="nav_bands">Bands</a><a href="#son" data-i18n="nav_final">Final test</a><a href="#model" data-i18n="nav_model">Model</a><a href="#karsilastir" data-i18n="nav_compare">Compare</a><a href="#nasil" data-i18n="nav_how">How it works</a>
+  </nav>
+  <a class="btn" id="tryLink" href="http://127.0.0.1:8099/" style="text-decoration:none;font-size:14px;white-space:nowrap"></a>
+  <button id="lang" title="Türkçe / English">TR</button>
+  <button id="theme" title="Theme">◐</button>
 </div></header>
 
 <main class="wrap">
   <section id="sonuc">
-    <h1>Aynı kalitede, JPEG'den belirgin şekilde daha küçük fotoğraflar</h1>
-    <p class="lead">Fotoğraf 8×8'lik bloklara bölünür; küçük bir yapay zekâ her blok için 8 sıkıştırma gücünden birini seçer. Gözün fark edeceği yerlere çok, fark etmeyeceği yerlere az bit harcanır.</p>
+    <h1 data-i18n="h1">Same quality, noticeably smaller photos than JPEG</h1>
+    <p class="lead" data-i18n="lead">A photo is split into 8×8 blocks; a tiny neural network picks one of 8 compression strengths for every block. Bits go where the eye will notice, and are saved where it won't.</p>
     <div class="tiles" id="tiles"></div>
     <p class="note" id="tilesNote" style="margin-top:10px"></p>
   </section>
 
   <section id="egri">
-    <h2>Dosya boyutu – kalite eğrisi</h2>
-    <p class="sub">Sağa gittikçe dosya büyür, yukarı gittikçe kalite artar. Aynı yükseklikte <b>daha soldaki</b> eğri, aynı kaliteyi daha küçük dosyayla veriyor demektir. Fareyi grafiğin üstünde gezdirerek değerleri görebilirsiniz. (Geliştirme seti: 226 fotoğraf.)</p>
+    <h2 data-i18n="curve_h">File size – quality curve</h2>
+    <p class="sub" data-i18n="curve_sub">Further right means a bigger file, higher means better quality. At the same height, the curve <b>further left</b> reaches that quality with a smaller file. Hover over the chart to read the values. (Development set: 226 photos.)</p>
     <div class="card">
       <div class="row">
-        <div class="seg" id="ymetric"><button aria-pressed="true" data-m="ssim_db">SSIM (göze göre)</button><button data-m="psnr_rgb">PSNR (piksel farkı)</button></div>
+        <div class="seg" id="ymetric"><button aria-pressed="true" data-m="ssim_db" data-i18n="m_ssim">SSIM (perceptual)</button><button data-m="psnr_rgb" data-i18n="m_psnr">PSNR (pixel error)</button></div>
         <div class="legend" id="legend1"></div>
       </div>
-      <svg id="curve" viewBox="0 0 1100 460" width="100%" role="img" aria-label="Dosya boyutu ve kalite eğrisi"></svg>
-      <details><summary>Tablo olarak göster</summary><div id="curveTable"></div></details>
+      <svg id="curve" viewBox="0 0 1100 460" width="100%" role="img" aria-label="File size and quality curve"></svg>
+      <details><summary data-i18n="show_table">Show as a table</summary><div id="curveTable"></div></details>
     </div>
   </section>
 
   <section id="bantlar">
-    <h2>Kalite seviyesine göre tasarruf</h2>
-    <p class="sub">Her satır, JPEG'in o kalite aralığına <b>eşit kalitede</b> dosyanın ne kadar küçüldüğünü gösterir (226 test fotoğrafının ortalaması). Uzun çubuk = daha çok tasarruf.</p>
+    <h2 data-i18n="bands_h">Savings by quality level</h2>
+    <p class="sub" data-i18n="bands_sub">Each row shows how much smaller the file is <b>at equal quality</b> within JPEG's quality range (average of 226 test photos). Longer bar = bigger saving.</p>
     <div class="card">
       <div class="row">
-        <div class="seg" id="bmetric"><button aria-pressed="true" data-m="ssim">SSIM'e göre</button><button data-m="psnr">PSNR'a göre</button></div>
+        <div class="seg" id="bmetric"><button aria-pressed="true" data-m="ssim" data-i18n="b_ssim">By SSIM</button><button data-m="psnr" data-i18n="b_psnr">By PSNR</button></div>
         <div class="legend" id="legend2"></div>
       </div>
-      <svg id="bars" viewBox="0 0 1100 360" width="100%" role="img" aria-label="Kalite bandına göre tasarruf"></svg>
-      <details><summary>Tablo olarak göster</summary><div id="barTable"></div></details>
+      <svg id="bars" viewBox="0 0 1100 360" width="100%" role="img" aria-label="Savings by quality band"></svg>
+      <details><summary data-i18n="show_table">Show as a table</summary><div id="barTable"></div></details>
     </div>
   </section>
 
   <section id="son">
-    <h2>Son test: hiç görülmemiş fotoğraflar</h2>
-    <p class="sub">Bütün kararlar (model, tablo seti, λ) kilitlendikten sonra, eğitimde de ayarda da hiç kullanılmamış <b>Tecnick</b> setinde <b>bir kere</b> ölçüldü (40 sahne, 1200×1200). Bu sonuca bakıp hiçbir ayar değiştirilmedi. Yukarıdaki sonuçlarla karşılaştırın: gerçekçi beklenti budur.</p>
+    <h2 data-i18n="final_h">Final test: photos never seen before</h2>
+    <p class="sub" data-i18n="final_sub">Measured <b>once</b>, after every decision (model, table set, λ) was locked, on the <b>Tecnick</b> set, which was never used for training or tuning (40 scenes, 1200×1200). Nothing was changed after seeing this result. Compare it with the results above: this is the realistic expectation.</p>
     <div class="card">
       <div id="finalTable"></div>
       <p class="note" id="finalNote" style="margin-top:10px"></p>
@@ -139,37 +143,37 @@
   </section>
 
   <section id="model">
-    <h2>Model kartı</h2>
-    <p class="sub">Her 8×8 blok için 8 sıkıştırma gücünden birini seçen yapay zekânın kendisi: tek bir genel model, bütün kalite seviyelerinde aynı.</p>
+    <h2 data-i18n="model_h">Model card</h2>
+    <p class="sub" data-i18n="model_sub">The network that picks one of 8 compression strengths for each 8×8 block: one general model, the same at every quality level.</p>
     <div class="tiles" style="margin-top:0">
-      <div class="tile hl"><div class="k">Parametre</div><div class="v">7.912</div><div class="d">çok küçük bir sinir ağı · model dosyası 91 KB</div></div>
-      <div class="tile"><div class="k">Blok başına işlem</div><div class="v">7.808</div><div class="d">çarpma-toplama · 12 MP fotoğrafta ~2,2 milyar</div></div>
-      <div class="tile"><div class="k">Eğitim verisi</div><div class="v">24,4 M</div><div class="d">oracle etiketli blok · ~5.083 fotoğraf</div></div>
-      <div class="tile"><div class="k">Oracle ile aynı seçim</div><div class="v">%84,8</div><div class="d">görülmemiş kontrol bloklarında · yanlışta ort. 1,29 bit kayıp</div></div>
+      <div class="tile hl"><div class="k" data-i18n="mt1_k">Parameters</div><div class="v" data-i18n="mt1_v">7,912</div><div class="d" data-i18n="mt1_d">a very small neural network · model file 91 KB</div></div>
+      <div class="tile"><div class="k" data-i18n="mt2_k">Operations per block</div><div class="v" data-i18n="mt2_v">7,808</div><div class="d" data-i18n="mt2_d">multiply-adds · ~2.2 billion for a 12 MP photo</div></div>
+      <div class="tile"><div class="k" data-i18n="mt3_k">Training data</div><div class="v" data-i18n="mt3_v">24.4 M</div><div class="d" data-i18n="mt3_d">oracle-labelled blocks · ~5,083 photos</div></div>
+      <div class="tile"><div class="k" data-i18n="mt4_k">Same choice as the oracle</div><div class="v" data-i18n="mt4_v">84.8%</div><div class="d" data-i18n="mt4_d">on held-out blocks · a wrong pick costs 1.29 bits on average</div></div>
     </div>
     <div class="card" style="margin-top:12px">
       <table>
-        <tr><th>Mimari</th><td>Çok katmanlı algılayıcı (MLP): <b>86 → 64 → 32 → 8</b>, ReLU · katmanlar 5.568 + 2.080 + 264 parametre</td></tr>
-        <tr><th>Girdiler (86)</th><td>Bloğun 64 DCT katsayısı (referans adımına bölünmüş, karekökü alınmış) · blok parlaklığı · resmin genel doku seviyesi · kalite ayarı · kanal (parlaklık/renk) · sol ve üst komşunun seçtiği güç (2 × 9)</td></tr>
-        <tr><th>Çıktı (8)</th><td>Her güç için bir puan (×0,5 · 0,7 · 0,9 · 1,2 · 1,6 · 2,1 · 2,8 · 3,7); en yükseği seçilir</td></tr>
-        <tr><th>Kayıp fonksiyonu</th><td>Beklenen pişmanlık: yanlış seçimin kaç bite mal olduğu (+ 0,1 × çapraz entropi). Pahalı hatalar daha çok cezalandırılır.</td></tr>
-        <tr><th>Eğitim verisi</th><td>DIV2K 800 · Flickr2K 2.650 · CLIC 2020 profesyonel 585 + telefon 1.048 fotoğraf → 4 kalite bandında 24,4 milyon blok (oracle etiketli, elle etiket yok)</td></tr>
-        <tr><th>Eğitim</th><td>Rust + Burn (wgpu) · AMD RX 9070 XT · verinin tamamı GPU belleğinde (12,3 GB VRAM, 1,4 GB RAM) · 10 tur · <b>286 saniye</b> · GPU kullanımı ort. %83 · Adam, kosinüs öğrenme hızı, paket 8.192</td></tr>
-        <tr><th>Çalışma</th><td>İşlemcide (Rust), blok blok; GPU gerekmez · <span id="mcSpeed">–</span></td></tr>
-        <tr><th>Kodek</th><td>YCbCr 4:2:0 · 8×8 DCT · flat tablo × 8 güç · uyarlamalı aritmetik kodlayıcı · .aiq formatı (tablo seti dosya başlığında)</td></tr>
-        <tr><th>Boyut kıyası</th><td>Öğrenilmiş görüntü kodeklerindeki sinir ağları çoğunlukla milyonlarca parametre kullanır; AIQ'nunki ~8 bin parametre ve klasik bir kodeğin içinde sadece "hangi güç?" kararını verir.</td></tr>
+        <tr><th data-i18n="mc_arch_h">Architecture</th><td data-i18n="mc_arch">Multi-layer perceptron (MLP): <b>86 → 64 → 32 → 8</b>, ReLU · layers 5,568 + 2,080 + 264 parameters</td></tr>
+        <tr><th data-i18n="mc_in_h">Inputs (86)</th><td data-i18n="mc_in">The block's 64 DCT coefficients (divided by the reference step, square-rooted) · block brightness · image-level texture · quality setting · plane (luma/chroma) · strength chosen by the left and upper neighbours (2 × 9)</td></tr>
+        <tr><th data-i18n="mc_out_h">Output (8)</th><td data-i18n="mc_out">One score per strength (×0.5 · 0.7 · 0.9 · 1.2 · 1.6 · 2.1 · 2.8 · 3.7); the highest wins</td></tr>
+        <tr><th data-i18n="mc_loss_h">Loss</th><td data-i18n="mc_loss">Expected regret: how many bits a wrong choice costs (+ 0.1 × cross-entropy). Expensive mistakes are punished more.</td></tr>
+        <tr><th data-i18n="mc_data_h">Training data</th><td data-i18n="mc_data">DIV2K 800 · Flickr2K 2,650 · CLIC 2020 professional 585 + mobile 1,048 photos → 24.4 million blocks over 4 quality bands (labelled by the oracle, no hand labels)</td></tr>
+        <tr><th data-i18n="mc_train_h">Training</th><td data-i18n="mc_train">Rust + Burn (wgpu) · AMD RX 9070 XT · all data in GPU memory (12.3 GB VRAM, 1.4 GB RAM) · 10 epochs · <b>286 seconds</b> · GPU utilisation ~83% · Adam, cosine learning rate, batch 8,192</td></tr>
+        <tr><th data-i18n="mc_run_h">Inference</th><td><span data-i18n="mc_run">On the CPU (Rust), block by block; no GPU needed</span> · <span id="mcSpeed">–</span></td></tr>
+        <tr><th data-i18n="mc_codec_h">Codec</th><td data-i18n="mc_codec">YCbCr 4:2:0 · 8×8 DCT · flat table × 8 strengths · adaptive arithmetic coder · .aiq format (table set stored in the header)</td></tr>
+        <tr><th data-i18n="mc_size_h">Size in context</th><td data-i18n="mc_size">Neural networks in learned image codecs usually have millions of parameters; AIQ's has ~8 thousand and only makes the "which strength?" decision inside a classic codec.</td></tr>
       </table>
     </div>
   </section>
 
   <section id="karsilastir">
-    <h2>Gözünüzle karşılaştırın: JPEG ↔ AI</h2>
-    <p class="sub">Soldaki taraf <b>JPEG (q85, telefon kalitesi)</b>, sağdaki <b>AI</b>. Ayırıcıyı sürükleyin. "Aynı kalite"de AI dosyası daha küçüktür; "aynı boyut"ta ikisi eşit büyüklüktedir, AI daha kalitelidir.</p>
+    <h2 data-i18n="cmp_h">Compare with your own eyes: JPEG ↔ AI</h2>
+    <p class="sub" data-i18n="cmp_sub">Left is <b>JPEG (q85, phone quality)</b>, right is <b>AI</b>. Drag the divider. In "same quality" the AI file is smaller; in "same size" both files are equally big and the AI looks better.</p>
     <div class="card">
       <div class="row">
-        <div class="seg" id="vmode"><button aria-pressed="true" data-m="same_quality">Aynı kalite</button><button data-m="same_size">Aynı dosya boyutu</button><button data-m="orig">AI ↔ Orijinal</button></div>
+        <div class="seg" id="vmode"><button aria-pressed="true" data-m="same_quality" data-i18n="v_q">Same quality</button><button data-m="same_size" data-i18n="v_s">Same file size</button><button data-m="orig" data-i18n="v_o">AI ↔ Original</button></div>
         <div class="seg" id="vzoom"><button aria-pressed="true" data-z="1">1×</button><button data-z="2">2×</button><button data-z="4">4×</button></div>
-        <span class="note">Yakınlaştırınca fareyle gezinebilirsiniz.</span>
+        <span class="note" data-i18n="zoom_note">When zoomed in, move the mouse to look around.</span>
       </div>
       <div class="viewer" id="viewer">
         <div class="layer"><img id="imgA" alt=""></div>
@@ -183,30 +187,30 @@
   </section>
 
   <section id="nasil">
-    <h2>Nasıl çalışıyor?</h2>
-    <p class="sub">Kodek ve yapay zekâ Rust ile yazıldı; eğitim ekran kartında (RX 9070 XT) yapıldı.</p>
+    <h2 data-i18n="how_h">How does it work?</h2>
+    <p class="sub" data-i18n="how_sub">The codec and the network are written in Rust; training ran on a graphics card (RX 9070 XT).</p>
     <div class="steps">
-      <div class="card"><h3>1 · DCT</h3><p>Her 8×8 blok 64 frekansa ayrılır: sol üst ortalama parlaklık, sağ alt en ince ayrıntılar.</p></div>
-      <div class="card"><h3>2 · Kuantalama</h3><p>Frekanslar bir adım boyuna bölünüp yuvarlanır. Bilgi burada atılır. JPEG her bloğa aynı adımı uygular; AIQ her blok için 8 güçten birini seçer.</p></div>
-      <div class="card"><h3>3 · Kodlama</h3><p>Kalan sayılar uyarlamalı aritmetik kodlayıcıyla yazılır (JPEG'in Huffman kodlamasından verimli).</p></div>
-      <div class="card"><h3>Oracle (öğretmen)</h3><p>Her blokta 8 gücü de gerçekten dener: kaç bit tuttu, ne kadar bozuldu. En iyi dengeyi seçer. Doğru ama yavaş.</p></div>
-      <div class="card"><h3>AI (öğrenci)</h3><p>Milyonlarca bloktan oracle'ı taklit etmeyi öğrendi. Bloğa bir kez bakıp seçer; yüksek kalitede ~8 kat hızlı.</p></div>
-      <div class="card"><h3>Veri</h3><p id="dataLine">~5.000 eğitim fotoğrafı (DIV2K, Flickr2K, CLIC), 24 milyon etiketli blok. Test: 226 ayrı fotoğraf.</p></div>
+      <div class="card"><h3 data-i18n="s1_h">1 · DCT</h3><p data-i18n="s1_p">Each 8×8 block becomes 64 frequencies: top-left is the average brightness, bottom-right the finest details.</p></div>
+      <div class="card"><h3 data-i18n="s2_h">2 · Quantization</h3><p data-i18n="s2_p">Frequencies are divided by a step size and rounded. This is where information is thrown away. JPEG uses the same steps for every block; AIQ picks one of 8 strengths per block.</p></div>
+      <div class="card"><h3 data-i18n="s3_h">3 · Coding</h3><p data-i18n="s3_p">The remaining numbers are written with an adaptive arithmetic coder (more efficient than JPEG's Huffman coding).</p></div>
+      <div class="card"><h3 data-i18n="s4_h">Oracle (teacher)</h3><p data-i18n="s4_p">Actually tries all 8 strengths on every block: how many bits, how much distortion. Picks the best balance. Exact but slow.</p></div>
+      <div class="card"><h3 data-i18n="s5_h">AI (student)</h3><p data-i18n="s5_p">Learned to imitate the oracle from millions of blocks. Looks at a block once and decides; about 8× faster at high quality.</p></div>
+      <div class="card"><h3 data-i18n="s6_h">Data</h3><p data-i18n="s6_p">~5,000 training photos (DIV2K, Flickr2K, CLIC), 24 million labelled blocks. Test: 226 separate photos, plus 40 never-seen scenes for the final test.</p></div>
     </div>
     <div class="card" style="margin-top:12px">
-      <h3 style="margin:0 0 6px;font-size:16px">Hız</h3>
+      <h3 style="margin:0 0 6px;font-size:16px" data-i18n="speed_h">Speed</h3>
       <div id="speed"></div>
     </div>
   </section>
 
   <section>
-    <h2>Dürüst notlar</h2>
+    <h2 data-i18n="notes_h">Honest notes</h2>
     <ul class="sub" style="max-width:900px">
-      <li>Kazancın bir kısmı (~%12–18) AI'dan değil, daha iyi entropi kodlamasından geliyor. "Sabit tablo" satırı bunu gösterir: aynı kodek, AI'sız.</li>
-      <li>SSIM ve PSNR gözü tam yakalamaz; kör göz testleri de yapıldı.</li>
-      <li>Ayarlar (λ, tablo seti) üstteki 226 test fotoğrafına bakılarak seçildi; o sonuçlar bu yüzden iyimser. Hiç kullanılmamış Tecnick setindeki son test bunu doğruladı: göze göre kazanç orada daha düşük (bkz. "Son test").</li>
-      <li>Dosya formatı (.aiq) kendi formatımız; normal resim görüntüleyicileri açamaz.</li>
-      <li>Oracle (tavan) çok yavaş olduğu için bant sonuçları aynı ayarlarla yapılmış bir önceki ölçümden alındı; eğri grafiğinde gösterilmiyor.</li>
+      <li data-i18n="n1">Part of the gain (~12–18%) comes from better entropy coding, not from the AI. The "fixed table" row shows this: the same codec without the AI.</li>
+      <li data-i18n="n2">SSIM and PSNR do not capture the eye completely; blind eye tests were run as well.</li>
+      <li data-i18n="n3">The settings (λ, table set) were chosen by looking at the 226 development photos, so those results are optimistic. The final test on the never-used Tecnick set confirmed this: the perceptual gain is lower there (see "Final test").</li>
+      <li data-i18n="n4">The file format (.aiq) is our own; regular image viewers cannot open it (the AIQ app can).</li>
+      <li data-i18n="n5">The oracle (upper bound) is very slow, so its band results come from an earlier run with identical settings; it is not shown in the curve chart.</li>
     </ul>
   </section>
 </main>
@@ -218,22 +222,86 @@
 <script src="final.js"></script>
 <script>
 (() => {
+  const $ = s => document.querySelector(s);
+
+  // ------------------------------------------------------------ language (English default, Turkish optional)
+  const TR = {
+    brand_sub: 'yapay zekâ destekli görüntü sıkıştırma',
+    nav_result: 'Sonuç', nav_curves: 'Eğriler', nav_bands: 'Bantlar', nav_final: 'Son test', nav_model: 'Model', nav_compare: 'Karşılaştır', nav_how: 'Nasıl çalışıyor',
+    h1: 'Aynı kalitede, JPEG\'den belirgin şekilde daha küçük fotoğraflar',
+    lead: 'Fotoğraf 8×8\'lik bloklara bölünür; küçük bir yapay zekâ her blok için 8 sıkıştırma gücünden birini seçer. Gözün fark edeceği yerlere çok, fark etmeyeceği yerlere az bit harcanır.',
+    curve_h: 'Dosya boyutu – kalite eğrisi',
+    curve_sub: 'Sağa gittikçe dosya büyür, yukarı gittikçe kalite artar. Aynı yükseklikte <b>daha soldaki</b> eğri, aynı kaliteyi daha küçük dosyayla veriyor demektir. Fareyi grafiğin üstünde gezdirerek değerleri görebilirsiniz. (Geliştirme seti: 226 fotoğraf.)',
+    m_ssim: 'SSIM (göze göre)', m_psnr: 'PSNR (piksel farkı)', show_table: 'Tablo olarak göster',
+    bands_h: 'Kalite seviyesine göre tasarruf',
+    bands_sub: 'Her satır, JPEG\'in o kalite aralığına <b>eşit kalitede</b> dosyanın ne kadar küçüldüğünü gösterir (226 test fotoğrafının ortalaması). Uzun çubuk = daha çok tasarruf.',
+    b_ssim: 'SSIM\'e göre', b_psnr: 'PSNR\'a göre',
+    final_h: 'Son test: hiç görülmemiş fotoğraflar',
+    final_sub: 'Bütün kararlar (model, tablo seti, λ) kilitlendikten sonra, eğitimde de ayarda da hiç kullanılmamış <b>Tecnick</b> setinde <b>bir kere</b> ölçüldü (40 sahne, 1200×1200). Bu sonuca bakıp hiçbir ayar değiştirilmedi. Yukarıdaki sonuçlarla karşılaştırın: gerçekçi beklenti budur.',
+    model_h: 'Model kartı',
+    model_sub: 'Her 8×8 blok için 8 sıkıştırma gücünden birini seçen yapay zekânın kendisi: tek bir genel model, bütün kalite seviyelerinde aynı.',
+    mt1_k: 'Parametre', mt1_v: '7.912', mt1_d: 'çok küçük bir sinir ağı · model dosyası 91 KB',
+    mt2_k: 'Blok başına işlem', mt2_v: '7.808', mt2_d: 'çarpma-toplama · 12 MP fotoğrafta ~2,2 milyar',
+    mt3_k: 'Eğitim verisi', mt3_v: '24,4 M', mt3_d: 'oracle etiketli blok · ~5.083 fotoğraf',
+    mt4_k: 'Oracle ile aynı seçim', mt4_v: '%84,8', mt4_d: 'görülmemiş kontrol bloklarında · yanlışta ort. 1,29 bit kayıp',
+    mc_arch_h: 'Mimari', mc_arch: 'Çok katmanlı algılayıcı (MLP): <b>86 → 64 → 32 → 8</b>, ReLU · katmanlar 5.568 + 2.080 + 264 parametre',
+    mc_in_h: 'Girdiler (86)', mc_in: 'Bloğun 64 DCT katsayısı (referans adımına bölünmüş, karekökü alınmış) · blok parlaklığı · resmin genel doku seviyesi · kalite ayarı · kanal (parlaklık/renk) · sol ve üst komşunun seçtiği güç (2 × 9)',
+    mc_out_h: 'Çıktı (8)', mc_out: 'Her güç için bir puan (×0,5 · 0,7 · 0,9 · 1,2 · 1,6 · 2,1 · 2,8 · 3,7); en yükseği seçilir',
+    mc_loss_h: 'Kayıp fonksiyonu', mc_loss: 'Beklenen pişmanlık: yanlış seçimin kaç bite mal olduğu (+ 0,1 × çapraz entropi). Pahalı hatalar daha çok cezalandırılır.',
+    mc_data_h: 'Eğitim verisi', mc_data: 'DIV2K 800 · Flickr2K 2.650 · CLIC 2020 profesyonel 585 + telefon 1.048 fotoğraf → 4 kalite bandında 24,4 milyon blok (oracle etiketli, elle etiket yok)',
+    mc_train_h: 'Eğitim', mc_train: 'Rust + Burn (wgpu) · AMD RX 9070 XT · verinin tamamı GPU belleğinde (12,3 GB VRAM, 1,4 GB RAM) · 10 tur · <b>286 saniye</b> · GPU kullanımı ort. %83 · Adam, kosinüs öğrenme hızı, paket 8.192',
+    mc_run_h: 'Çalışma', mc_run: 'İşlemcide (Rust), blok blok; GPU gerekmez',
+    mc_codec_h: 'Kodek', mc_codec: 'YCbCr 4:2:0 · 8×8 DCT · flat tablo × 8 güç · uyarlamalı aritmetik kodlayıcı · .aiq formatı (tablo seti dosya başlığında)',
+    mc_size_h: 'Boyut kıyası', mc_size: 'Öğrenilmiş görüntü kodeklerindeki sinir ağları çoğunlukla milyonlarca parametre kullanır; AIQ\'nunki ~8 bin parametre ve klasik bir kodeğin içinde sadece "hangi güç?" kararını verir.',
+    cmp_h: 'Gözünüzle karşılaştırın: JPEG ↔ AI',
+    cmp_sub: 'Soldaki taraf <b>JPEG (q85, telefon kalitesi)</b>, sağdaki <b>AI</b>. Ayırıcıyı sürükleyin. "Aynı kalite"de AI dosyası daha küçüktür; "aynı boyut"ta ikisi eşit büyüklüktedir, AI daha kalitelidir.',
+    v_q: 'Aynı kalite', v_s: 'Aynı dosya boyutu', v_o: 'AI ↔ Orijinal', zoom_note: 'Yakınlaştırınca fareyle gezinebilirsiniz.',
+    how_h: 'Nasıl çalışıyor?', how_sub: 'Kodek ve yapay zekâ Rust ile yazıldı; eğitim ekran kartında (RX 9070 XT) yapıldı.',
+    s1_h: '1 · DCT', s1_p: 'Her 8×8 blok 64 frekansa ayrılır: sol üst ortalama parlaklık, sağ alt en ince ayrıntılar.',
+    s2_h: '2 · Kuantalama', s2_p: 'Frekanslar bir adım boyuna bölünüp yuvarlanır. Bilgi burada atılır. JPEG her bloğa aynı adımı uygular; AIQ her blok için 8 güçten birini seçer.',
+    s3_h: '3 · Kodlama', s3_p: 'Kalan sayılar uyarlamalı aritmetik kodlayıcıyla yazılır (JPEG\'in Huffman kodlamasından verimli).',
+    s4_h: 'Oracle (öğretmen)', s4_p: 'Her blokta 8 gücü de gerçekten dener: kaç bit tuttu, ne kadar bozuldu. En iyi dengeyi seçer. Doğru ama yavaş.',
+    s5_h: 'AI (öğrenci)', s5_p: 'Milyonlarca bloktan oracle\'ı taklit etmeyi öğrendi. Bloğa bir kez bakıp seçer; yüksek kalitede ~8 kat hızlı.',
+    s6_h: 'Veri', s6_p: '~5.000 eğitim fotoğrafı (DIV2K, Flickr2K, CLIC), 24 milyon etiketli blok. Test: 226 ayrı fotoğraf ve son test için hiç görülmemiş 40 sahne.',
+    speed_h: 'Hız',
+    notes_h: 'Dürüst notlar',
+    n1: 'Kazancın bir kısmı (~%12–18) AI\'dan değil, daha iyi entropi kodlamasından geliyor. "Sabit tablo" satırı bunu gösterir: aynı kodek, AI\'sız.',
+    n2: 'SSIM ve PSNR gözü tam yakalamaz; kör göz testleri de yapıldı.',
+    n3: 'Ayarlar (λ, tablo seti) 226 geliştirme fotoğrafına bakılarak seçildi; o sonuçlar bu yüzden iyimser. Hiç kullanılmamış Tecnick setindeki son test bunu doğruladı: göze göre kazanç orada daha düşük (bkz. "Son test").',
+    n4: 'Dosya formatı (.aiq) kendi formatımız; normal resim görüntüleyicileri açamaz (AIQ uygulaması açar).',
+    n5: 'Oracle (tavan) çok yavaş olduğu için bant sonuçları aynı ayarlarla yapılmış bir önceki ölçümden alındı; eğri grafiğinde gösterilmiyor.',
+  };
+  const EN = {};
+  document.querySelectorAll('[data-i18n]').forEach(e => { if (!(e.dataset.i18n in EN)) EN[e.dataset.i18n] = e.innerHTML; });
+  let lang = localStorage.getItem('aiqLang') === 'tr' ? 'tr' : 'en';
+  const L = (en, tr) => lang === 'tr' ? tr : en;
+  const loc = () => lang === 'tr' ? 'tr-TR' : 'en-US';
+  const num = (x, d = 0) => Number(x).toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pct = (x, d = 0) => lang === 'tr' ? '%' + num(x, d) : num(x, d) + '%';
+  function applyStatic() {
+    document.documentElement.lang = lang;
+    document.title = L('AIQ · AI-guided image compression', 'AIQ · Yapay zekâ destekli görüntü sıkıştırma');
+    document.querySelectorAll('[data-i18n]').forEach(e => { const k = e.dataset.i18n; e.innerHTML = lang === 'tr' && TR[k] != null ? TR[k] : EN[k]; });
+    $('#lang').textContent = lang === 'tr' ? 'EN' : 'TR';
+    $('#lang').title = lang === 'tr' ? 'Switch to English' : 'Türkçeye geç';
+  }
+
   // "Try your own photo": inside the app (/results/) go back to the app; opened as a file on
   // this computer, point at the locally running app; on the web, point at the download page.
   const RELEASES_URL = 'https://github.com/salih-hamza/aiq-image-compression/releases/latest';
-  {
-    const a = document.getElementById('tryLink');
-    if (location.pathname.startsWith('/results')) { a.href = '/'; a.textContent = '← Fotoğraf sıkıştırıcıya dön'; }
-    else if (location.protocol === 'file:') { a.href = 'http://127.0.0.1:8099/'; a.title = 'AIQ uygulaması açık olmalı (aiq.exe ya da AIQ Uygulama.bat)'; }
-    else { a.href = RELEASES_URL; a.textContent = 'AIQ\'yu indir ve kendi fotoğrafını dene →'; }
+  function setTryLink() {
+    const a = $('#tryLink');
+    if (location.pathname.startsWith('/results')) { a.href = '/'; a.textContent = L('← Back to the compressor', '← Fotoğraf sıkıştırıcıya dön'); }
+    else if (location.protocol === 'file:') { a.href = 'http://127.0.0.1:8099/'; a.textContent = L('Try your own photo →', 'Kendi fotoğrafını dene →'); a.title = L('The AIQ app must be running (aiq.exe)', 'AIQ uygulaması açık olmalı (aiq.exe)'); }
+    else { a.href = RELEASES_URL; a.textContent = L('Download AIQ and try your own photo →', 'AIQ\'yu indir ve kendi fotoğrafını dene →'); }
   }
+
   const R = window.RESULTS, P = window.PICS || [];
-  const $ = s => document.querySelector(s);
   const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
   const tip = $('#tip');
   const NS = 'http://www.w3.org/2000/svg';
   const el = (n, a = {}, parent) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (parent) parent.appendChild(e); return e; };
-  const fmtKB = b => b >= 1048576 ? (b / 1048576).toFixed(2) + ' MB' : (b / 1024).toFixed(0) + ' KB';
+  const fmtKB = b => b >= 1048576 ? num(b / 1048576, 2) + ' MB' : num(b / 1024, 0) + ' KB';
 
   // theme: OS default, toggle remembered
   const saved = localStorage.getItem('aiqTheme');
@@ -241,38 +309,56 @@
   else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
   $('#theme').onclick = () => {
     const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = t; localStorage.setItem('aiqTheme', t); drawAll();
+    document.documentElement.dataset.theme = t; localStorage.setItem('aiqTheme', t); if (R) drawAll();
   };
+  $('#lang').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; localStorage.setItem('aiqLang', lang); applyStatic(); setTryLink(); if (R) { drawAll(); showPic(); } };
+  applyStatic(); setTryLink();
 
-  if (!R) { $('#tiles').innerHTML = '<div class="card">Sonuç dosyası (results.js) henüz yok.</div>'; return; }
+  if (!R) { $('#tiles').innerHTML = `<div class="card">${L('Result file (results.js) not found.', 'Sonuç dosyası (results.js) henüz yok.')}</div>`; return; }
 
-  // method identity: fixed order, colour follows the method
+  // method identity: fixed order, colour follows the method. Methods the page does not know
+  // (extra codecs in a local data file) get the next colour and their name from the data.
   const META = [
-    { key: 'jpeg', name: 'JPEG', c: '--s1', mark: 'circle' },
-    { key: 'fixed', name: 'Sabit tablo (AIQ kodeği, AI yok)', c: '--s2', mark: 'square' },
-    { key: 'model', name: 'AI', c: '--s3', mark: 'triangle' },
-    { key: 'oracle', name: 'Oracle (tavan)', c: '--s4', mark: 'diamond' },
+    { key: 'jpeg', en: 'JPEG', tr: 'JPEG', c: '--s1', mark: 'circle' },
+    { key: 'fixed', en: 'Fixed table (AIQ codec, no AI)', tr: 'Sabit tablo (AIQ kodeği, AI yok)', c: '--s2', mark: 'square' },
+    { key: 'model', en: 'AI', tr: 'AI', c: '--s3', mark: 'triangle' },
+    { key: 'oracle', en: 'Oracle (upper bound)', tr: 'Oracle (tavan)', c: '--s4', mark: 'diamond' },
   ];
-  const metaOf = name => META.find(m => name.startsWith(m.key)) || META[2];
+  const extra = {};
+  const metaOf = name => {
+    const m = META.find(m => name.startsWith(m.key));
+    if (m) return m;
+    if (!extra[name]) extra[name] = { key: name, en: name, tr: name, c: '--s5', mark: 'circle' };
+    return extra[name];
+  };
+  const mname = m => lang === 'tr' ? m.tr : m.en;
+  const short = m => mname(m).split(' (')[0];
   const methods = R.methods.map(m => ({ ...m, meta: metaOf(m.name) }));
-  const BANDS = [['10-40', 'Düşük kalite', 'JPEG q10–40'], ['45-75', 'Orta (web)', 'JPEG q45–75'], ['78-90', 'Telefon fotoğrafı', 'JPEG q78–90'], ['91-97', 'Neredeyse kayıpsız', 'JPEG q91–97']];
+  const BANDS = () => [
+    ['10-40', L('Low quality', 'Düşük kalite'), 'JPEG q10–40'],
+    ['45-75', L('Medium (web)', 'Orta (web)'), 'JPEG q45–75'],
+    ['78-90', L('Phone photo', 'Telefon fotoğrafı'), 'JPEG q78–90'],
+    ['91-97', L('Near-lossless', 'Neredeyse kayıpsız'), 'JPEG q91–97'],
+  ];
   const band = (b, key) => R.bands.find(x => x.band === b && metaOf(x.method).key === key);
-
-  // ---- tiles (AI vs JPEG, SSIM): the honest numbers come from the untouched final test
   const F = window.FINAL;
-  const tileBand = (b) => F ? F.bands.find(x => x.band === b && metaOf(x.method).key === 'model') : band(b, 'model');
-  $('#tiles').innerHTML = BANDS.map(([b, name, sub], i) => {
-    const r = tileBand(b);
-    const v = r && r.ssim != null ? (-r.ssim).toFixed(0) : '–';
-    const p = r && r.psnr != null ? (-r.psnr).toFixed(0) : '–';
-    return `<div class="tile ${i === 2 ? 'hl' : ''}"><div class="k">${name}</div><div class="v">%${v}</div><div class="d">daha küçük dosya · aynı kalite (SSIM)<br>PSNR'a göre %${p} · ${sub}</div></div>`;
-  }).join('');
-  $('#tilesNote').textContent = F
-    ? `AI ile JPEG karşılaştırması, hiç görülmemiş son test setinde (Tecnick, ${F.images} sahne). Geliştirme setindeki (daha iyimser) sonuçlar aşağıda.`
-    : `AI ile JPEG karşılaştırması, ${R.images} test fotoğrafının ortalaması.`;
-  $('#gen').textContent = `${R.images} test fotoğrafı · ${R.methods[0].points.length} kalite noktası`;
 
-  // ---- markers
+  // ---- headline tiles (AI vs JPEG, SSIM): the honest numbers come from the untouched final test
+  function drawTiles() {
+    const tileBand = (b) => F ? F.bands.find(x => x.band === b && metaOf(x.method).key === 'model') : band(b, 'model');
+    $('#tiles').innerHTML = BANDS().map(([b, name, sub], i) => {
+      const r = tileBand(b);
+      const v = r && r.ssim != null ? pct(-r.ssim) : '–';
+      const p = r && r.psnr != null ? pct(-r.psnr) : '–';
+      return `<div class="tile ${i === 2 ? 'hl' : ''}"><div class="k">${name}</div><div class="v">${v}</div><div class="d">${L('smaller file · same quality (SSIM)', 'daha küçük dosya · aynı kalite (SSIM)')}<br>${L('by PSNR', 'PSNR\'a göre')} ${p} · ${sub}</div></div>`;
+    }).join('');
+    $('#tilesNote').textContent = F
+      ? L(`AI vs JPEG on the never-seen final test set (Tecnick, ${F.images} scenes). The (more optimistic) development-set results are below.`,
+          `AI ile JPEG karşılaştırması, hiç görülmemiş son test setinde (Tecnick, ${F.images} sahne). Geliştirme setindeki (daha iyimser) sonuçlar aşağıda.`)
+      : L(`AI vs JPEG, average of ${R.images} test photos.`, `AI ile JPEG karşılaştırması, ${R.images} test fotoğrafının ortalaması.`);
+    $('#gen').textContent = L(`${R.images} test photos · ${R.methods[0].points.length} quality points`, `${R.images} test fotoğrafı · ${R.methods[0].points.length} kalite noktası`);
+  }
+
   function marker(g, shape, x, y, color) {
     const s = 4.5, ring = css('--surface');
     const a = { fill: color, stroke: ring, 'stroke-width': 2 };
@@ -282,28 +368,32 @@
     else el('path', { d: `M${x},${y - s - 1}L${x + s + 1},${y}L${x},${y + s + 1}L${x - s - 1},${y}Z`, ...a }, g);
   }
   function legend(target, list) {
-    $(target).innerHTML = list.map(meta => `<span><i style="background:${css(meta.c)}"></i>${meta.name}</span>`).join('');
+    $(target).innerHTML = list.map(meta => `<span><i style="background:${css(meta.c)}"></i>${mname(meta)}</span>`).join('');
   }
   const curveMetas = () => methods.map(m => m.meta);
-  const barMetas = () => META.filter(mt => mt.key !== 'jpeg' && R.bands.some(b => metaOf(b.method).key === mt.key));
+  const barMetas = () => {
+    const seen = [];
+    for (const b of R.bands) { const m = metaOf(b.method); if (m.key !== 'jpeg' && !seen.includes(m)) seen.push(m); }
+    return seen.sort((a, b) => (META.indexOf(a) + 1 || 99) - (META.indexOf(b) + 1 || 99));
+  };
 
   // ---- curve chart
   let yKey = 'ssim_db';
   function drawCurve() {
     const svg = $('#curve'); svg.innerHTML = '';
-    const W = 1100, H = 460, L = 64, Rr = 190, T = 16, B = 44;
+    const W = 1100, H = 460, Lm = 64, Rr = 190, T = 16, B = 44;
     const all = methods.flatMap(m => m.points);
     const xmax = Math.min(6, Math.max(...all.map(p => p.bpp)));
     const ys = all.filter(p => p.bpp <= xmax).map(p => p[yKey]);
     const ymin = Math.floor(Math.min(...ys)), ymax = Math.ceil(Math.max(...ys));
-    const X = v => L + (v / xmax) * (W - L - Rr), Y = v => T + (1 - (v - ymin) / (ymax - ymin)) * (H - T - B);
+    const X = v => Lm + (v / xmax) * (W - Lm - Rr), Y = v => T + (1 - (v - ymin) / (ymax - ymin)) * (H - T - B);
     const g = el('g', {}, svg);
-    for (let i = 0; i <= 6; i++) { const v = xmax * i / 6; el('line', { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: css('--grid'), 'stroke-width': 1 }, g); el('text', { x: X(v), y: H - B + 18, 'text-anchor': 'middle' }, g).textContent = v.toFixed(1); }
+    for (let i = 0; i <= 6; i++) { const v = xmax * i / 6; el('line', { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: css('--grid'), 'stroke-width': 1 }, g); el('text', { x: X(v), y: H - B + 18, 'text-anchor': 'middle' }, g).textContent = num(v, 1); }
     const ystep = (ymax - ymin) > 12 ? 4 : 2;
-    for (let v = ymin; v <= ymax; v += ystep) { el('line', { x1: L, x2: W - Rr, y1: Y(v), y2: Y(v), stroke: css('--grid'), 'stroke-width': 1 }, g); el('text', { x: L - 8, y: Y(v) + 4, 'text-anchor': 'end' }, g).textContent = v; }
-    el('line', { x1: L, x2: W - Rr, y1: H - B, y2: H - B, stroke: css('--axis') }, g);
-    el('text', { x: (L + W - Rr) / 2, y: H - 6, 'text-anchor': 'middle' }, g).textContent = 'Dosya boyutu (piksel başına bit) →';
-    el('text', { x: 14, y: T + 4 }, g).textContent = yKey === 'ssim_db' ? 'Kalite: SSIM (dB) ↑' : 'Kalite: PSNR (dB) ↑';
+    for (let v = ymin; v <= ymax; v += ystep) { el('line', { x1: Lm, x2: W - Rr, y1: Y(v), y2: Y(v), stroke: css('--grid'), 'stroke-width': 1 }, g); el('text', { x: Lm - 8, y: Y(v) + 4, 'text-anchor': 'end' }, g).textContent = v; }
+    el('line', { x1: Lm, x2: W - Rr, y1: H - B, y2: H - B, stroke: css('--axis') }, g);
+    el('text', { x: (Lm + W - Rr) / 2, y: H - 6, 'text-anchor': 'middle' }, g).textContent = L('File size (bits per pixel) →', 'Dosya boyutu (piksel başına bit) →');
+    el('text', { x: 14, y: T + 4 }, g).textContent = yKey === 'ssim_db' ? L('Quality: SSIM (dB) ↑', 'Kalite: SSIM (dB) ↑') : L('Quality: PSNR (dB) ↑', 'Kalite: PSNR (dB) ↑');
     const labels = [];
     for (const m of methods) {
       const pts = m.points.filter(p => p.bpp <= xmax).sort((a, b) => a.bpp - b.bpp);
@@ -312,65 +402,62 @@
       const mg = el('g', {}, g);
       pts.forEach((p, i) => { if (i % 3 === 0 || i === pts.length - 1) marker(mg, m.meta.mark, X(p.bpp), Y(p[yKey]), color); });
       const last = pts[pts.length - 1];
-      labels.push({ y: Y(last[yKey]), x: X(last.bpp), text: m.meta.name.split(' (')[0] });
+      labels.push({ y: Y(last[yKey]), x: X(last.bpp), text: short(m.meta) });
     }
-    // direct labels at line ends, de-collided
     labels.sort((a, b) => a.y - b.y);
     for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 16) labels[i].y = labels[i - 1].y + 16;
     for (const lb of labels) el('text', { x: lb.x + 10, y: lb.y + 4, class: 'lbl' }, g).textContent = lb.text;
-    // crosshair + tooltip
     const cross = el('line', { y1: T, y2: H - B, stroke: css('--axis'), 'stroke-width': 1, visibility: 'hidden' }, svg);
-    const hit = el('rect', { x: L, y: T, width: W - L - Rr, height: H - T - B, fill: 'transparent' }, svg);
+    const hit = el('rect', { x: Lm, y: T, width: W - Lm - Rr, height: H - T - B, fill: 'transparent' }, svg);
     const interp = (pts, x) => { for (let i = 1; i < pts.length; i++) if (pts[i].bpp >= x && pts[i - 1].bpp <= x) { const t = (x - pts[i - 1].bpp) / (pts[i].bpp - pts[i - 1].bpp); return pts[i - 1][yKey] + t * (pts[i][yKey] - pts[i - 1][yKey]); } return null; };
     hit.onmousemove = e => {
       const r = svg.getBoundingClientRect(), sx = (e.clientX - r.left) / r.width * W;
-      const x = (sx - L) / (W - L - Rr) * xmax; if (x < 0) return;
+      const x = (sx - Lm) / (W - Lm - Rr) * xmax; if (x < 0) return;
       cross.setAttribute('x1', sx); cross.setAttribute('x2', sx); cross.setAttribute('visibility', 'visible');
-      tip.innerHTML = `<div class="t">${x.toFixed(2)} bit/piksel</div>` + methods.map(m => { const v = interp([...m.points].sort((a, b) => a.bpp - b.bpp), x); return `<div class="r" style="--c:${css(m.meta.c)}"><span>${m.meta.name.split(' (')[0]}</span><b>${v == null ? '–' : v.toFixed(2) + ' dB'}</b></div>`; }).join('');
+      tip.innerHTML = `<div class="t">${num(x, 2)} ${L('bits/pixel', 'bit/piksel')}</div>` + methods.map(m => { const v = interp([...m.points].sort((a, b) => a.bpp - b.bpp), x); return `<div class="r" style="--c:${css(m.meta.c)}"><span>${short(m.meta)}</span><b>${v == null ? '–' : num(v, 2) + ' dB'}</b></div>`; }).join('');
       tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, innerWidth - 230) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
     };
     hit.onmouseleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
-    // table
-    $('#curveTable').innerHTML = '<table><tr><th>q</th>' + methods.map(m => `<th class="n">${m.meta.name.split(' (')[0]} bpp</th><th class="n">SSIM</th><th class="n">PSNR</th>`).join('') + '</tr>' +
-      methods[0].points.map((_, qi) => `<tr><td>${methods[0].points[qi].q}</td>` + methods.map(m => { const p = m.points[qi]; return `<td class="n">${p.bpp.toFixed(3)}</td><td class="n">${p.ssim.toFixed(4)}</td><td class="n">${p.psnr_rgb.toFixed(2)}</td>`; }).join('') + '</tr>').join('') + '</table>';
+    $('#curveTable').innerHTML = '<table><tr><th>q</th>' + methods.map(m => `<th class="n">${short(m.meta)} bpp</th><th class="n">SSIM</th><th class="n">PSNR</th>`).join('') + '</tr>' +
+      methods[0].points.map((_, qi) => `<tr><td>${methods[0].points[qi].q}</td>` + methods.map(m => { const p = m.points[qi]; return p ? `<td class="n">${num(p.bpp, 3)}</td><td class="n">${num(p.ssim, 4)}</td><td class="n">${num(p.psnr_rgb, 2)}</td>` : '<td></td><td></td><td></td>'; }).join('') + '</tr>').join('') + '</table>';
   }
 
   // ---- band bars (savings vs JPEG; JPEG itself is the 0 line)
   let bKey = 'ssim';
   function drawBars() {
     const svg = $('#bars'); svg.innerHTML = '';
-    const W = 1100, H = 360, L = 200, Rr = 70, T = 10, B = 34;
-    // every method that has band results (the oracle may come only from an earlier run)
-    const ms = META.filter(mt => mt.key !== 'jpeg' && R.bands.some(b => metaOf(b.method).key === mt.key)).map(meta => ({ meta }));
-    const vals = BANDS.flatMap(([b]) => ms.map(m => { const r = band(b, m.meta.key); return r ? -(r[bKey] ?? 0) : 0; }));
+    const W = 1100, H = 360, Lm = 200, Rr = 70, T = 10, B = 34;
+    const ms = barMetas();
+    const vals = BANDS().flatMap(([b]) => ms.map(m => { const r = band(b, m.key); return r ? -(r[bKey] ?? 0) : 0; }));
     const vmax = Math.max(10, Math.ceil(Math.max(...vals) / 10) * 10);
-    const X = v => L + (v / vmax) * (W - L - Rr);
+    const X = v => Lm + (v / vmax) * (W - Lm - Rr);
     const g = el('g', {}, svg);
-    for (let v = 0; v <= vmax; v += 10) { el('line', { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: css('--grid') }, g); el('text', { x: X(v), y: H - B + 18, 'text-anchor': 'middle' }, g).textContent = '%' + v; }
+    for (let v = 0; v <= vmax; v += 10) { el('line', { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: css('--grid') }, g); el('text', { x: X(v), y: H - B + 18, 'text-anchor': 'middle' }, g).textContent = pct(v); }
     el('line', { x1: X(0), x2: X(0), y1: T, y2: H - B, stroke: css('--axis') }, g);
-    const rowH = (H - T - B) / BANDS.length, bh = Math.min(16, (rowH - 18) / ms.length);
-    BANDS.forEach(([b, name, sub], bi) => {
+    const rowH = (H - T - B) / 4, bh = Math.min(16, (rowH - 18) / ms.length);
+    BANDS().forEach(([b, name, sub], bi) => {
       const y0 = T + bi * rowH + 9;
-      el('text', { x: L - 12, y: y0 + ms.length * (bh + 2) / 2, 'text-anchor': 'end', class: 'lbl' }, g).textContent = name;
-      el('text', { x: L - 12, y: y0 + ms.length * (bh + 2) / 2 + 15, 'text-anchor': 'end' }, g).textContent = sub;
+      el('text', { x: Lm - 12, y: y0 + ms.length * (bh + 2) / 2, 'text-anchor': 'end', class: 'lbl' }, g).textContent = name;
+      el('text', { x: Lm - 12, y: y0 + ms.length * (bh + 2) / 2 + 15, 'text-anchor': 'end' }, g).textContent = sub;
       ms.forEach((m, mi) => {
-        const r = band(b, m.meta.key); const v = r ? -(r[bKey] ?? 0) : 0;
+        const r = band(b, m.key); const v = r ? -(r[bKey] ?? 0) : 0;
         const y = y0 + mi * (bh + 2), w = Math.max(0, X(v) - X(0));
-        const bar = el('path', { d: `M${X(0)},${y}h${Math.max(0, w - 4)}a4,4 0 0 1 4,4v${bh - 8}a4,4 0 0 1 -4,4h${-Math.max(0, w - 4)}Z`, fill: css(m.meta.c) }, g);
-        el('text', { x: X(v) + 6, y: y + bh - 3 }, g).textContent = '%' + v.toFixed(1);
-        const hitr = el('rect', { x: L, y: y - 1, width: W - L - Rr, height: bh + 2, fill: 'transparent' }, g);
-        hitr.onmousemove = e => { tip.innerHTML = `<div class="t">${name} · ${m.meta.name}</div><div class="r" style="--c:${css(m.meta.c)}"><span>JPEG'e göre</span><b>%${v.toFixed(1)} daha küçük</b></div><div class="note">${r ? r['n_' + bKey] : 0} fotoğraf</div>`; tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, innerWidth - 260) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; bar.setAttribute('opacity', .85); };
+        const bar = el('path', { d: `M${X(0)},${y}h${Math.max(0, w - 4)}a4,4 0 0 1 4,4v${bh - 8}a4,4 0 0 1 -4,4h${-Math.max(0, w - 4)}Z`, fill: css(m.c) }, g);
+        el('text', { x: X(v) + 6, y: y + bh - 3 }, g).textContent = pct(v, 1);
+        const hitr = el('rect', { x: Lm, y: y - 1, width: W - Lm - Rr, height: bh + 2, fill: 'transparent' }, g);
+        hitr.onmousemove = e => { tip.innerHTML = `<div class="t">${name} · ${mname(m)}</div><div class="r" style="--c:${css(m.c)}"><span>${L('vs JPEG', 'JPEG\'e göre')}</span><b>${L(pct(v, 1) + ' smaller', pct(v, 1) + ' daha küçük')}</b></div><div class="note">${r ? r['n_' + bKey] : 0} ${L('photos', 'fotoğraf')}</div>`; tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, innerWidth - 260) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; bar.setAttribute('opacity', .85); };
         hitr.onmouseleave = () => { tip.style.display = 'none'; bar.setAttribute('opacity', 1); };
       });
     });
-    $('#barTable').innerHTML = '<table><tr><th>Bant</th>' + ms.map(m => `<th class="n">${m.meta.name} SSIM</th><th class="n">PSNR</th>`).join('') + '</tr>' +
-      BANDS.map(([b, name]) => `<tr><td>${name}</td>` + ms.map(m => { const r = band(b, m.meta.key); return `<td class="n">${r && r.ssim != null ? r.ssim.toFixed(1) + '%' : '–'}</td><td class="n">${r && r.psnr != null ? r.psnr.toFixed(1) + '%' : '–'}</td>`; }).join('') + '</tr>').join('') + '</table><p class="note">Negatif = JPEG\'e göre daha küçük dosya, eşit kalitede.</p>';
+    $('#barTable').innerHTML = `<table><tr><th>${L('Band', 'Bant')}</th>` + ms.map(m => `<th class="n">${mname(m)} SSIM</th><th class="n">PSNR</th>`).join('') + '</tr>' +
+      BANDS().map(([b, name]) => `<tr><td>${name}</td>` + ms.map(m => { const r = band(b, m.key); return `<td class="n">${r && r.ssim != null ? pct(r.ssim, 1) : '–'}</td><td class="n">${r && r.psnr != null ? pct(r.psnr, 1) : '–'}</td>`; }).join('') + '</tr>').join('') +
+      `</table><p class="note">${L('Negative = smaller file than JPEG at equal quality.', 'Negatif = JPEG\'e göre daha küçük dosya, eşit kalitede.')}</p>`;
   }
 
   // ---- speed table (ms per megapixel, average over the quality points)
   function drawSpeed() {
-    const rows = methods.map(m => { const v = m.points.map(p => p.ms_per_mp); const avg = v.reduce((a, b) => a + b, 0) / v.length; const hi = m.points.filter(p => p.q >= 78).map(p => p.ms_per_mp); const avgHi = hi.reduce((a, b) => a + b, 0) / Math.max(1, hi.length); return `<tr><td>${m.meta.name}</td><td class="n">${avg.toFixed(0)}</td><td class="n">${avgHi.toFixed(0)}</td></tr>`; });
-    $('#speed').innerHTML = `<table><tr><th>Yöntem</th><th class="n">ms / megapiksel (ortalama)</th><th class="n">yüksek kalitede (q≥78)</th></tr>${rows.join('')}</table><p class="note">Kodlama süresi, 8 işlemci çekirdeği paylaşılırken ölçüldü; mutlak değerler bilgisayara göre değişir, oranlar önemli.</p>`;
+    const rows = methods.map(m => { const v = m.points.map(p => p.ms_per_mp); const avg = v.reduce((a, b) => a + b, 0) / v.length; const hi = m.points.filter(p => p.q >= 78).map(p => p.ms_per_mp); const avgHi = hi.reduce((a, b) => a + b, 0) / Math.max(1, hi.length); return `<tr><td>${mname(m.meta)}</td><td class="n">${num(avg)}</td><td class="n">${num(avgHi)}</td></tr>`; });
+    $('#speed').innerHTML = `<table><tr><th>${L('Method', 'Yöntem')}</th><th class="n">${L('ms / megapixel (average)', 'ms / megapiksel (ortalama)')}</th><th class="n">${L('at high quality (q≥78)', 'yüksek kalitede (q≥78)')}</th></tr>${rows.join('')}</table><p class="note">${L('Encoding time, measured while 8 CPU cores were shared; absolute values depend on the computer, the ratios are what matters.', 'Kodlama süresi, 8 işlemci çekirdeği paylaşılırken ölçüldü; mutlak değerler bilgisayara göre değişir, oranlar önemli.')}</p>`;
   }
 
   // ---- viewer
@@ -378,19 +465,19 @@
   const viewer = $('#viewer'), imgA = $('#imgA'), imgB = $('#imgB');
   function setSplit(p) { split = Math.max(0, Math.min(100, p)); $('#topLayer').style.clipPath = `inset(0 0 0 ${split}%)`; $('#vbar').style.left = split + '%'; $('#vknob').style.left = split + '%'; }
   function showPic() {
-    if (!P.length) { viewer.outerHTML = '<div class="note">Karşılaştırma görselleri (pics/pics.js) henüz üretilmedi.</div>'; return; }
+    if (!P.length) { const v = $('#viewer'); if (v) v.outerHTML = `<div class="note">${L('Comparison pictures (pics/pics.js) not found.', 'Karşılaştırma görselleri (pics/pics.js) bulunamadı.')}</div>`; return; }
     const p = P[cur]; viewer.style.aspectRatio = `${p.w} / ${p.h}`;
     const ai = vmode === 'orig' ? p.same_quality : p[vmode];
     let A, B;
-    if (vmode === 'orig') { A = { file: p.orig, label: 'Orijinal', bytes: null }; B = { ...ai, label: 'AI' }; }
+    if (vmode === 'orig') { A = { file: p.orig, label: L('Original', 'Orijinal'), bytes: null }; B = { ...ai, label: 'AI' }; }
     else { A = { ...p.jpeg, label: 'JPEG q85' }; B = { ...ai, label: 'AI' }; }
     imgA.src = 'pics/' + A.file; imgB.src = 'pics/' + B.file;
     $('#tagA').textContent = A.label + (A.bytes ? ' · ' + fmtKB(A.bytes) : '');
     $('#tagB').textContent = B.label + ' · ' + fmtKB(B.bytes);
     const j = p.jpeg, d = (1 - ai.bytes / j.bytes) * 100;
     $('#vstats').innerHTML = `
-      <div class="card"><div class="h">JPEG q85</div><div class="big">${fmtKB(j.bytes)}</div><div class="note">SSIM ${j.ssim.toFixed(4)} · PSNR ${j.psnr.toFixed(2)} dB</div></div>
-      <div class="card"><div class="h">AI (${vmode === 'same_size' ? 'aynı boyut' : 'aynı kalite'})</div><div class="big">${fmtKB(ai.bytes)} ${d > 0.5 ? `<span class="delta">−%${d.toFixed(0)}</span>` : ''}</div><div class="note">SSIM ${ai.ssim.toFixed(4)} · PSNR ${ai.psnr.toFixed(2)} dB</div></div>`;
+      <div class="card"><div class="h">JPEG q85</div><div class="big">${fmtKB(j.bytes)}</div><div class="note">SSIM ${num(j.ssim, 4)} · PSNR ${num(j.psnr, 2)} dB</div></div>
+      <div class="card"><div class="h">AI (${vmode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite')})</div><div class="big">${fmtKB(ai.bytes)} ${d > 0.5 ? `<span class="delta">−${pct(d)}</span>` : ''}</div><div class="note">SSIM ${num(ai.ssim, 4)} · PSNR ${num(ai.psnr, 2)} dB</div></div>`;
   }
   function applyZoom(ox = 50, oy = 50) { for (const im of [imgA, imgB]) { im.style.transform = `scale(${zoom})`; im.style.transformOrigin = `${ox}% ${oy}%`; } viewer.classList.toggle('zoomed', zoom > 1); }
   let dragging = false;
@@ -404,23 +491,28 @@
     $('#thumbs').innerHTML = P.map((p, i) => `<button aria-pressed="${i === 0}" data-i="${i}" title="${p.img}"><img src="pics/${p.orig}" alt="${p.img}" loading="lazy"></button>`).join('');
     document.querySelectorAll('#thumbs button').forEach(b => b.onclick = () => { document.querySelectorAll('#thumbs button').forEach(x => x.setAttribute('aria-pressed', x === b)); cur = +b.dataset.i; showPic(); });
   }
-
   document.querySelectorAll('#ymetric button').forEach(b => b.onclick = () => { document.querySelectorAll('#ymetric button').forEach(x => x.setAttribute('aria-pressed', x === b)); yKey = b.dataset.m; drawCurve(); });
   document.querySelectorAll('#bmetric button').forEach(b => b.onclick = () => { document.querySelectorAll('#bmetric button').forEach(x => x.setAttribute('aria-pressed', x === b)); bKey = b.dataset.m; drawBars(); });
 
-  // final, untouched test (Tecnick) next to the development test
+  // ---- final, untouched test (Tecnick) next to the development test
   function drawFinal() {
-    const F = window.FINAL;
-    if (!F) { $('#finalTable').innerHTML = '<p class="note">Son test sonucu (final.js) yok.</p>'; return; }
+    if (!F) { $('#finalTable').innerHTML = `<p class="note">${L('Final test result (final.js) not found.', 'Son test sonucu (final.js) yok.')}</p>`; return; }
     const fb = (b, key) => F.bands.find(x => x.band === b && metaOf(x.method).key === key);
-    const cell = (r, k) => r && r[k] != null ? `−%${(-r[k]).toFixed(1)}` : '–';
+    const cell = (r, k) => r && r[k] != null ? '−' + pct(-r[k], 1) : '–';
+    // extra methods present in the final data (e.g. other codecs measured locally)
+    const extras = [];
+    for (const x of F.bands) { const m = metaOf(x.method); if (!META.includes(m) && !extras.includes(m)) extras.push(m); }
+    const fin = L('final test', 'son test'), dev = L('development set', 'geliştirme seti');
     $('#finalTable').innerHTML = `<table>
-      <tr><th>Kalite seviyesi</th><th class="n">AI · son test (SSIM)</th><th class="n">AI · geliştirme seti (SSIM)</th><th class="n">AI · son test (PSNR)</th><th class="n">Sabit tablo · son test (SSIM)</th></tr>
-      ${BANDS.map(([b, name, sub]) => `<tr><td>${name} <span class="note">${sub}</span></td>
+      <tr><th>${L('Quality level', 'Kalite seviyesi')}</th><th class="n">AI · ${fin} (SSIM)</th><th class="n">AI · ${dev} (SSIM)</th><th class="n">AI · ${fin} (PSNR)</th><th class="n">${L('Fixed table', 'Sabit tablo')} · ${fin} (SSIM)</th>${extras.map(m => `<th class="n">${mname(m)} · ${fin} (SSIM / PSNR)</th>`).join('')}</tr>
+      ${BANDS().map(([b, name, sub]) => `<tr><td>${name} <span class="note">${sub}</span></td>
         <td class="n"><b>${cell(fb(b, 'model'), 'ssim')}</b></td><td class="n">${cell(band(b, 'model'), 'ssim')}</td>
-        <td class="n">${cell(fb(b, 'model'), 'psnr')}</td><td class="n">${cell(fb(b, 'fixed'), 'ssim')}</td></tr>`).join('')}
+        <td class="n">${cell(fb(b, 'model'), 'psnr')}</td><td class="n">${cell(fb(b, 'fixed'), 'ssim')}</td>
+        ${extras.map(m => `<td class="n">${cell(fb(b, m.key), 'ssim')} / ${cell(fb(b, m.key), 'psnr')}</td>`).join('')}</tr>`).join('')}
     </table>`;
-    $('#finalNote').innerHTML = `Değerler: JPEG'e göre, eşit kalitede dosya küçülmesi. ${F.images} sahne. <b>Okuma:</b> yeni fotoğraflarda AI, JPEG'den her seviyede daha küçük dosya veriyor (PSNR'a göre telefon kalitesinde ~%38, neredeyse kayıpsızda ~%50). Göze göre (SSIM) kazanç geliştirme setinden düşük; ve SSIM'de AI, AI'sız aynı kodeği (sabit tablo) yalnızca yüksek kalitelerde geçiyor; düşük ve orta kalitede geride kalıyor.`;
+    $('#finalNote').innerHTML = L(
+      `Values: file-size change vs JPEG at equal quality. ${F.images} scenes. <b>Reading:</b> on new photos AIQ gives smaller files than JPEG at every level (by PSNR ~38% at phone quality, ~50% near-lossless). The perceptual (SSIM) gain is lower than on the development set, and on SSIM the AI beats the same codec without AI (fixed table) only at high qualities; it is behind at low and medium quality.`,
+      `Değerler: JPEG'e göre, eşit kalitede dosya küçülmesi. ${F.images} sahne. <b>Okuma:</b> yeni fotoğraflarda AIQ, JPEG'den her seviyede daha küçük dosya veriyor (PSNR'a göre telefon kalitesinde ~%38, neredeyse kayıpsızda ~%50). Göze göre (SSIM) kazanç geliştirme setinden düşük; ve SSIM'de AI, AI'sız aynı kodeği (sabit tablo) yalnızca yüksek kalitelerde geçiyor; düşük ve orta kalitede geride kalıyor.`);
   }
 
   function drawModelSpeed() {
@@ -428,10 +520,10 @@
     if (!ai) return;
     const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
     const a = avg(ai.points.map(p => p.ms_per_mp)), j = jp ? avg(jp.points.map(p => p.ms_per_mp)) : null;
-    $('#mcSpeed').textContent = `kodlama ortalama ${a.toFixed(0)} ms / megapiksel` + (j ? ` (JPEG ${j.toFixed(0)} ms)` : '') + ' · 8 çekirdek paylaşılırken ölçüldü';
+    $('#mcSpeed').textContent = L(`encoding ${num(a)} ms / megapixel on average`, `kodlama ortalama ${num(a)} ms / megapiksel`) + (j ? ` (JPEG ${num(j)} ms)` : '') + L(' · measured while 8 cores were shared', ' · 8 çekirdek paylaşılırken ölçüldü');
   }
 
-  function drawAll() { legend('#legend1', curveMetas()); legend('#legend2', barMetas()); drawCurve(); drawBars(); drawSpeed(); drawFinal(); drawModelSpeed(); }
+  function drawAll() { legend('#legend1', curveMetas()); legend('#legend2', barMetas()); drawTiles(); drawCurve(); drawBars(); drawSpeed(); drawFinal(); drawModelSpeed(); }
   drawAll(); setSplit(50); showPic();
 })();
 </script>
