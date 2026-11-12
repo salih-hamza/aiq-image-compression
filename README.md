@@ -12,9 +12,9 @@ than JPEG at the same visual quality.
    `aiq-windows-x64.zip`, `aiq-macos-arm64.zip` or `aiq-linux-x64.zip`.
 2. Unzip and start it: **double-click `aiq.exe`** on Windows; on macOS right-click `aiq` → *Open*
    (first time only, the binary is unsigned); on Linux `chmod +x aiq && ./aiq`.
-3. Your browser opens the app at `http://127.0.0.1:8099`. Drop a photo, pick a quality, and
-   compare JPEG and AIQ side by side, download the files, or open the
-   **Results and tables** page from the top bar.
+3. Your browser opens the app at `http://127.0.0.1:8099`. Drop a photo (or click one of the
+   five built-in sample photos), pick a quality, and compare JPEG and AIQ side by side,
+   download the files, or open the **Results and tables** page from the top bar.
 
 One file, ~7 MB, model built in, no GPU needed; your photos never leave your computer.
 See [`docs/HOW_TO_USE.txt`](docs/HOW_TO_USE.txt) (English + Turkish).

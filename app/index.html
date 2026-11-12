@@ -66,6 +66,11 @@
   .ratio { display:flex; align-items:center; gap:8px; margin-top:6px; font-size:12px; color:var(--muted); }
   .ratio .track { flex:1; height:6px; background:var(--line); border-radius:3px; overflow:hidden; }
   .ratio .fill { height:100%; background:var(--acc); border-radius:3px; }
+  .samples { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:12px; }
+  .sthumbs { display:flex; gap:8px; flex-wrap:wrap; }
+  .sthumbs button { padding:0; width:84px; height:56px; border-radius:8px; overflow:hidden; }
+  .sthumbs button img { width:100%; height:100%; object-fit:cover; display:block; }
+  .sthumbs button[aria-pressed="true"] { box-shadow:0 0 0 2px var(--acc); }
   @media (max-width:820px) { .stats { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -83,6 +88,10 @@
   <section class="card">
     <div class="drop" id="drop"><b data-i18n="drop_b">Drop a photo here</b><br><span class="note" data-i18n="drop_s">or click to choose · PNG / JPG · drop a <b>.aiq</b> file to open it</span></div>
     <input type="file" id="file" accept=".png,.jpg,.jpeg,.aiq" hidden>
+    <div class="samples" id="samples" style="display:none">
+      <span class="note" data-i18n="samples_t">No photo at hand? Try one of these:</span>
+      <div class="sthumbs" id="sthumbs"></div>
+    </div>
     <div class="quality">
       <div class="qhead">
         <div><div class="note" data-i18n="quality">Quality</div><div class="qval" id="qval">85%</div></div>
@@ -153,6 +162,7 @@
     auto_note: 'Fotoğraf yüklüyken kaliteyi ya da modu değiştirdiğin an yeniden üretilir.',
     v_orig: 'Orijinal ↔ AI', v_map: 'AI\'nın kararları', drag_note: 'Ayırıcıyı sürükle · yakınlaştırınca fareyle gezin',
     aiq_file: 'AIQ dosyası', hist_h: 'Bu oturumdaki sonuçlar',
+    samples_t: 'Elinde fotoğraf yok mu? Bunlardan birini dene:',
   };
   const EN = {}, ENT = {};
   document.querySelectorAll('[data-i18n]').forEach(e => { if (!(e.dataset.i18n in EN)) EN[e.dataset.i18n] = e.innerHTML; });
@@ -214,6 +224,21 @@
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) handle(e.dataTransfer.files[0]); };
 
+  // built-in sample photos (Kodak): one click loads one exactly like a dropped file
+  const markSample = name => document.querySelectorAll('#sthumbs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.n === name));
+  fetch('/samples').then(r => r.ok ? r.json() : []).then(list => {
+    if (!list.length) return;
+    $('#samples').style.display = 'flex';
+    $('#sthumbs').innerHTML = list.map(n => `<button data-n="${n}" title="${n}"><img src="/samples/${n}" alt="${n}" loading="lazy"></button>`).join('');
+    document.querySelectorAll('#sthumbs button').forEach(b => b.onclick = async () => {
+      try {
+        const blob = await (await fetch('/samples/' + b.dataset.n)).blob();
+        markSample(b.dataset.n);
+        handle(new File([blob], b.dataset.n, { type: 'image/png' }));
+      } catch (e) { $('#err').textContent = L('Error: ', 'Hata: ') + e.message; }
+    });
+  }).catch(() => {});
+
   let timer = null;
   function busy(on, text) {
     $('#busy').classList.toggle('on', on); $('#err').textContent = '';
@@ -228,6 +253,7 @@
 
   function handle(f) {
     if (f.name.toLowerCase().endsWith('.aiq')) return openAiq(f);
+    if (!document.querySelector(`#sthumbs button[data-n="${CSS.escape(f.name)}"]`)) markSample(null);
     lastFile = f; fileSeq++;
     run();
   }

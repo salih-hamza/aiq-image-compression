@@ -30,6 +30,14 @@ const SITE: &[(&str, &[u8], &str)] = &[
     ("pics/kodim23_ai_same_quality.png", include_bytes!("../docs/site/pics/kodim23_ai_same_quality.png"), "image/png"),
     ("pics/kodim23_ai_same_size.png", include_bytes!("../docs/site/pics/kodim23_ai_same_size.png"), "image/png"),
 ];
+/// Sample photos (Kodak, free to use) so the app can be tried without one's own photo.
+const SAMPLES: &[(&str, &[u8])] = &[
+    ("kodim06.png", include_bytes!("../app/samples/kodim06.png")),
+    ("kodim14.png", include_bytes!("../app/samples/kodim14.png")),
+    ("kodim16.png", include_bytes!("../app/samples/kodim16.png")),
+    ("kodim22.png", include_bytes!("../app/samples/kodim22.png")),
+    ("kodim24.png", include_bytes!("../app/samples/kodim24.png")),
+];
 const MAX_UPLOAD: usize = 80 << 20; // 80 MB
 /// Results whose previews stay downloadable. Only the one on screen is really needed; every
 /// change of quality/mode is recomputed (a 12-megapixel job holds ~75 MB of previews).
@@ -169,6 +177,15 @@ pub fn run(cfg: Config) -> Result<(), String> {
             match (method, path.as_str()) {
                 (Method::Get, "/") | (Method::Get, "/index.html") => Ok(Response::from_string(PAGE)
                     .with_header(Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap())),
+                (Method::Get, "/samples") => {
+                    let list: Vec<String> = SAMPLES.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+                    Ok(json_resp(format!("[{}]", list.join(",")), 200))
+                }
+                (Method::Get, p) if p.starts_with("/samples/") => {
+                    let name = &p["/samples/".len()..];
+                    let (_, bytes) = SAMPLES.iter().find(|(n, _)| *n == name).ok_or("not found")?;
+                    Ok(Response::from_data(bytes.to_vec()).with_header(Header::from_bytes(&b"Content-Type"[..], &b"image/png"[..]).unwrap()))
+                }
                 (Method::Get, "/results") => Ok(Response::from_string("")
                     .with_status_code(301)
                     .with_header(Header::from_bytes(&b"Location"[..], &b"/results/"[..]).unwrap())),
