@@ -29,6 +29,28 @@ See [`docs/HOW_TO_USE.txt`](docs/HOW_TO_USE.txt) (English + Turkish).
 
 ---
 
+## New in v0.5–v0.7
+
+Still the **same AI model (v3)**; the new tools are in the block coding and the decoder:
+
+* **v0.5 – 32×32 blocks.** 16 neighbouring 8×8 blocks can be coded as one 32×32 block when
+  that is cheaper; this helps most on large phone photos with big smooth areas.
+* **v0.6 – edge-preserving filter.** At low quality a second decoder filter smooths faint wave
+  patterns and soft tile borders left by big blocks, only where neighbouring pixels look alike,
+  so real edges stay sharp.
+* **v0.7 – gradient restoration and fine DC.** Smooth gradients across big blocks are restored,
+  and big blocks get a finer DC step so a large sky does not get a flat colour cast
+  (file format **AIQ5**; older AIQ2–AIQ4 files still open).
+* **Results website** now has three pages: results (`index.html`), how it works
+  (`idea.html`) and a learning path (`learn.html`).
+* **Optional JPEG XL comparison** in the app: set `AIQ_JXL_BIN` to a folder with the official
+  `cjxl`/`djxl` tools and a "Compare with" selector appears. Without it the app compares with
+  JPEG only.
+
+The tables below are the v0.4 measurements.
+
+---
+
 ## New in v0.4: deblocking filter and 16×16 blocks
 
 Two classic codec tools, **same AI model (v3), no retraining**:

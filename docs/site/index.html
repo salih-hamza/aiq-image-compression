@@ -88,19 +88,21 @@
   .steps .card p { margin: 0; color: var(--ink-2); font-size: 14px; }
   .note { font-size: 13px; color: var(--muted); }
   footer { padding: 40px 0 60px; color: var(--muted); font-size: 13px; }
-  @media (max-width: 980px) { header.top nav { display: none; } }
   @media (max-width: 860px) { .tiles, .steps { grid-template-columns: 1fr 1fr; } .stats { grid-template-columns: 1fr; } }
 </style>
+<link rel="stylesheet" href="site.css">
 </head>
 <body>
 <header class="top"><div class="wrap">
   <b>AIQ</b><span class="note" data-i18n="brand_sub">AI-guided image compression</span>
-  <nav>
-    <a href="#sonuc" data-i18n="nav_result">Results</a><a href="#egri" data-i18n="nav_curves">Curves</a><a href="#bantlar" data-i18n="nav_bands">Bands</a><a href="#son" data-i18n="nav_final">Final test</a><a href="#model" data-i18n="nav_model">Model</a><a href="#karsilastir" data-i18n="nav_compare">Compare</a><a href="#nasil" data-i18n="nav_how">How it works</a>
+  <nav aria-label="AIQ">
+    <a href="index.html" aria-current="page" data-i18n="nav_result">Results</a>
+    <a href="idea.html" data-i18n="nav_idea">Idea · JPEG XL</a>
+    <a href="learn.html" data-i18n="nav_learn">Learn</a>
   </nav>
-  <a class="btn" id="tryLink" href="http://127.0.0.1:8099/" style="text-decoration:none;font-size:14px;white-space:nowrap"></a>
+  <a class="btn" id="tryLink" href="http://127.0.0.1:8099/"></a>
   <button id="lang" title="Türkçe / English">TR</button>
-  <button id="theme" title="Theme">◐</button>
+  <button id="theme" class="btn-ic" title="Theme" aria-label="Light / dark theme"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.25" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor"/></svg></button>
 </div></header>
 
 <main class="wrap">
@@ -111,9 +113,82 @@
     <p class="note" id="tilesNote" style="margin-top:10px"></p>
   </section>
 
+  <section id="yeni" class="band h-tools">
+    <h2 data-i18n="new_h">New in v0.4–v0.6: bigger blocks and two smoothing filters</h2>
+    <p class="sub" data-i18n="new_sub">Same AI model, no retraining. Four classic codec tools were added around it; together they make files clearly smaller and cleaner, most of all at low quality and on large photos.</p>
+    <div class="steps">
+      <div class="card"><h3 data-i18n="nt1_h">Smoothing filter (v0.4)</h3><p data-i18n="nt1_p">When a file is opened, small steps at block edges are smoothed out. Only steps that are typical compression artefacts between smooth areas are touched; real edges in the photo stay sharp. Its strength is chosen per photo and stored in one byte.</p></div>
+      <div class="card"><h3 data-i18n="nt2_h">16×16 blocks (v0.4)</h3><p data-i18n="nt2_p">Four neighbouring 8×8 blocks can be coded as one 16×16 block. The encoder compares both options (file size and quality) and keeps the better one, so smooth areas like sky, walls or skin take far fewer bits.</p></div>
+      <div class="card"><h3 data-i18n="nt3_h">32×32 blocks (v0.5)</h3><p data-i18n="nt3_p">The same idea one size up: 16 neighbouring 8×8 blocks as one 32×32 block. It pays off most on large photos (phone cameras), where smooth areas are big.</p></div>
+      <div class="card"><h3 data-i18n="nt4_h">Edge-preserving filter (v0.6)</h3><p data-i18n="nt4_p">At low quality, big blocks can leave faint wave patterns and soft tile borders. A second filter compares every pixel with its neighbours and smooths only where they look alike, so these patterns disappear while real edges stay sharp. Between smooth big blocks the transition is stretched into a gentle ramp.</p></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <div class="row">
+        <div class="seg" id="newset"><button aria-pressed="true" data-s="clic">CLIC (102)</button><button data-s="kodak">Kodak (24)</button></div>
+        <div class="seg" id="newmetric"><button aria-pressed="true" data-m="0" data-i18n="b_ssim">By SSIM</button><button data-m="1" data-i18n="b_psnr">By PSNR</button></div>
+      </div>
+      <div id="newTable"></div>
+      <p class="note" style="margin-top:8px" data-i18n="new_note">File-size change vs JPEG at equal quality (negative = smaller). CLIC 2020 validation: 102 larger photos; Kodak: 24 small photos (768×512). These photos were used during development, so the numbers are optimistic. The final test and the charts below still show v0.3; the one-time Tecnick test is not repeated.</p>
+    </div>
+  </section>
+
+  <section id="fark" class="band h-ai">
+    <h2><span class="en">What we do differently, and what it does to size and quality</span><span class="tr">Neyi farklı yapıyoruz, bu dosya boyutunu ve kaliteyi nasıl etkiliyor?</span></h2>
+    <p class="sub"><span class="en">Colour handling is the same as in JPEG (brightness + two colour planes at half resolution); the six differences are below. "Points" = extra file-size saving vs JPEG at the same quality, measured when that part was added.</span><span class="tr">Renk tarafı JPEG'le aynı (parlaklık + yarı çözünürlükte iki renk düzlemi); altı fark aşağıda. "Puan" = o parça eklendiğinde, aynı kalitede JPEG'e göre dosya boyutunda gelen ek tasarruf.</span></p>
+    <div class="card tw"><table class="diff">
+      <tr><th></th><th>JPEG</th><th>AIQ</th><th><span class="en">Effect on file size</span><span class="tr">Dosya boyutuna etkisi</span></th><th><span class="en">Effect on quality (what you see)</span><span class="tr">Kaliteye etkisi (gözle)</span></th></tr>
+      <tr><td><b><span class="en">1 · Bit packing</span><span class="tr">1 · Bit paketleme</span></b></td>
+        <td><span class="en">fixed Huffman codes from 1992; every number costs a whole number of bits</span><span class="tr">1992'den kalma sabit Huffman kodları; her sayı tam sayı kadar bit tutar</span></td>
+        <td><span class="en">adaptive arithmetic coder: learns while coding how likely each value is in each situation, can spend a fraction of a bit</span><span class="tr">uyarlanır aritmetik kodlayıcı: kodlarken her durumda hangi değerin ne kadar olası olduğunu öğrenir, bitin bir kesrini harcayabilir</span></td>
+        <td><b>−17 … −23 %</b><br><span class="note"><span class="en">the largest single part</span><span class="tr">en büyük tek parça</span></span></td>
+        <td><span class="en"><b>none</b>: exactly the same pixels, only written more tightly (lossless step)</span><span class="tr"><b>hiç yok</b>: birebir aynı pikseller, sadece daha sıkı yazılıyor (kayıpsız adım)</span></td></tr>
+      <tr><td><b><span class="en">2 · Strength per block (the AI)</span><span class="tr">2 · Blok başına güç (yapay zekâ)</span></b></td>
+        <td><span class="en">one table for the whole photo</span><span class="tr">bütün fotoğraf için tek tablo</span></td>
+        <td><span class="en">the AI gives every block one of 8 strengths: coarse on textures, fine on smooth areas and edges</span><span class="tr">yapay zekâ her bloğa 8 güçten birini verir: dokuda kaba, düz alanda ve kenarda ince</span></td>
+        <td><b><span class="en">SSIM: ~7 pts smaller</span><span class="tr">SSIM: ~7 puan daha küçük</span></b><br><span class="note"><span class="en">PSNR: 3–5 pts larger</span><span class="tr">PSNR: 3–5 puan daha büyük</span></span></td>
+        <td><span class="en">skies, skin and edges cleaner; leaves, grass, hair slightly coarser, but the eye misses it there; total pixel error (PSNR) goes up a little</span><span class="tr">gökyüzü, cilt ve kenarlar daha temiz; yaprak, çim, saç biraz daha kaba ama göz orada fark etmez; toplam piksel hatası (PSNR) biraz artar</span></td></tr>
+      <tr><td><b><span class="en">3 · Table shape</span><span class="tr">3 · Tablo şekli</span></b></td>
+        <td><span class="en">example table that throws fine detail away much harder than coarse detail</span><span class="tr">ince ayrıntıyı kaba ayrıntıdan çok daha sert atan örnek tablo</span></td>
+        <td><span class="en">flat table: the same step for every frequency</span><span class="tr">düz tablo: her frekansa aynı adım</span></td>
+        <td><b><span class="en">7 … 10 pts</span><span class="tr">7 … 10 puan</span></b></td>
+        <td><span class="en">fine detail (hair, text, fabric) kept more evenly; at low quality JPEG's table is still slightly better by SSIM</span><span class="tr">ince ayrıntı (saç, yazı, kumaş) daha dengeli korunur; düşük kalitede JPEG tablosu SSIM'e göre hâlâ biraz daha iyi</span></td></tr>
+      <tr><td><b><span class="en">4 · Block size</span><span class="tr">4 · Blok boyutu</span></b></td>
+        <td><span class="en">8×8 everywhere</span><span class="tr">her yerde 8×8</span></td>
+        <td><span class="en">8×8, 16×16 or 32×32; the encoder computes both options (damage + bits) and keeps the cheaper one</span><span class="tr">8×8, 16×16 ya da 32×32; kodlayıcı iki seçeneği de hesaplar (zarar + bit), ucuz olanı tutar</span></td>
+        <td><b><span class="en">16×16: +2.5 pts, 32×32: +0.4 … +2 pts</span><span class="tr">16×16: +2,5 puan, 32×32: +0,4 … +2 puan</span></b><br><span class="note"><span class="en">most on large photos and at low quality</span><span class="tr">en çok büyük fotoğraflarda ve düşük kalitede</span></span></td>
+        <td><span class="en">smooth gradients (sky, walls) without square steps; at low quality big blocks can leave faint wave patterns, which difference 6 removes</span><span class="tr">yumuşak geçişlerde (gökyüzü, duvar) kare kare basamak yok; düşük kalitede büyük bloklar hafif dalga deseni bırakabilir, onu 6. fark siliyor</span></td></tr>
+      <tr><td><b><span class="en">5 · Block-edge filter</span><span class="tr">5 · Blok kenarı filtresi</span></b></td>
+        <td><span class="en">none</span><span class="tr">yok</span></td>
+        <td><span class="en">when opening, smooths small steps between blocks; steps that are real edges stay</span><span class="tr">açarken bloklar arasındaki küçük basamakları yumuşatır; gerçek kenar olan basamaklar kalır</span></td>
+        <td><b><span class="en">SSIM +3.0, PSNR +4.6 pts</span><span class="tr">SSIM +3,0, PSNR +4,6 puan</span></b><br><span class="note"><span class="en">same look with coarser steps</span><span class="tr">daha kaba adımla aynı görüntü</span></span></td>
+        <td><span class="en">the "tiled" look of low-quality JPEGs disappears</span><span class="tr">düşük kaliteli JPEG'lerdeki "kare kare" görünüm kaybolur</span></td></tr>
+      <tr><td><b><span class="en">6 · Edge-preserving filter</span><span class="tr">6 · Kenar koruyan filtre</span></b></td>
+        <td><span class="en">none</span><span class="tr">yok</span></td>
+        <td><span class="en">when opening, averages each pixel only with neighbours that look alike</span><span class="tr">açarken her pikseli sadece kendisine benzeyen komşularıyla ortalar</span></td>
+        <td><b><span class="en">SSIM +3.1, PSNR +5.2 pts</span><span class="tr">SSIM +3,1, PSNR +5,2 puan</span></b></td>
+        <td><span class="en">the ripples around edges (ringing) and grain-like coding patterns disappear; on very grainy photos the grain gets a little softer</span><span class="tr">kenarların çevresindeki halkalar (ringing) ve kumlanmayı taklit eden kodlama desenleri kaybolur; çok kumlu fotoğraflarda kumlanma biraz yumuşar</span></td></tr>
+    </table>
+    <p class="note" style="margin:8px 0 0"><span class="en">Points for 1–3 from a step-by-step measurement of the same codec (CLIC and Kodak, chart on the <a href="idea.html#jpeg">Idea &amp; JPEG XL</a> page); 4–6 from the measurements made when each part was added (Kodak; 32×32 also on 40 CLIC photos). Parts overlap a little, so they do not add up exactly.</span><span class="tr">1–3'ün puanları aynı kodeğin adım adım ölçümünden (CLIC ve Kodak, grafik <a href="idea.html#jpeg">Fikir ve JPEG XL</a> sayfasında); 4–6'nınkiler her parça eklendiğinde yapılan ölçümlerden (Kodak; 32×32 ayrıca 40 CLIC fotoğrafında). Parçalar birbirinin işini biraz örttüğü için tam olarak toplanmazlar.</span></p></div>
+    <div class="card" style="margin-top:12px"><h3><span class="en">Smaller file or better picture: the same gain, spent two ways</span><span class="tr">Daha küçük dosya mı, daha iyi resim mi: aynı kazanç, iki türlü harcanır</span></h3><p><span class="en">At the <b>same quality</b> the gain shows up as a smaller file (about 35–45 % smaller than JPEG). At the <b>same file size</b> it shows up as a better picture: the bits that JPEG wastes on Huffman codes, on hundreds of small blocks and on fine texture nobody sees are spent on smooth areas and edges instead. The app has both modes ("same quality" and "same size").</span><span class="tr"><b>Aynı kalitede</b> kazanç daha küçük dosya olarak çıkar (JPEG'den yaklaşık %35–45 küçük). <b>Aynı dosya boyutunda</b> ise daha iyi resim olarak çıkar: JPEG'in Huffman kodlarına, yüzlerce küçük bloğa ve kimsenin görmediği ince dokuya harcadığı bitler, düz alanlara ve kenarlara harcanır. Uygulamada iki mod da var ("aynı kalite" ve "aynı boyut").</span></p></div>
+  </section>
+
+  <section id="katki">
+    <h2 data-i18n="parts_h">Where does the saving come from?</h2>
+    <p class="sub" data-i18n="parts_sub">Two different things make an AIQ file smaller than a JPEG of the same quality. <b>1. The codec itself, without any AI:</b> AIQ packs the numbers with a modern arithmetic coder instead of JPEG's 1990s Huffman code, and since v0.4 it also uses bigger blocks and a smoothing filter. <b>2. The AI:</b> it decides block by block how strongly to compress: more in busy textures, where the eye misses small errors, less in smooth areas and at edges, where errors show. To separate the two, the same codec was also run <b>without the AI</b>, with one table for every block.</p>
+    <div class="card">
+      <div class="row">
+        <div class="seg" id="partset"><button aria-pressed="true" data-s="clic">CLIC (102)</button><button data-s="kodak">Kodak (24)</button></div>
+        <div class="seg" id="partmetric"><button aria-pressed="true" data-m="0" data-i18n="b_ssim">By SSIM</button><button data-m="1" data-i18n="b_psnr">By PSNR</button></div>
+        <div class="seg" id="parttools"><button aria-pressed="true" data-t="v06">v0.6</button><button data-t="v03">v0.3</button></div>
+      </div>
+      <div id="partTable"></div>
+      <p class="note" style="margin-top:8px" id="partNote"></p>
+    </div>
+  </section>
+
   <section id="egri">
     <h2 data-i18n="curve_h">File size – quality curve</h2>
-    <p class="sub" data-i18n="curve_sub">Further right means a bigger file, higher means better quality. At the same height, the curve <b>further left</b> reaches that quality with a smaller file. Hover over the chart to read the values. (Development set: 226 photos.)</p>
+    <p class="sub" data-i18n="curve_sub">Further right means a bigger file, higher means better quality. At the same height, the curve <b>further left</b> reaches that quality with a smaller file. Hover over the chart to read the values. (Development set: 226 photos. These charts show <b>v0.3</b>; for v0.4–v0.6 see "New in v0.4–v0.6" above.)</p>
     <div class="card">
       <div class="row">
         <div class="seg" id="ymetric"><button aria-pressed="true" data-m="ssim_db" data-i18n="m_ssim">SSIM (perceptual)</button><button data-m="psnr_rgb" data-i18n="m_psnr">PSNR (pixel error)</button></div>
@@ -126,7 +201,7 @@
 
   <section id="bantlar">
     <h2 data-i18n="bands_h">Savings by quality level</h2>
-    <p class="sub" data-i18n="bands_sub">Each row shows how much smaller the file is <b>at equal quality</b> within JPEG's quality range (average of 226 test photos). Longer bar = bigger saving.</p>
+    <p class="sub" data-i18n="bands_sub">Each row shows how much smaller the file is <b>at equal quality</b> within JPEG's quality range (average of 226 test photos, <b>v0.3</b>). Longer bar = bigger saving.</p>
     <div class="card">
       <div class="row">
         <div class="seg" id="bmetric"><button aria-pressed="true" data-m="ssim" data-i18n="b_ssim">By SSIM</button><button data-m="psnr" data-i18n="b_psnr">By PSNR</button></div>
@@ -137,7 +212,7 @@
     </div>
   </section>
 
-  <section id="son">
+  <section id="son" class="band h-jpeg">
     <h2 data-i18n="final_h">Final test: photos never seen before</h2>
     <p class="sub" data-i18n="final_sub">Measured <b>once</b>, after every decision (model, table set, λ) was locked, on the <b>Tecnick</b> set, which was never used for training or tuning (40 scenes, 1200×1200). Nothing was changed after seeing this result. Compare it with the results above: this is the realistic expectation.</p>
     <div class="card">
@@ -146,7 +221,7 @@
     </div>
   </section>
 
-  <section id="model">
+  <section id="model" class="band h-ai">
     <h2 data-i18n="model_h">Model card</h2>
     <p class="sub" data-i18n="model_sub">The network that picks one of 8 compression strengths for each 8×8 block: one general model, the same at every quality level.</p>
     <div class="tiles" style="margin-top:0">
@@ -164,7 +239,7 @@
         <tr><th data-i18n="mc_data_h">Training data</th><td data-i18n="mc_data">DIV2K 800 · Flickr2K 2,650 · CLIC 2020 professional 585 + mobile 1,048 photos → 24.4 million blocks over 4 quality bands (labelled by the oracle, no hand labels)</td></tr>
         <tr><th data-i18n="mc_train_h">Training</th><td data-i18n="mc_train">Rust + Burn (wgpu) · AMD RX 9070 XT · all data in GPU memory (12.3 GB VRAM, 1.4 GB RAM) · 10 epochs · <b>286 seconds</b> · GPU utilisation ~83% · Adam, cosine learning rate, batch 8,192</td></tr>
         <tr><th data-i18n="mc_run_h">Inference</th><td><span data-i18n="mc_run">On the CPU (Rust), block by block; no GPU needed</span> · <span id="mcSpeed">–</span></td></tr>
-        <tr><th data-i18n="mc_codec_h">Codec</th><td data-i18n="mc_codec">YCbCr 4:2:0 · 8×8 DCT · flat table × 8 strengths · adaptive arithmetic coder · .aiq format (table set stored in the header)</td></tr>
+        <tr><th data-i18n="mc_codec_h">Codec</th><td data-i18n="mc_codec">YCbCr 4:2:0 · DCT blocks of 8×8, 16×16 and 32×32 (block size chosen by cost) · flat table × 8 strengths · two decoder filters: edge-preserving smoothing and deblocking · adaptive arithmetic coder · .aiq format (AIQ4, table set and filter levels stored in the header)</td></tr>
         <tr><th data-i18n="mc_size_h">Size in context</th><td data-i18n="mc_size">Neural networks in learned image codecs usually have millions of parameters; AIQ's has ~8 thousand and only makes the "which strength?" decision inside a classic codec.</td></tr>
       </table>
     </div>
@@ -177,7 +252,7 @@
       <div class="row">
         <div class="seg" id="vmode"><button aria-pressed="true" data-m="same_quality" data-i18n="v_q">Same quality</button><button data-m="same_size" data-i18n="v_s">Same file size</button><button data-m="orig" data-i18n="v_o">AI ↔ Original</button></div>
         <div class="seg" id="vzoom"><button aria-pressed="true" data-z="1">1×</button><button data-z="2">2×</button><button data-z="4">4×</button></div>
-        <span class="note" data-i18n="zoom_note">2× splits the photo into 2 parts, 4× into 4: pick one to look at it up close.</span>
+        <span class="info" tabindex="0" aria-label="How to use the viewer"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.25" fill="currentColor"/></svg><span class="tipx" data-i18n="zoom_note">2× splits the photo into 2 parts, 4× into 4: pick one to look at it up close.</span></span>
       </div>
       <div class="viewer" id="viewer">
         <div class="layer"><img id="imgA" alt=""></div>
@@ -195,12 +270,17 @@
   <section id="nasil">
     <h2 data-i18n="how_h">How does it work?</h2>
     <p class="sub" data-i18n="how_sub">The codec and the network are written in Rust; training ran on a graphics card (RX 9070 XT).</p>
+    <div class="pair">
+      <a class="card" href="idea.html"><b data-i18n="idea_h">The whole system, earlier work and the JPEG XL comparison →</b><br><span class="note" data-i18n="idea_p">Step-by-step diagram, where each idea comes from (JPEG 1992 … JPEG AI 2025), what is different about AIQ, and AIQ against JPEG XL by quality level, with honest limits.</span></a>
+      <a class="card" href="learn.html"><b data-i18n="learn_h">Learn the subject, in order →</b><br><span class="note" data-i18n="learn_p">The five jobs of a codec, where AI fits in, and what to watch and read from videos to papers, with a short path of ten.</span></a>
+    </div>
     <div class="steps">
       <div class="card"><h3 data-i18n="s1_h">1 · DCT</h3><p data-i18n="s1_p">Each 8×8 block becomes 64 frequencies: top-left is the average brightness, bottom-right the finest details.</p></div>
       <div class="card"><h3 data-i18n="s2_h">2 · Quantization</h3><p data-i18n="s2_p">Frequencies are divided by a step size and rounded. This is where information is thrown away. JPEG uses the same steps for every block; AIQ picks one of 8 strengths per block.</p></div>
       <div class="card"><h3 data-i18n="s3_h">3 · Coding</h3><p data-i18n="s3_p">The remaining numbers are written with an adaptive arithmetic coder (more efficient than JPEG's Huffman coding).</p></div>
       <div class="card"><h3 data-i18n="s4_h">Oracle (teacher)</h3><p data-i18n="s4_p">Actually tries all 8 strengths on every block: how many bits, how much distortion. Picks the best balance. Exact but slow.</p></div>
       <div class="card"><h3 data-i18n="s5_h">AI (student)</h3><p data-i18n="s5_p">Learned to imitate the oracle from millions of blocks. Looks at a block once and decides; about 8× faster at high quality.</p></div>
+      <div class="card"><h3 data-i18n="s7_h">Block size and filters (v0.4–v0.6)</h3><p data-i18n="s7_p">Smooth areas are coded as 16×16 or 32×32 blocks when that is cheaper; the decoder smooths coding patterns and leftover steps at block edges while keeping real edges. The AI still picks the strengths.</p></div>
       <div class="card"><h3 data-i18n="s6_h">Data</h3><p data-i18n="s6_p">~5,000 training photos (DIV2K, Flickr2K, CLIC), 24 million labelled blocks. Test: 226 separate photos, plus 40 never-seen scenes for the final test.</p></div>
     </div>
     <div class="card" style="margin-top:12px">
@@ -212,7 +292,7 @@
   <section>
     <h2 data-i18n="notes_h">Honest notes</h2>
     <ul class="sub" style="max-width:900px">
-      <li data-i18n="n1">Part of the gain (~12–18%) comes from better entropy coding, not from the AI. The "fixed table" row shows this: the same codec without the AI.</li>
+      <li data-i18n="n1">Not all of the saving is the AI's work. Part of it comes from the codec itself: better packing of the bits and, since v0.4, bigger blocks and the smoothing filters. "Where does the saving come from?" splits it up. In short: measured by SSIM (closer to the eye) the AI adds a clear share at every quality level; measured by PSNR (plain pixel error) one fixed table is actually better, because the AI moves errors to where the eye does not notice them, which PSNR cannot see.</li>
       <li data-i18n="n2">SSIM and PSNR do not capture the eye completely; blind eye tests were run as well.</li>
       <li data-i18n="n3">The settings (λ, table set) were chosen by looking at the 226 development photos, so those results are optimistic. The final test on the never-used Tecnick set confirmed this: the perceptual gain is lower there (see "Final test").</li>
       <li data-i18n="n4">The file format (.aiq) is our own; regular image viewers cannot open it (the AIQ app can).</li>
@@ -224,6 +304,7 @@
 <div class="tip" id="tip"></div>
 
 <script src="results.js"></script>
+<script src="v05.js"></script>
 <script src="pics/pics.js"></script>
 <script src="final.js"></script>
 <script>
@@ -233,14 +314,24 @@
   // ------------------------------------------------------------ language (English default, Turkish optional)
   const TR = {
     brand_sub: 'yapay zekâ destekli görüntü sıkıştırma',
-    nav_result: 'Sonuç', nav_curves: 'Eğriler', nav_bands: 'Bantlar', nav_final: 'Son test', nav_model: 'Model', nav_compare: 'Karşılaştır', nav_how: 'Nasıl çalışıyor',
+    nav_result: 'Sonuçlar', nav_idea: 'Fikir · JPEG XL', nav_learn: 'Öğren',
+    new_h: 'v0.4–v0.6\'da yenilikler: büyük bloklar ve iki yumuşatma filtresi',
+    new_sub: 'Aynı yapay zekâ modeli, yeniden eğitim yok. Etrafına dört klasik kodek aracı eklendi; birlikte dosyaları belirgin şekilde küçültüp temizliyorlar, en çok da düşük kalitede ve büyük fotoğraflarda.',
+    nt4_h: 'Kenarı koruyan filtre (v0.6)', nt4_p: 'Düşük kalitede büyük bloklar hafif dalga desenleri ve yumuşak kare sınırları bırakabilir. İkinci bir filtre her pikseli komşularıyla karşılaştırır ve sadece birbirine benzedikleri yerde yumuşatır; böylece bu desenler kaybolur, gerçek kenarlar keskin kalır. Düz büyük bloklar arasındaki geçiş de yumuşak bir eğime yayılır.',
+    nt1_h: 'Yumuşatma filtresi (v0.4)', nt1_p: 'Dosya açılırken blok kenarlarındaki küçük basamaklar yumuşatılır. Sadece düz alanlar arasındaki, sıkıştırmadan kaynaklanan tipik basamaklara dokunulur; fotoğraftaki gerçek kenarlar keskin kalır. Gücü her fotoğraf için ayrı seçilir ve 1 baytla dosyaya yazılır.',
+    nt2_h: '16×16 bloklar (v0.4)', nt2_p: 'Yan yana dört 8×8 blok tek bir 16×16 blok olarak kodlanabilir. Kodlayıcı iki seçeneği de karşılaştırır (dosya boyutu ve kalite) ve iyisini seçer; böylece gökyüzü, duvar, cilt gibi düz alanlar çok daha az bit tutar.',
+    nt3_h: '32×32 bloklar (v0.5)', nt3_p: 'Aynı fikrin bir büyüğü: 16 komşu 8×8 blok tek bir 32×32 blok olarak. En çok büyük fotoğraflarda (telefon kameraları) işe yarar, çünkü orada düz alanlar büyüktür.',
+    new_note: 'JPEG\'e göre aynı kalitede dosya boyutu farkı (eksi = daha küçük). CLIC 2020 doğrulama: 102 büyük fotoğraf; Kodak: 24 küçük fotoğraf (768×512). Bu fotoğraflar geliştirme sırasında kullanıldı, sayılar bu yüzden iyimser. Son test ve aşağıdaki grafikler hâlâ v0.3\'ü gösteriyor; bir kerelik Tecnick testi tekrarlanmıyor.',
+    parts_h: 'Tasarruf nereden geliyor?',
+    parts_sub: 'Bir AIQ dosyasını aynı kalitedeki JPEG\'den küçük yapan iki ayrı şey var. <b>1. Kodeğin kendisi, yapay zekâ olmadan:</b> AIQ sayıları JPEG\'in 1990\'lardan kalma Huffman kodlaması yerine modern bir aritmetik kodlayıcıyla paketler; v0.4\'ten beri ayrıca büyük bloklar ve yumuşatma filtresi kullanır. <b>2. Yapay zekâ:</b> her blok için ne kadar sıkıştırılacağına karar verir: gözün küçük hataları kaçırdığı dokulu yerlerde daha çok, hataların göründüğü düz alanlarda ve kenarlarda daha az. İkisini ayırmak için aynı kodek bir de <b>yapay zekâsız</b>, her bloğa tek tablo verilerek çalıştırıldı.',
+    s7_h: 'Blok boyutu ve filtreler (v0.4–v0.6)', s7_p: 'Düz alanlar daha ucuzsa 16×16 ya da 32×32 blok olarak kodlanır; çözücü gerçek kenarlara dokunmadan kodlama desenlerini ve blok kenarlarında kalan basamakları yumuşatır. Güçleri yine yapay zekâ seçer.',
     h1: 'Aynı kalitede, JPEG\'den belirgin şekilde daha küçük fotoğraflar',
     lead: 'Fotoğraf 8×8\'lik bloklara bölünür; küçük bir yapay zekâ her blok için 8 sıkıştırma gücünden birini seçer. Gözün fark edeceği yerlere çok, fark etmeyeceği yerlere az bit harcanır.',
     curve_h: 'Dosya boyutu – kalite eğrisi',
-    curve_sub: 'Sağa gittikçe dosya büyür, yukarı gittikçe kalite artar. Aynı yükseklikte <b>daha soldaki</b> eğri, aynı kaliteyi daha küçük dosyayla veriyor demektir. Fareyi grafiğin üstünde gezdirerek değerleri görebilirsiniz. (Geliştirme seti: 226 fotoğraf.)',
+    curve_sub: 'Sağa gittikçe dosya büyür, yukarı gittikçe kalite artar. Aynı yükseklikte <b>daha soldaki</b> eğri, aynı kaliteyi daha küçük dosyayla veriyor demektir. Fareyi grafiğin üstünde gezdirerek değerleri görebilirsiniz. (Geliştirme seti: 226 fotoğraf. Bu grafikler <b>v0.3</b>\'ü gösteriyor; v0.4–v0.6 için yukarıdaki "v0.4–v0.6\'da yenilikler" bölümüne bakın.)',
     m_ssim: 'SSIM (göze göre)', m_psnr: 'PSNR (piksel farkı)', show_table: 'Tablo olarak göster',
     bands_h: 'Kalite seviyesine göre tasarruf',
-    bands_sub: 'Her satır, JPEG\'in o kalite aralığına <b>eşit kalitede</b> dosyanın ne kadar küçüldüğünü gösterir (226 test fotoğrafının ortalaması). Uzun çubuk = daha çok tasarruf.',
+    bands_sub: 'Her satır, JPEG\'in o kalite aralığına <b>eşit kalitede</b> dosyanın ne kadar küçüldüğünü gösterir (226 test fotoğrafının ortalaması, <b>v0.3</b>). Uzun çubuk = daha çok tasarruf.',
     b_ssim: 'SSIM\'e göre', b_psnr: 'PSNR\'a göre',
     final_h: 'Son test: hiç görülmemiş fotoğraflar',
     final_sub: 'Bütün kararlar (model, tablo seti, λ) kilitlendikten sonra, eğitimde de ayarda da hiç kullanılmamış <b>Tecnick</b> setinde <b>bir kere</b> ölçüldü (40 sahne, 1200×1200). Bu sonuca bakıp hiçbir ayar değiştirilmedi. Yukarıdaki sonuçlarla karşılaştırın: gerçekçi beklenti budur.',
@@ -257,11 +348,13 @@
     mc_data_h: 'Eğitim verisi', mc_data: 'DIV2K 800 · Flickr2K 2.650 · CLIC 2020 profesyonel 585 + telefon 1.048 fotoğraf → 4 kalite bandında 24,4 milyon blok (oracle etiketli, elle etiket yok)',
     mc_train_h: 'Eğitim', mc_train: 'Rust + Burn (wgpu) · AMD RX 9070 XT · verinin tamamı GPU belleğinde (12,3 GB VRAM, 1,4 GB RAM) · 10 tur · <b>286 saniye</b> · GPU kullanımı ort. %83 · Adam, kosinüs öğrenme hızı, paket 8.192',
     mc_run_h: 'Çalışma', mc_run: 'İşlemcide (Rust), blok blok; GPU gerekmez',
-    mc_codec_h: 'Kodek', mc_codec: 'YCbCr 4:2:0 · 8×8 DCT · flat tablo × 8 güç · uyarlamalı aritmetik kodlayıcı · .aiq formatı (tablo seti dosya başlığında)',
+    mc_codec_h: 'Kodek', mc_codec: 'YCbCr 4:2:0 · 8×8, 16×16 ve 32×32 DCT blokları (blok boyutu maliyete göre seçilir) · flat tablo × 8 güç · çözücüde iki filtre: kenarı koruyan yumuşatma ve blok giderme · uyarlamalı aritmetik kodlayıcı · .aiq formatı (AIQ4, tablo seti ve filtre seviyeleri dosya başlığında)',
     mc_size_h: 'Boyut kıyası', mc_size: 'Öğrenilmiş görüntü kodeklerindeki sinir ağları çoğunlukla milyonlarca parametre kullanır; AIQ\'nunki ~8 bin parametre ve klasik bir kodeğin içinde sadece "hangi güç?" kararını verir.',
     cmp_h: 'Gözünüzle karşılaştırın: JPEG ↔ AI',
     cmp_sub: 'Soldaki taraf <b>JPEG (q85, telefon kalitesi)</b>, sağdaki <b>AI</b>. Ayırıcıyı sürükleyin. "Aynı kalite"de AI dosyası daha küçüktür; "aynı boyut"ta ikisi eşit büyüklüktedir, AI daha kalitelidir.',
     v_q: 'Aynı kalite', v_s: 'Aynı dosya boyutu', v_o: 'AI ↔ Orijinal', zoom_note: '2× fotoğrafı 2 parçaya, 4× 4 parçaya böler: yakından bakmak istediğin parçayı seç.',
+    learn_h: 'Konuyu sırayla öğren →', learn_p: 'Bir kodeğin beş işi, yapay zekânın yeri ve videolardan makalelere sırayla bakılacak kaynaklar; on maddelik kısa yoluyla.',
+    idea_h: 'Bütün sistem, önceki çalışmalar ve JPEG XL karşılaştırması →', idea_p: 'Adım adım şema, her fikrin nereden geldiği (JPEG 1992 … JPEG AI 2025), AIQ\'nun farkları ve kalite seviyesine göre AIQ ile JPEG XL; dürüst sınırlarıyla.',
     how_h: 'Nasıl çalışıyor?', how_sub: 'Kodek ve yapay zekâ Rust ile yazıldı; eğitim ekran kartında (RX 9070 XT) yapıldı.',
     s1_h: '1 · DCT', s1_p: 'Her 8×8 blok 64 frekansa ayrılır: sol üst ortalama parlaklık, sağ alt en ince ayrıntılar.',
     s2_h: '2 · Kuantalama', s2_p: 'Frekanslar bir adım boyuna bölünüp yuvarlanır. Bilgi burada atılır. JPEG her bloğa aynı adımı uygular; AIQ her blok için 8 güçten birini seçer.',
@@ -271,7 +364,7 @@
     s6_h: 'Veri', s6_p: '~5.000 eğitim fotoğrafı (DIV2K, Flickr2K, CLIC), 24 milyon etiketli blok. Test: 226 ayrı fotoğraf ve son test için hiç görülmemiş 40 sahne.',
     speed_h: 'Hız',
     notes_h: 'Dürüst notlar',
-    n1: 'Kazancın bir kısmı (~%12–18) AI\'dan değil, daha iyi entropi kodlamasından geliyor. "Sabit tablo" satırı bunu gösterir: aynı kodek, AI\'sız.',
+    n1: 'Tasarrufun hepsi yapay zekânın işi değil. Bir kısmı kodeğin kendisinden geliyor: bitlerin daha iyi paketlenmesi ve v0.4\'ten beri büyük bloklar ile yumuşatma filtreleri. "Tasarruf nereden geliyor?" bölümü bunu ayırıyor. Kısacası: SSIM\'e göre (göze daha yakın) yapay zekâ her kalite seviyesinde belirgin bir pay ekliyor; PSNR\'a göre (düz piksel hatası) ise tek bir sabit tablo aslında daha iyi, çünkü yapay zekâ hataları gözün fark etmediği yerlere kaydırıyor ve PSNR bunu göremiyor.',
     n2: 'SSIM ve PSNR gözü tam yakalamaz; kör göz testleri de yapıldı.',
     n3: 'Ayarlar (λ, tablo seti) 226 geliştirme fotoğrafına bakılarak seçildi; o sonuçlar bu yüzden iyimser. Hiç kullanılmamış Tecnick setindeki son test bunu doğruladı: göze göre kazanç orada daha düşük (bkz. "Son test").',
     n4: 'Dosya formatı (.aiq) kendi formatımız; normal resim görüntüleyicileri açamaz (AIQ uygulaması açar).',
@@ -279,26 +372,50 @@
   };
   const EN = {};
   document.querySelectorAll('[data-i18n]').forEach(e => { if (!(e.dataset.i18n in EN)) EN[e.dataset.i18n] = e.innerHTML; });
-  let lang = localStorage.getItem('aiqLang') === 'tr' ? 'tr' : 'en';
+  let lang = (localStorage.getItem('aiqLang') || ((navigator.language || '').toLowerCase().startsWith('tr') ? 'tr' : 'en')) === 'tr' ? 'tr' : 'en';
   const L = (en, tr) => lang === 'tr' ? tr : en;
   const loc = () => lang === 'tr' ? 'tr-TR' : 'en-US';
   const num = (x, d = 0) => Number(x).toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
   const pct = (x, d = 0) => lang === 'tr' ? '%' + num(x, d) : num(x, d) + '%';
   function applyStatic() {
     document.documentElement.lang = lang;
+    document.documentElement.classList.toggle('tr', lang === 'tr');
     document.title = L('AIQ · AI-guided image compression', 'AIQ · Yapay zekâ destekli görüntü sıkıştırma');
     document.querySelectorAll('[data-i18n]').forEach(e => { const k = e.dataset.i18n; e.innerHTML = lang === 'tr' && TR[k] != null ? TR[k] : EN[k]; });
     $('#lang').textContent = lang === 'tr' ? 'EN' : 'TR';
     $('#lang').title = lang === 'tr' ? 'Switch to English' : 'Türkçeye geç';
+    placeTips();
   }
+  // (i) hint boxes hang from their icon; nudge each one sideways so it never leaves the window
+  function placeTips() {
+    const W = document.documentElement.clientWidth;
+    document.querySelectorAll('.info .tipx').forEach(t => {
+      t.style.setProperty('--dx', '0px');
+      const b = t.getBoundingClientRect();
+      if (!b.width) return;
+      const dx = b.right > W - 8 ? W - 8 - b.right : b.left < 8 ? 8 - b.left : 0;
+      if (dx) t.style.setProperty('--dx', Math.round(dx) + 'px');
+    });
+  }
+  addEventListener('resize', placeTips);
+  addEventListener('load', placeTips);
+  document.addEventListener('pointerenter', e => { if (e.target.closest && e.target.closest('.info')) placeTips(); }, true);
+  document.addEventListener('focusin', e => { if (e.target.closest && e.target.closest('.info')) placeTips(); });
 
   // "Try your own photo": inside the app (/results/) go back to the app; opened as a file on
   // this computer, point at the locally running app; on the web, point at the download page.
   const RELEASES_URL = 'https://github.com/salih-hamza/aiq-image-compression/releases/latest';
   function setTryLink() {
     const a = $('#tryLink');
-    if (location.pathname.startsWith('/results')) { a.href = '/'; a.textContent = L('← Back to the compressor', '← Fotoğraf sıkıştırıcıya dön'); }
-    else if (location.protocol === 'file:') { a.href = 'http://127.0.0.1:8099/'; a.textContent = L('Try your own photo →', 'Kendi fotoğrafını dene →'); a.title = L('The AIQ app must be running (aiq.exe)', 'AIQ uygulaması açık olmalı (aiq.exe)'); }
+    if (location.pathname.startsWith('/results')) { a.href = '/'; a.textContent = L('← App', '← Uygulama'); a.title = L('Back to the compressor', 'Fotoğraf sıkıştırıcıya dön'); }
+    else if (location.protocol === 'file:') {
+      a.href = 'http://127.0.0.1:8099/'; a.textContent = L('Try your own photo →', 'Kendi fotoğrafını dene →'); a.title = L('The AIQ app must be running (aiq.exe)', 'AIQ uygulaması açık olmalı (aiq.exe)');
+      // opened from this computer: say so when the app is not running
+      fetch('http://127.0.0.1:8099/samples', { mode: 'no-cors', cache: 'no-store' }).catch(() => {
+        a.textContent = L('App is off: start "AIQ Uygulama" to try your own photo', 'Uygulama kapalı: kendi fotoğrafın için "AIQ Uygulama"yı aç');
+        a.title = L('Double-click the "AIQ Uygulama" shortcut on the desktop, then click here again', 'Masaüstündeki "AIQ Uygulama" kısayoluna çift tıkla, sonra buraya tekrar tıkla');
+      });
+    }
     else { a.href = RELEASES_URL; a.textContent = L('Download AIQ and try your own photo →', 'AIQ\'yu indir ve kendi fotoğrafını dene →'); }
   }
 
@@ -356,11 +473,11 @@
       const r = tileBand(b);
       const v = r && r.ssim != null ? pct(-r.ssim) : '–';
       const p = r && r.psnr != null ? pct(-r.psnr) : '–';
-      return `<div class="tile ${i === 2 ? 'hl' : ''}"><div class="k">${name}</div><div class="v">${v}</div><div class="d">${L('smaller file · same quality (SSIM)', 'daha küçük dosya · aynı kalite (SSIM)')}<br>${L('by PSNR', 'PSNR\'a göre')} ${p} · ${sub}</div></div>`;
+      return `<div class="tile ${i === 2 ? 'hl' : ''}" title="${sub}"><div class="k">${name}</div><div class="v">${v}</div><div class="d">${L('by PSNR', 'PSNR\'a göre')} ${p}</div></div>`;
     }).join('');
     $('#tilesNote').textContent = F
-      ? L(`AI vs JPEG on the never-seen final test set (Tecnick, ${F.images} scenes). The (more optimistic) development-set results are below.`,
-          `AI ile JPEG karşılaştırması, hiç görülmemiş son test setinde (Tecnick, ${F.images} sahne). Geliştirme setindeki (daha iyimser) sonuçlar aşağıda.`)
+      ? L(`Smaller file than JPEG at the same quality (SSIM; PSNR below each figure). Never-seen final test set (Tecnick, ${F.images} scenes); the (more optimistic) development-set results are below.`,
+          `Aynı kalitede JPEG'den bu kadar küçük dosya (SSIM; altında PSNR'a göre). Hiç görülmemiş son test seti (Tecnick, ${F.images} sahne); geliştirme setindeki (daha iyimser) sonuçlar aşağıda.`)
       : L(`AI vs JPEG, average of ${R.images} test photos.`, `AI ile JPEG karşılaştırması, ${R.images} test fotoğrafının ortalaması.`);
     $('#gen').textContent = L(`${R.images} test photos · ${R.methods[0].points.length} quality points`, `${R.images} test fotoğrafı · ${R.methods[0].points.length} kalite noktası`);
   }
@@ -560,7 +677,60 @@
     $('#mcSpeed').textContent = L(`encoding ${num(a)} ms / megapixel on average`, `kodlama ortalama ${num(a)} ms / megapiksel`) + (j ? ` (JPEG ${num(j)} ms)` : '') + L(' · measured while 8 cores were shared', ' · 8 çekirdek paylaşılırken ölçüldü');
   }
 
-  function drawAll() { legend('#legend1', curveMetas()); legend('#legend2', barMetas()); drawTiles(); drawCurve(); drawBars(); drawSpeed(); drawFinal(); drawModelSpeed(); }
+  // ---- v0.4 / v0.5 and "where does the saving come from" (window.V05, see v05.js):
+  // per set, per row [low, web, phone, near-lossless, overall BD] the [SSIM, PSNR] change vs JPEG
+  const V = window.V05;
+  let nSet = 'clic', nM = 0, pSet = 'clic', pM = 0, pTools = 'v06';
+  const bandNames = () => [L('Low (q10–40)', 'Düşük (q10–40)'), L('Web (q45–75)', 'Web (q45–75)'), L('Phone (q78–90)', 'Telefon (q78–90)'),
+    L('Near-lossless (q91–97)', 'Kayıpsıza yakın (q91–97)'), L('Overall (BD-rate)', 'Genel (BD-rate)')];
+  const sgn = v => v == null ? '…' : (v > 0 ? '+' : '−') + pct(Math.abs(v), 1);
+  const pts = v => v == null ? '…' : (v >= 0 ? '+' : '−') + num(Math.abs(v), 1) + L(' pts', ' puan');
+  const segBind = (id, attr, fn) => document.querySelectorAll(id + ' button').forEach(b => b.onclick = () => {
+    document.querySelectorAll(id + ' button').forEach(x => x.setAttribute('aria-pressed', x === b)); fn(b.dataset[attr]); });
+  function drawV05() {
+    if (!V) return;
+    const s = V.sets[nSet], cols = [['v03', 'v0.3'], ['v04', 'v0.4'], ['v05', 'v0.5'], ['v06', 'v0.6']].filter(c => s[c[0]]);
+    $('#newTable').innerHTML = `<table><tr><th>${L('Quality level', 'Kalite seviyesi')}</th>` + cols.map(c => `<th class="n">${c[1]}</th>`).join('') +
+      `<th class="n">${L('Gain v0.3 → ' + cols[cols.length - 1][1], 'Kazanç v0.3 → ' + cols[cols.length - 1][1])}</th></tr>` +
+      bandNames().map((bn, i) => `<tr${i === 4 ? ' style="font-weight:600"' : ''}><td>${bn}</td>` + cols.map(c => `<td class="n">${sgn(s[c[0]][i][nM])}</td>`).join('') +
+        `<td class="n">${pts(s.v03[i][nM] - s[cols[cols.length - 1][0]][i][nM])}</td></tr>`).join('') + '</table>';
+  }
+  function drawParts() {
+    if (!V) return;
+    const p = V.sets[pSet].parts;
+    const cols = pTools === 'v06'
+      ? [['noai_k6', L('Without AI · JPEG\'s table', 'Yapay zekâsız · JPEG\'in tablosu')], ['noai_f6', L('Without AI · one flat table', 'Yapay zekâsız · tek düz tablo')], ['ai6', L('With the AI', 'Yapay zekâlı')]]
+      : [['noai_k3', L('Without AI · JPEG\'s table', 'Yapay zekâsız · JPEG\'in tablosu')], ['ai3', L('With the AI', 'Yapay zekâlı')]];
+    const val = (k, i) => p[k] ? p[k][i][pM] : null;
+    // the AI's share = how much more the AI saves than the best table without AI (points)
+    const share = i => { const ai = val(cols[cols.length - 1][0], i), base = cols.slice(0, -1).map(c => val(c[0], i));
+      return ai == null || base.some(b => b == null) ? null : Math.min(...base) - ai; };
+    $('#partTable').innerHTML = `<table><tr><th>${L('Quality level', 'Kalite seviyesi')}</th>` + cols.map(c => `<th class="n">${c[1]}</th>`).join('') +
+      `<th class="n">${L('AI\'s share', 'Yapay zekânın payı')}</th></tr>` +
+      bandNames().map((bn, i) => `<tr${i === 4 ? ' style="font-weight:600"' : ''}><td>${bn}</td>` + cols.map(c => `<td class="n">${sgn(val(c[0], i))}</td>`).join('') +
+        `<td class="n">${pts(share(i))}</td></tr>`).join('') + '</table>';
+    const sh = [0, 1, 2, 3].map(share).filter(v => v != null);
+    const lo = sh.length ? Math.min(...sh) : null, hi = sh.length ? Math.max(...sh) : null;
+    const rng = lo == null ? '…' : `${pts(lo)} … ${pts(hi)}`;
+    const mtr = pM === 0 ? L('SSIM, closer to the eye', 'SSIM, göze daha yakın') : L('PSNR, plain pixel error', 'PSNR, düz piksel hatası');
+    let read;
+    if (lo == null) read = L('The measurement for this set is still running.', 'Bu set için ölçüm henüz sürüyor.');
+    else if (lo >= 0) read = L(`the AI saves ${rng} more than the best single table, depending on the quality level. That is the part of the saving that comes from choosing a strength per block.`,
+                               `yapay zekâ, en iyi tek tabloya göre kalite seviyesine bağlı olarak ${rng} daha fazla küçültüyor. Bu, her bloğa ayrı güç seçmekten gelen kısım.`);
+    else if (hi < 0) read = L(`here a single table without AI does better (${rng}). That is expected: the AI deliberately moves errors into busy textures where the eye misses them, while PSNR counts every pixel error the same. Blind eye tests (about 20–30% smaller files at equal perceived quality) side with the SSIM view.`,
+                              `burada yapay zekâsız tek tablo daha iyi (${rng}). Bu beklenen bir şey: yapay zekâ hataları bilerek gözün kaçırdığı dokulu yerlere kaydırıyor, PSNR ise her piksel hatasını eşit sayıyor. Kör göz testleri (aynı algılanan kalitede yaklaşık %20–30 daha küçük dosya) SSIM tarafını destekliyor.`);
+    else read = L(`the AI's share depends on the quality level (${rng}): it helps where the row shows a plus and costs where it shows a minus.`,
+                  `yapay zekânın payı kalite seviyesine göre değişiyor (${rng}): artı olan satırlarda kazandırıyor, eksi olanlarda kaybettiriyor.`);
+    $('#partNote').innerHTML = `<b>${L('Reading', 'Okuma')} (${mtr}):</b> ${read} ` +
+      L('Values: file-size change vs JPEG at equal quality; the share is in percentage points.', 'Değerler: JPEG\'e göre aynı kalitede dosya boyutu farkı; pay yüzde puan olarak.');
+  }
+  segBind('#newset', 's', v => { nSet = v; drawV05(); });
+  segBind('#newmetric', 'm', v => { nM = +v; drawV05(); });
+  segBind('#partset', 's', v => { pSet = v; drawParts(); });
+  segBind('#partmetric', 'm', v => { pM = +v; drawParts(); });
+  segBind('#parttools', 't', v => { pTools = v; drawParts(); });
+
+  function drawAll() { legend('#legend1', curveMetas()); legend('#legend2', barMetas()); drawTiles(); drawCurve(); drawBars(); drawSpeed(); drawFinal(); drawModelSpeed(); drawV05(); drawParts(); }
   drawAll(); setSplit(50); showPic();
 })();
 </script>

@@ -21,6 +21,10 @@ const NBANDS: usize = 22;
 const MAGIC: &[u8; 4] = b"AIQ2";
 /// AIQ2 + deblocking levels (since 2026-11-13)
 const MAGIC3: &[u8; 4] = b"AIQ3";
+/// AIQ3 + 32x32 blocks and/or MED DC prediction (flags bits 5, 6)
+const MAGIC4: &[u8; 4] = b"AIQ4";
+/// AIQ4 layout + one feature byte after the EPF byte (bit 0 = gradient restoration)
+const MAGIC5: &[u8; 4] = b"AIQ5";
 /// "no neighbour" state for the mode context
 const NONE: usize = MAX_MODES;
 
@@ -43,6 +47,16 @@ pub struct Ctx {
     sig16: [[[u16; 3]; NBANDS16]; MAX_MODES],
     gt1_16: [[[u16; 3]; 4]; MAX_MODES],
     mag16: [[[u16; 16]; 4]; MAX_MODES],
+    // 32x32 blocks (AIQ4 with flags bit 5)
+    /// "this 4x4 group is one 32x32 block", context = left 32 + above 32 (0..2)
+    big32: [u16; 3],
+    dc_nz32: [u16; MAX_MODES],
+    dc_eg32: [[u16; 16]; MAX_MODES],
+    /// 10-level tree per mode: MAX_MODES x 1024
+    last32: Vec<u16>,
+    sig32: [[[u16; 3]; NBANDS16]; MAX_MODES],
+    gt1_32: [[[u16; 3]; 4]; MAX_MODES],
+    mag32: [[[u16; 16]; 4]; MAX_MODES],
 }
 
 const NBANDS16: usize = 26;
@@ -64,6 +78,13 @@ impl Ctx {
             sig16: [[[PROB_INIT; 3]; NBANDS16]; MAX_MODES],
             gt1_16: [[[PROB_INIT; 3]; 4]; MAX_MODES],
             mag16: [[[PROB_INIT; 16]; 4]; MAX_MODES],
+            big32: [PROB_INIT; 3],
+            dc_nz32: [PROB_INIT; MAX_MODES],
+            dc_eg32: [[PROB_INIT; 16]; MAX_MODES],
+            last32: vec![PROB_INIT; MAX_MODES * 1024],
+            sig32: [[[PROB_INIT; 3]; NBANDS16]; MAX_MODES],
+            gt1_32: [[[PROB_INIT; 3]; 4]; MAX_MODES],
+            mag32: [[[PROB_INIT; 16]; 4]; MAX_MODES],
         })
     }
 }
@@ -148,20 +169,34 @@ fn step16(step: &[f32; 64], i: usize) -> f32 {
     step[(i / 16 / 2) * 8 + (i % 16) / 2]
 }
 
-fn quantize16(coef: &[f32; 256], step: &[f32; 64], dc_pred: f32) -> QBlock16 {
+/// DC step factor of a block of `n` x `n` cells: 1, or with the AIQ5 "fine DC" feature
+/// 1/2 for 16x16 and 1/4 for 32x32 blocks. One DC covers a large area there, so its rounding
+/// error shows as a flat offset (a colour cast over a whole sky); the finer step costs ~1-2 bits
+/// per big block.
+#[inline]
+pub fn dc_factor(n: usize, fine: bool) -> f32 {
+    match (fine, n) {
+        (true, 2) => 0.5,
+        (true, 4) => 0.25,
+        _ => 1.0,
+    }
+}
+
+fn quantize16(coef: &[f32; 256], step: &[f32; 64], dc_pred: f32, dcf: f32) -> QBlock16 {
     let zz = &dct16().zigzag;
     let mut q = [0i32; 256];
     let mut rec = [0f32; 256];
-    let r = ((coef[0] * 0.5 - dc_pred) / step[0]).round();
+    let ds = step[0] * dcf;
+    let r = ((coef[0] * 0.5 - dc_pred) / ds).round();
     q[0] = r as i32;
-    let dc8 = dc_pred + r * step[0];
+    let dc8 = dc_pred + r * ds;
     rec[0] = 2.0 * dc8;
     let d0 = coef[0] - rec[0];
     let mut dist = d0 * d0;
     for k in 1..256 {
         let i = zz[k];
         let s = step16(step, i);
-        let v = (coef[i] / s).round();
+        let v = round_ac(coef[i] / s, dead_zone());
         q[k] = v as i32;
         rec[i] = v * s;
         let d = coef[i] - rec[i];
@@ -170,10 +205,10 @@ fn quantize16(coef: &[f32; 256], step: &[f32; 64], dc_pred: f32) -> QBlock16 {
     QBlock16 { q, rec, dist, dc8 }
 }
 
-fn dequantize16(q: &[i32; 256], step: &[f32; 64], dc_pred: f32) -> ([f32; 256], f32) {
+fn dequantize16(q: &[i32; 256], step: &[f32; 64], dc_pred: f32, dcf: f32) -> ([f32; 256], f32) {
     let zz = &dct16().zigzag;
     let mut rec = [0f32; 256];
-    let dc8 = dc_pred + q[0] as f32 * step[0];
+    let dc8 = dc_pred + q[0] as f32 * (step[0] * dcf);
     rec[0] = 2.0 * dc8;
     for k in 1..256 {
         let i = zz[k];
@@ -193,13 +228,178 @@ fn write_block16(recon: &mut Plane, bx: usize, by: usize, px: &[f32; 256]) {
 
 /// Context of the big-block flag of the 2x2 group whose top-left 8x8 block is `idx`.
 #[inline]
-fn big_ctx(bigmap: &[bool], bw: usize, bx: usize, by: usize) -> usize {
+fn big_ctx(units: &[u8], bw: usize, bx: usize, by: usize) -> usize {
     let idx = by * bw + bx;
-    (bx > 0 && bigmap[idx - 1]) as usize + (by > 0 && bigmap[idx - bw]) as usize
+    (bx > 0 && units[idx - 1] > 0) as usize + (by > 0 && units[idx - bw] > 0) as usize
 }
 
 /// The 8x8 blocks of a 16x16 block, as (dx, dy) offsets.
 const QUAD: [(usize, usize); 4] = [(0, 0), (1, 0), (0, 1), (1, 1)];
+
+// ---------------------------------------------------------------- 32x32 blocks (AIQ4)
+#[inline]
+fn band32(k: usize) -> usize {
+    if k < 16 {
+        k
+    } else {
+        16 + ((k - 16) / 100).min(9)
+    }
+}
+
+#[inline]
+fn bandc32(k: usize) -> usize {
+    match k {
+        0..=5 => 0,
+        6..=40 => 1,
+        41..=300 => 2,
+        _ => 3,
+    }
+}
+
+/// 10-bit binary tree (values 0..1023); `ctx` holds the 1024 nodes of one mode.
+fn code_tree10<C: Coder>(c: &mut C, ctx: &mut [u16], v: u32) -> u32 {
+    let mut node = 1usize;
+    for i in (0..10).rev() {
+        let b = c.bit(&mut ctx[node], (v >> i) & 1);
+        node = node * 2 + b as usize;
+    }
+    (node - 1024) as u32
+}
+
+/// Codes one quantized 32x32 block (zigzag order, q[0] = DC residual in 8x8-equivalent
+/// units); the scheme of `code_block16` with its own contexts.
+fn code_block32<C: Coder>(c: &mut C, cx: &mut Ctx, mode: usize, q: &mut [i32]) {
+    let nz = c.bit(&mut cx.dc_nz32[mode], (q[0] != 0) as u32);
+    if nz == 1 {
+        let s = c.bypass((q[0] < 0) as u32);
+        let m = code_eg(c, &mut cx.dc_eg32[mode], q[0].unsigned_abs().saturating_sub(1)) + 1;
+        q[0] = if s == 1 { -(m as i32) } else { m as i32 };
+    }
+    let mut last_enc = 0usize;
+    for k in (1..1024).rev() {
+        if q[k] != 0 {
+            last_enc = k;
+            break;
+        }
+    }
+    let last = code_tree10(c, &mut cx.last32[mode * 1024..(mode + 1) * 1024], last_enc as u32) as usize;
+    for k in 1..=last {
+        let n1 = (k >= 2 && q[k - 1] != 0) as usize;
+        let n2 = (k >= 3 && q[k - 2] != 0) as usize;
+        let nzc = n1 + n2;
+        let sig = if k == last { 1 } else { c.bit(&mut cx.sig32[mode][band32(k)][nzc], (q[k] != 0) as u32) };
+        if sig == 1 {
+            let bc = bandc32(k);
+            let a = q[k].unsigned_abs().saturating_sub(1);
+            let g = c.bit(&mut cx.gt1_32[mode][bc][nzc], (a > 0) as u32);
+            let mag = if g == 1 { 2 + code_eg(c, &mut cx.mag32[mode][bc], a.saturating_sub(1)) } else { 1 };
+            let s = c.bypass((q[k] < 0) as u32);
+            q[k] = if s == 1 { -(mag as i32) } else { mag as i32 };
+        } else {
+            q[k] = 0;
+        }
+    }
+}
+
+/// A quantized 32x32 block: coefficient (v, u) uses the 8x8 step at (v/4, u/4); the DC
+/// is coded in 8x8-equivalent units (DC32 / 4).
+pub struct QBlock32 {
+    q: Vec<i32>,
+    rec: Vec<f32>,
+    dist: f32,
+    dc8: f32,
+}
+
+#[inline]
+fn step32(step: &[f32; 64], i: usize) -> f32 {
+    step[(i / 32 / 4) * 8 + (i % 32) / 4]
+}
+
+fn quantize32(coef: &[f32], step: &[f32; 64], dc_pred: f32, dcf: f32) -> QBlock32 {
+    let zz = &crate::dct::dct32().zigzag;
+    let mut q = vec![0i32; 1024];
+    let mut rec = vec![0f32; 1024];
+    let ds = step[0] * dcf;
+    let r = ((coef[0] * 0.25 - dc_pred) / ds).round();
+    q[0] = r as i32;
+    let dc8 = dc_pred + r * ds;
+    rec[0] = 4.0 * dc8;
+    let d0 = coef[0] - rec[0];
+    let mut dist = d0 * d0;
+    for k in 1..1024 {
+        let i = zz[k];
+        let s = step32(step, i);
+        let v = round_ac(coef[i] / s, dead_zone());
+        q[k] = v as i32;
+        rec[i] = v * s;
+        let d = coef[i] - rec[i];
+        dist += d * d;
+    }
+    QBlock32 { q, rec, dist, dc8 }
+}
+
+fn dequantize32(q: &[i32], step: &[f32; 64], dc_pred: f32, dcf: f32) -> (Vec<f32>, f32) {
+    let zz = &crate::dct::dct32().zigzag;
+    let mut rec = vec![0f32; 1024];
+    let dc8 = dc_pred + q[0] as f32 * (step[0] * dcf);
+    rec[0] = 4.0 * dc8;
+    for k in 1..1024 {
+        let i = zz[k];
+        rec[i] = q[k] as f32 * step32(step, i);
+    }
+    (rec, dc8)
+}
+
+fn write_block32(recon: &mut Plane, bx: usize, by: usize, px: &[f32]) {
+    for y in 0..32 {
+        let row = (by * 8 + y) * recon.w + bx * 8;
+        for x in 0..32 {
+            recon.d[row + x] = px[y * 32 + x] + 128.0;
+        }
+    }
+}
+
+/// A 32x32 block is tried only when at least this many of the four 2x2 groups came out
+/// cheaper as 16x16 blocks. Default 0 = always tried: requiring 4 saved no time on a 12 MP
+/// photo but gave ~1.5 % larger files (AIQ_B32_MIN overrides for tests).
+fn big32_min_smooth() -> usize {
+    static T: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *T.get_or_init(|| std::env::var("AIQ_B32_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+/// Most "detail" coefficients (AC that survive the coarsest table, over the 16 8x8
+/// blocks) a 4x4 group may have for a 32x32 block to be considered (AIQ_B32_D for tests).
+fn big32_max_detail() -> usize {
+    static T: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *T.get_or_init(|| std::env::var("AIQ_B32_D").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX))
+}
+
+/// Context of the 32x32 flag: left / upper neighbour is part of a 32x32 block.
+#[inline]
+fn big32_ctx(units: &[u8], bw: usize, bx: usize, by: usize) -> usize {
+    let idx = by * bw + bx;
+    (bx > 0 && units[idx - 1] == 2) as usize + (by > 0 && units[idx - bw] == 2) as usize
+}
+
+/// 1 - SSIM summed over the 8x8 tiles of an n x n block (n = 16 or 32): the big-block
+/// distortion in the same units as n*n/64 separate 8x8 blocks.
+fn tiles_ssim_loss(orig: &[f32], rec: &[f32], n: usize) -> f32 {
+    let mut loss = 0.0;
+    for ty in 0..n / 8 {
+        for tx in 0..n / 8 {
+            let (mut a, mut b) = ([0f32; 64], [0f32; 64]);
+            for y in 0..8 {
+                for x in 0..8 {
+                    let i = (ty * 8 + y) * n + tx * 8 + x;
+                    a[y * 8 + x] = orig[i];
+                    b[y * 8 + x] = rec[i];
+                }
+            }
+            loss += 1.0 - block_ssim(&a, &b);
+        }
+    }
+    loss
+}
 
 /// Bits needed to send a mode index out of n.
 #[inline]
@@ -323,7 +523,64 @@ pub struct QBlock {
     dist: f32,
 }
 
+/// Encoder-only experiments (no format change): AIQ_DZ = dead zone for AC coefficients
+/// (0 = plain rounding; 0.2 = magnitudes below 0.7 steps become 0, ...); AIQ_SIZE_BLUR =
+/// box-blur radius of the reference the block-size decision compares against (0 = off), so
+/// fine grain does not count as detail that only 8x8 blocks can keep.
+fn dead_zone() -> f32 {
+    static T: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *T.get_or_init(|| std::env::var("AIQ_DZ").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0))
+}
+
+fn filter_ref_blur() -> usize {
+    static T: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *T.get_or_init(|| std::env::var("AIQ_FILTER_REF_BLUR").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+fn size_blur() -> usize {
+    static T: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *T.get_or_init(|| std::env::var("AIQ_SIZE_BLUR").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+/// Rounding of an AC coefficient (in step units) with the dead zone.
+#[inline]
+fn round_ac(x: f32, dz: f32) -> f32 {
+    if dz == 0.0 {
+        x.round() // exactly the old behaviour
+    } else {
+        x.signum() * (x.abs() + 0.5 - dz).floor().max(0.0)
+    }
+}
+
+/// Box-blurred copy of a plane (radius r): the reference for the block-size decision.
+fn blur_plane(p: &Plane, r: usize) -> Plane {
+    let (w, h) = (p.w, p.h);
+    let n = (2 * r + 1) as f32;
+    let mut t = Plane::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let mut s = 0.0;
+            for k in 0..=2 * r {
+                s += p.d[y * w + (x + k).saturating_sub(r).min(w - 1)];
+            }
+            t.d[y * w + x] = s / n;
+        }
+    }
+    let mut o = Plane::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let mut s = 0.0;
+            for k in 0..=2 * r {
+                s += t.d[(y + k).saturating_sub(r).min(h - 1) * w + x];
+            }
+            o.d[y * w + x] = s / n;
+        }
+    }
+    o
+}
+
 fn quantize(coef: &[f32; 64], step: &[f32; 64], dc_pred: f32) -> QBlock {
+    let dz = dead_zone();
     let mut q = [0i32; 64];
     let mut rec = [0f32; 64];
     let r = ((coef[0] - dc_pred) / step[0]).round();
@@ -333,7 +590,7 @@ fn quantize(coef: &[f32; 64], step: &[f32; 64], dc_pred: f32) -> QBlock {
     let mut dist = d0 * d0;
     for k in 1..64 {
         let i = ZIGZAG[k];
-        let v = (coef[i] / step[i]).round();
+        let v = round_ac(coef[i] / step[i], dz);
         q[k] = v as i32;
         rec[i] = v * step[i];
         let d = coef[i] - rec[i];
@@ -352,10 +609,24 @@ fn dequantize(q: &[i32; 64], step: &[f32; 64], dc_pred: f32) -> [f32; 64] {
     rec
 }
 
+/// DC prediction from the left / upper neighbours' DCs (8x8-equivalent units).
+/// `med` (AIQ4 flags bit 6): the median edge detector of LOCO-I / JPEG-LS,
+/// median(left, above, left + above - upper-left), which follows gradients and picks
+/// one side at an edge; otherwise the average of left and above (AIQ2/AIQ3).
 #[inline]
-fn dc_pred(dcs: &[f32], bw: usize, bx: usize, by: usize) -> f32 {
+fn dc_pred(dcs: &[f32], bw: usize, bx: usize, by: usize, med: bool) -> f32 {
     let i = by * bw + bx;
     match (bx > 0, by > 0) {
+        (true, true) if med => {
+            let (a, b, c) = (dcs[i - 1], dcs[i - bw], dcs[i - bw - 1]);
+            if c >= a.max(b) {
+                a.min(b)
+            } else if c <= a.min(b) {
+                a.max(b)
+            } else {
+                a + b - c
+            }
+        }
         (true, true) => 0.5 * (dcs[i - 1] + dcs[i - bw]),
         (true, false) => dcs[i - 1],
         (false, true) => dcs[i - bw],
@@ -477,6 +748,17 @@ pub struct EncodeParams<'a> {
     /// (AIQ3, flags bit 4). The oracle decides by cost; the model when the four 8x8
     /// blocks would keep (almost) nothing but their DC.
     pub big: bool,
+    /// 32x32 blocks: every 4x4 group may be one 32x32 block, decided by cost (AIQ4, flags bit 5).
+    pub big32: bool,
+    /// Median (MED) DC prediction instead of the left/above average (AIQ4, flags bit 6).
+    pub dcmed: bool,
+    /// Edge-preserving filter in the decoder (AIQ4, flags bit 7 + one byte of levels).
+    pub epf: bool,
+    /// Gradient restoration in the decoder (AIQ5, feature bit 0): flat blocks get the
+    /// gentle slope their neighbours imply, within what the file allows (see restore_gradients).
+    pub grad: bool,
+    /// Finer DC steps for 16x16 / 32x32 blocks (AIQ5, feature bit 1; see dc_factor).
+    pub dcfine: bool,
 }
 
 /// Model path: a 2x2 group whose four 8x8 blocks keep more nonzero AC coefficients than
@@ -506,6 +788,292 @@ fn block_steps(set: &TableSet, kind: PlaneKind, q: u8, modes: &[u8]) -> Vec<f32>
     modes.iter().map(|&m| t.step[(m as usize).min(set.n() - 1)][1]).collect()
 }
 
+/// Orthonormal DCT-II basis of size n for frequencies 0..=GRAD_K: c[x][k] (pixel x, frequency k).
+/// NOTE: the exact f32 arithmetic of `restore_gradients` is part of the AIQ5 format (the encoder
+/// and every decoder must compute the same pixels); freeze it before AIQ5 files are published.
+fn grad_basis(n: usize) -> Vec<[f32; GRAD_K + 1]> {
+    (0..n)
+        .map(|x| {
+            let mut b = [0f32; GRAD_K + 1];
+            for (k, v) in b.iter_mut().enumerate() {
+                let a = if k == 0 { (1.0 / n as f64).sqrt() } else { (2.0 / n as f64).sqrt() };
+                *v = (a * (std::f64::consts::PI * (2 * x + 1) as f64 * k as f64 / (2 * n) as f64).cos()) as f32;
+            }
+            b
+        })
+        .collect()
+}
+
+/// Highest horizontal / vertical frequency gradient restoration may fill in (0..=2: slope
+/// and gentle curvature; finer detail is never invented).
+const GRAD_K: usize = 2;
+/// Smoothness gate: a region may hold AC energy of at most this many coefficients of one step.
+const GRAD_SMOOTH: f32 = 6.0;
+
+/// Gradient restoration (AIQ5 feature bit 0; runs on the reconstruction before EPF and
+/// deblocking, identically in the encoder and the decoder).
+///
+/// At low quality a smooth sky keeps little more than each block's DC: the gentle slope inside
+/// a block is quantized away and the sky turns into visible squares (8x8, 16x16 or 32x32).
+/// For every block this builds a bilinear surface through the means of the block and of its
+/// 8 same-size neighbours and looks at the block's lowest frequencies (up to GRAD_K in each
+/// direction). Every such coefficient that the file left at 0 is set to the surface's value,
+/// clamped to +-0.49 steps, i.e. to a value that would still have been quantized to 0; every
+/// coefficient the file did send stays exactly as decoded, and so does the DC. So the result
+/// never contradicts the file; among the images the file allows it picks the smooth one.
+/// The block means themselves are quantized too (a sky then shows squares one DC step lighter
+/// or darker than their neighbours), so first every block's mean moves towards the average of
+/// its neighbours, by at most 0.49 DC steps (again inside the file's rounding cell).
+/// A neighbour more than 2.5 DC steps away (an edge: a mountain next to the sky) does not pull.
+/// Only smooth places take part: the block itself and every neighbour region must be nearly
+/// flat (pixel variance at most GRAD_SMOOTH quantization steps' worth of AC energy), so
+/// textures (leaves, rock, grain) are left exactly as decoded.
+/// Returns true when it changed any pixel (the encoder then sets the AIQ5 feature bit; otherwise
+/// the file can stay AIQ4, which older readers open).
+pub fn restore_gradients(p: &mut Plane, units: &[u8], modes: &[u8], t: &Tables, dcfine: bool) -> bool {
+    let (w, h) = (p.w, p.h);
+    let (bw, bh) = (w / 8, h / 8);
+    if bw == 0 || bh == 0 || units.len() < bw * bh || modes.len() < bw * bh || t.step.is_empty() {
+        return false;
+    }
+    // 8x8 cell means and second moments, all taken from the unmodified reconstruction. The
+    // moments are summed in f64 around 128 (in f32 around 0, E[x^2] - m^2 at brightness ~250
+    // cancelled to rounding noise that was larger than the smoothness gate at high quality).
+    let mut mean = vec![0f32; bw * bh];
+    let mut m1 = vec![0f64; bw * bh];
+    let mut m2 = vec![0f64; bw * bh];
+    for by in 0..bh {
+        for bx in 0..bw {
+            let (mut s, mut s1, mut s2) = (0f32, 0f64, 0f64);
+            for y in 0..8 {
+                let row = (by * 8 + y) * w + bx * 8;
+                for &v in &p.d[row..row + 8] {
+                    s += v;
+                    let c = v as f64 - 128.0;
+                    s1 += c;
+                    s2 += c * c;
+                }
+            }
+            let j = by * bw + bx;
+            mean[j] = s / 64.0;
+            m1[j] = s1 / 64.0;
+            m2[j] = s2 / 64.0;
+        }
+    }
+    // a region (x0, y0, n cells) is smooth when its pixel variance around its own mean stays
+    // below GRAD_SMOOTH coefficients of step s spread over the region
+    let smooth = |x0: usize, y0: usize, n: usize, s: f32| -> bool {
+        let (mut sm, mut sv) = (0f64, 0f64);
+        for cy in y0..y0 + n {
+            for cx in x0..x0 + n {
+                let j = cy * bw + cx;
+                sm += m1[j];
+                sv += m2[j];
+            }
+        }
+        let k = (n * n) as f64;
+        let (m, ex2) = (sm / k, sv / k);
+        (ex2 - m * m).max(0.0) <= GRAD_SMOOTH as f64 * (s as f64) * (s as f64) / (64.0 * k)
+    };
+    let nmodes = t.step.len();
+    // the unit each 8x8 cell belongs to: (top-left cell, size in cells)
+    let unit_of = |bx: usize, by: usize| -> (usize, usize, usize) {
+        let n = match units[by * bw + bx] {
+            0 => 1,
+            1 => 2,
+            _ => 4,
+        };
+        let (x0, y0) = (bx - bx % n, by - by % n);
+        if x0 + n > bw || y0 + n > bh { (bx, by, 1) } else { (x0, y0, n) }
+    };
+    let region = |field: &[f32], x0: isize, y0: isize, n: usize| -> Option<f32> {
+        if x0 < 0 || y0 < 0 || x0 as usize + n > bw || y0 as usize + n > bh {
+            return None;
+        }
+        let mut s = 0f32;
+        for cy in y0 as usize..y0 as usize + n {
+            for cx in x0 as usize..x0 as usize + n {
+                s += field[cy * bw + cx];
+            }
+        }
+        Some(s / (n * n) as f32)
+    };
+    // smoothed means: every unit's mean moves towards its near neighbours' average
+    let mut mean2 = mean.clone();
+    for by in 0..bh {
+        for bx in 0..bw {
+            let (x0, y0, n) = unit_of(bx, by);
+            if (x0, y0) != (bx, by) {
+                continue;
+            }
+            let i = by * bw + bx;
+            let step = &t.step[(modes[i] as usize).min(nmodes - 1)];
+            let dcs = step[0] / 8.0;
+            let sac = step[1];
+            if !smooth(bx, by, n, sac) {
+                continue;
+            }
+            let m0 = region(&mean, bx as isize, by as isize, n).unwrap();
+            let (mut s, mut k) = (0f32, 0f32);
+            for dj in -1isize..=1 {
+                for di in -1isize..=1 {
+                    if di == 0 && dj == 0 {
+                        continue;
+                    }
+                    let (nx, ny) = (bx as isize + di * n as isize, by as isize + dj * n as isize);
+                    if let Some(v) = region(&mean, nx, ny, n) {
+                        if (v - m0).abs() <= 2.5 * dcs && smooth(nx as usize, ny as usize, n, sac) {
+                            s += v;
+                            k += 1.0;
+                        }
+                    }
+                }
+            }
+            if k > 0.0 {
+                let target = (m0 + s) / (k + 1.0);
+                // inside this block's rounding cell (finer for big blocks with "fine DC")
+                let l = 0.49 * dcs * dc_factor(n, dcfine);
+                let m1 = m0 + (target - m0).clamp(-l, l);
+                for cy in by..by + n {
+                    for cx in bx..bx + n {
+                        mean2[cy * bw + cx] = mean[cy * bw + cx] + (m1 - m0);
+                    }
+                }
+            }
+        }
+    }
+    let bases = [grad_basis(8), grad_basis(16), grad_basis(32)];
+    let debug = std::env::var("AIQ_GRAD_DEBUG").is_ok();
+    let (mut c_units, mut c_done, mut c_coef) = ([0usize; 3], [0usize; 3], 0usize);
+    let mut surf = vec![0f32; 32 * 32];
+    for by in 0..bh {
+        for bx in 0..bw {
+            let i = by * bw + bx;
+            // unit size in cells; only the unit's top-left cell does the work
+            let (n, kind) = match units[i] {
+                0 => (1, 0),
+                1 => (2, 1),
+                _ => (4, 2),
+            };
+            if bx % n != 0 || by % n != 0 || bx + n > bw || by + n > bh {
+                continue;
+            }
+            c_units[kind] += 1;
+            let nn = 8 * n;
+            let sac = t.step[(modes[i] as usize).min(nmodes - 1)][1];
+            if !smooth(bx, by, n, sac) {
+                continue;
+            }
+            let m_orig = region(&mean, bx as isize, by as isize, n).unwrap();
+            let m0 = region(&mean2, bx as isize, by as isize, n).unwrap();
+            let dshift = m0 - m_orig;
+            let step = &t.step[(modes[i] as usize).min(nmodes - 1)];
+            // the DC step in pixel-mean units is step[0] / 8 for every block size
+            let near = 2.5 * step[0] / 8.0;
+            // means of the 3x3 same-size regions around the block (missing or edge -> centre)
+            let mut m = [[m0; 3]; 3];
+            let mut any = false;
+            for dj in 0..3usize {
+                for di in 0..3usize {
+                    if di == 1 && dj == 1 {
+                        continue;
+                    }
+                    let (x0, y0) = (bx as isize + (di as isize - 1) * n as isize, by as isize + (dj as isize - 1) * n as isize);
+                    if x0 < 0 || y0 < 0 || x0 as usize + n > bw || y0 as usize + n > bh {
+                        continue;
+                    }
+                    let v = region(&mean2, x0, y0, n).unwrap();
+                    if (v - m0).abs() <= near && smooth(x0 as usize, y0 as usize, n, sac) {
+                        m[dj][di] = v;
+                        any |= v != m0;
+                    }
+                }
+            }
+            if !any && dshift == 0.0 {
+                continue;
+            }
+            // bilinear surface between the block centre and the neighbour centres
+            for y in 0..nn {
+                let v = (y as f32 + 0.5) / nn as f32 - 0.5;
+                let (sy, wy) = (if v >= 0.0 { 2 } else { 0 }, v.abs());
+                for x in 0..nn {
+                    let u = (x as f32 + 0.5) / nn as f32 - 0.5;
+                    let (sx, wx) = (if u >= 0.0 { 2 } else { 0 }, u.abs());
+                    surf[y * nn + x] = (1.0 - wx) * (1.0 - wy) * m[1][1] + wx * (1.0 - wy) * m[1][sx] + (1.0 - wx) * wy * m[sy][1] + wx * wy * m[sy][sx];
+                }
+            }
+            let c = &bases[kind];
+            // the block's and the surface's lowest coefficients (v = vertical, u = horizontal)
+            let mut fb = [[0f32; GRAD_K + 1]; GRAD_K + 1];
+            let mut fs = [[0f32; GRAD_K + 1]; GRAD_K + 1];
+            for y in 0..nn {
+                let row = (by * 8 + y) * w + bx * 8;
+                let (mut rb, mut rs) = ([0f32; GRAD_K + 1], [0f32; GRAD_K + 1]);
+                for x in 0..nn {
+                    let (a, b) = (p.d[row + x], surf[y * nn + x]);
+                    for u in 0..=GRAD_K {
+                        rb[u] += a * c[x][u];
+                        rs[u] += b * c[x][u];
+                    }
+                }
+                for v in 0..=GRAD_K {
+                    for u in 0..=GRAD_K {
+                        fb[v][u] += rb[u] * c[y][v];
+                        fs[v][u] += rs[u] * c[y][v];
+                    }
+                }
+            }
+            // fill the coefficients the file left at 0
+            let mut add = [[0f32; GRAD_K + 1]; GRAD_K + 1];
+            let mut changed = false;
+            for v in 0..=GRAD_K {
+                for u in 0..=GRAD_K {
+                    if v == 0 && u == 0 {
+                        continue;
+                    }
+                    // the step of raster coefficient (v, u) in this block size
+                    let k = v * nn + u;
+                    let s = match n {
+                        1 => step[k],
+                        2 => step16(step, k),
+                        _ => step32(step, k),
+                    };
+                    if fb[v][u].abs() < 0.02 {
+                        let l = 0.49 * s;
+                        add[v][u] = fs[v][u].clamp(-l, l);
+                        changed |= add[v][u] != 0.0;
+                        c_coef += 1;
+                    }
+                }
+            }
+            if !changed && dshift == 0.0 {
+                continue;
+            }
+            c_done[kind] += 1;
+            for y in 0..nn {
+                let row = (by * 8 + y) * w + bx * 8;
+                let mut ry = [0f32; GRAD_K + 1];
+                for u in 0..=GRAD_K {
+                    for v in 0..=GRAD_K {
+                        ry[u] += add[v][u] * c[y][v];
+                    }
+                }
+                for x in 0..nn {
+                    let mut d = dshift;
+                    for u in 0..=GRAD_K {
+                        d += ry[u] * c[x][u];
+                    }
+                    p.d[row + x] += d;
+                }
+            }
+        }
+    }
+    if debug {
+        eprintln!("grad {}x{}: units 8/16/32 {:?}, changed {:?}, zero low coefs filled {}", w, h, c_units, c_done, c_coef);
+    }
+    c_done.iter().any(|&n| n > 0)
+}
+
 pub struct PlaneOut {
     pub bytes: Vec<u8>,
     /// padded to a multiple of 8
@@ -514,8 +1082,11 @@ pub struct PlaneOut {
     pub samples: Vec<Sample>,
     /// chosen mode per block, raster order
     pub modes: Vec<u8>,
-    /// per 8x8 block: part of a 16x16 block
-    pub bigmap: Vec<bool>,
+    /// per 8x8 block: 0 = 8x8, 1 = part of a 16x16 block, 2 = part of a 32x32 block
+    pub units: Vec<u8>,
+    /// estimated bits of the strength (mode) choices and of the block-size flags
+    pub mode_bits: f64,
+    pub flag_bits: f64,
 }
 
 #[inline]
@@ -566,19 +1137,267 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
         0.0
     };
     let gfeat = global_feature(norm);
+    // block-size decisions compare against this reference (a blurred copy with AIQ_SIZE_BLUR)
+    let pref_owned = if size_blur() > 0 && (prm.big || prm.big32) { Some(blur_plane(p, size_blur())) } else { None };
+    let pr: &Plane = pref_owned.as_ref().unwrap_or(p);
     let d16 = dct16();
+    let d32 = crate::dct::dct32();
+    let med = prm.dcmed;
+    // 32x32 blocks build on the 16x16 ones (a 4x4 group that is not one 32x32 block is
+    // coded as four 2x2 groups)
+    let big16 = prm.big || prm.big32;
+    // bits spent on side information, for the report only (estimated with the coder's current
+    // probabilities just before each symbol is really coded)
+    let (mut mode_bits, mut flag_bits) = (0f64, 0f64);
     let mut covered = vec![false; bw * bh];
-    let mut bigmap = vec![false; bw * bh];
+    let mut units = vec![0u8; bw * bh];
 
     for by in 0..bh {
         for bx in 0..bw {
             let idx = by * bw + bx;
             if covered[idx] {
-                continue; // inside a 16x16 block coded at its top-left position
+                continue; // inside a big block coded at its top-left position
             }
-            if prm.big && bx % 2 == 0 && by % 2 == 0 && bx + 1 < bw && by + 1 < bh {
-                let bctx = big_ctx(&bigmap, bw, bx, by);
-                let pred = dc_pred(&dcs, bw, bx, by);
+            if prm.big32 && bx % 4 == 0 && by % 4 == 0 && bx + 3 < bw && by + 3 < bh {
+                let c32 = big32_ctx(&units, bw, bx, by);
+                let pred = dc_pred(&dcs, bw, bx, by, med);
+                let left = (bx > 0).then(|| modes[idx - 1]);
+                let above = (by > 0).then(|| modes[idx - bw]);
+                let mctx = mode_ctx(left, above);
+                let lam = t.lambda;
+                let mut blk32 = vec![0f32; 1024];
+                for y in 0..32 {
+                    for x in 0..32 {
+                        blk32[y * 32 + x] = p.at(bx * 8 + x, by * 8 + y) - 128.0;
+                    }
+                }
+                let mut blk32r = vec![0f32; 1024];
+                for y in 0..32 {
+                    for x in 0..32 {
+                        blk32r[y * 32 + x] = pr.at(bx * 8 + x, by * 8 + y) - 128.0;
+                    }
+                }
+                // cost of one 8x8 block with the strategy's table(s), no coder state change
+                let cost8 = |cx: &mut Ctx, b8: &[f32; 64], c8: &[f32; 64], sp: f32, lm: Option<u8>, am: Option<u8>| -> (usize, f32, f32) {
+                    let tries: Vec<usize> = match prm.strategy {
+                        Strategy::Model(net) => {
+                            let f = block_features(c8, &t.ref_step, sp);
+                            vec![net.pick(&model_input(&f, block_mean(c8), gfeat, kind, prm.q, lm, am)).min(n - 1)]
+                        }
+                        Strategy::Rule(r) => vec![r.pick(kind, &block_features(c8, &t.ref_step, sp)).min(n - 1)],
+                        Strategy::Fixed(m) => vec![(*m).min(n - 1)],
+                        Strategy::Oracle(_) => (0..n).collect(),
+                    };
+                    let sctx = mode_ctx(lm, am);
+                    let mut best = (0usize, 0f32, f32::MAX);
+                    for m in tries {
+                        let qb = quantize(c8, &t.step[m], sp);
+                        let mut est = CostEst::new();
+                        if adaptive {
+                            code_mode(&mut est, &mut cx.mode[sctx], nb, m);
+                        }
+                        let mut tmp = qb.q;
+                        code_block(&mut est, cx, m, &mut tmp);
+                        let dist = if use_ssim { (1.0 - block_ssim(b8, &d.inverse(&qb.rec))) * norm } else { qb.dist };
+                        let j = dist + lam * est.bits;
+                        if j < best.2 {
+                            best = (m, qb.rec[0], j);
+                        }
+                    }
+                    best
+                };
+                // the strategy's candidate tables for a big block, given its 8x8 picks
+                let big_cands = |picks: &[usize]| -> Vec<usize> {
+                    match prm.strategy {
+                        Strategy::Oracle(_) => (0..n).collect(),
+                        Strategy::Model(_) => {
+                            let avg = ((picks.iter().sum::<usize>() + picks.len() / 2) / picks.len().max(1)).min(n - 1);
+                            if avg + 1 < n { vec![avg, avg + 1] } else { vec![avg] }
+                        }
+                        // no-AI baseline: big blocks allowed, but always with its one table
+                        Strategy::Fixed(m) => vec![(*m).min(n - 1)],
+                        _ => vec![],
+                    }
+                };
+                // --- not 32x32: the four 2x2 groups in Z order, each the cheaper of four
+                // 8x8 blocks and one 16x16 block (neighbours: simulated inside, real outside)
+                // Cheap first check: AC coefficients that would survive even the coarsest
+                // table. A detailed area has many and never becomes one 32x32 block, so the
+                // expensive estimate below is skipped there.
+                let coarse = &t.step[n - 1];
+                let mut detail = 0usize;
+                for ly in 0..4 {
+                    for lx in 0..4 {
+                        let mut b8 = [0f32; 64];
+                        for y in 0..8 {
+                            for x in 0..8 {
+                                b8[y * 8 + x] = blk32[(ly * 8 + y) * 32 + lx * 8 + x];
+                            }
+                        }
+                        let c8 = d.forward(&b8);
+                        detail += (1..64).filter(|&k| c8[k].abs() > 0.5 * coarse[k]).count();
+                    }
+                }
+                let choice: Option<(usize, QBlock32)> = if detail <= big32_max_detail() {
+                let mut lmode = [[None::<u8>; 4]; 4];
+                let mut ldc = [[0f32; 4]; 4];
+                let nbr = |lx: usize, ly: usize, lmode: &[[Option<u8>; 4]; 4], ldc: &[[f32; 4]; 4]| {
+                    let l = if lx > 0 {
+                        (lmode[ly][lx - 1], Some(ldc[ly][lx - 1]))
+                    } else if ly == 0 && bx > 0 {
+                        (Some(modes[idx - 1]), Some(dcs[idx - 1]))
+                    } else {
+                        (None, None)
+                    };
+                    let a = if ly > 0 {
+                        (lmode[ly - 1][lx], Some(ldc[ly - 1][lx]))
+                    } else if by > 0 {
+                        (Some(modes[idx - bw + lx]), Some(dcs[idx - bw + lx]))
+                    } else {
+                        (None, None)
+                    };
+                    let sp = match (l.1, a.1) {
+                        (Some(x), Some(y)) => 0.5 * (x + y),
+                        (Some(x), None) => x,
+                        (None, Some(y)) => y,
+                        _ => 0.0,
+                    };
+                    (l.0, a.0, sp)
+                };
+                let mut j_not = 0f32;
+                let mut picks_all = Vec::with_capacity(16);
+                // groups that came out cheaper as one 16x16 block: a 32x32 block is only
+                // tried when all four did (smooth area), which keeps the encoder fast
+                let mut smooth_groups = 0usize;
+                for (gx, gy) in [(0usize, 0usize), (2, 0), (0, 2), (2, 2)] {
+                    let mut j8 = 0f32;
+                    let mut picks = Vec::with_capacity(4);
+                    for &(dx, dy) in QUAD.iter() {
+                        let (lx, ly) = (gx + dx, gy + dy);
+                        let (lm, am, sp) = nbr(lx, ly, &lmode, &ldc);
+                        let mut b8 = [0f32; 64];
+                        for y in 0..8 {
+                            for x in 0..8 {
+                                b8[y * 8 + x] = blk32[(ly * 8 + y) * 32 + lx * 8 + x];
+                            }
+                        }
+                        let mut b8r = [0f32; 64];
+                        for y in 0..8 {
+                            for x in 0..8 {
+                                b8r[y * 8 + x] = blk32r[(ly * 8 + y) * 32 + lx * 8 + x];
+                            }
+                        }
+                        let (m, dc, j) = cost8(&mut cx, &b8r, &d.forward(&b8), sp, lm, am);
+                        lmode[ly][lx] = Some(m as u8);
+                        ldc[ly][lx] = dc;
+                        j8 += j;
+                        picks.push(m);
+                    }
+                    picks_all.extend_from_slice(&picks);
+                    // the same group as one 16x16 block
+                    let (glm, gam, gp) = nbr(gx, gy, &lmode, &ldc);
+                    let gctx = mode_ctx(glm, gam);
+                    let mut b16 = [0f32; 256];
+                    let mut b16r = [0f32; 256];
+                    for y in 0..16 {
+                        for x in 0..16 {
+                            b16[y * 16 + x] = blk32[(gy * 8 + y) * 32 + gx * 8 + x];
+                            b16r[y * 16 + x] = blk32r[(gy * 8 + y) * 32 + gx * 8 + x];
+                        }
+                    }
+                    let c16 = d16.forward(&b16);
+                    let mut best16: Option<(usize, f32, f32)> = None;
+                    for m in big_cands(&picks) {
+                        let qb = quantize16(&c16, &t.step[m], gp, dc_factor(2, prm.dcfine));
+                        let mut est = CostEst::new();
+                        if adaptive {
+                            code_mode(&mut est, &mut cx.mode[gctx], nb, m);
+                        }
+                        let mut tmp = qb.q;
+                        code_block16(&mut est, &mut cx, m, &mut tmp);
+                        let dist = if use_ssim { tiles_ssim_loss(&b16r, &d16.inverse(&qb.rec), 16) * norm } else { qb.dist };
+                        let j = dist + lam * est.bits;
+                        if best16.map_or(true, |b| j < b.2) {
+                            best16 = Some((m, qb.dc8, j));
+                        }
+                    }
+                    match best16 {
+                        Some((m, dc8, j16)) if j16 < j8 => {
+                            for &(dx, dy) in QUAD.iter() {
+                                lmode[gy + dy][gx + dx] = Some(m as u8);
+                                ldc[gy + dy][gx + dx] = dc8;
+                            }
+                            j_not += j16;
+                            smooth_groups += 1;
+                        }
+                        _ => j_not += j8,
+                    }
+                }
+                let mut flag0 = CostEst::new();
+                flag0.bit(&mut cx.big32[c32], 0);
+                j_not += lam * flag0.bits;
+                // --- one 32x32 block
+                let mut best32: Option<(usize, QBlock32)> = None;
+                let mut j32 = f32::MAX;
+                let cands = big_cands(&picks_all);
+                if !cands.is_empty() && smooth_groups >= big32_min_smooth() {
+                    let coef32 = d32.forward(&blk32);
+                    for m in cands {
+                        let qb = quantize32(&coef32, &t.step[m], pred, dc_factor(4, prm.dcfine));
+                        let mut est = CostEst::new();
+                        est.bit(&mut cx.big32[c32], 1);
+                        if adaptive {
+                            code_mode(&mut est, &mut cx.mode[mctx], nb, m);
+                        }
+                        let mut tmp = qb.q.clone();
+                        code_block32(&mut est, &mut cx, m, &mut tmp);
+                        let dist = if use_ssim { tiles_ssim_loss(&blk32r, &d32.inverse(&qb.rec), 32) * norm } else { qb.dist };
+                        let j = dist + lam * est.bits;
+                        if j < j32 {
+                            j32 = j;
+                            best32 = Some((m, qb));
+                        }
+                    }
+                }
+                if j32 < j_not {
+                    best32
+                } else {
+                    None
+                }
+                } else {
+                    None
+                };
+                let mut e = CostEst::new();
+                e.bit(&mut cx.big32[c32], choice.is_some() as u32);
+                flag_bits += e.bits as f64;
+                enc.bit(&mut cx.big32[c32], choice.is_some() as u32);
+                if let Some((m, qb)) = choice {
+                    if adaptive {
+                        let mut e = CostEst::new();
+                        code_mode(&mut e, &mut cx.mode[mctx], nb, m);
+                        mode_bits += e.bits as f64;
+                        code_mode(&mut enc, &mut cx.mode[mctx], nb, m);
+                    }
+                    let mut qq = qb.q.clone();
+                    code_block32(&mut enc, &mut cx, m, &mut qq);
+                    let px = d32.inverse(&qb.rec);
+                    write_block32(&mut recon, bx, by, &px);
+                    for dy in 0..4 {
+                        for dx in 0..4 {
+                            let i = (by + dy) * bw + bx + dx;
+                            modes[i] = m as u8;
+                            dcs[i] = qb.dc8;
+                            covered[i] = true;
+                            units[i] = 2;
+                        }
+                    }
+                    hist[m] += 16;
+                    continue;
+                }
+            }
+            if big16 && bx % 2 == 0 && by % 2 == 0 && bx + 1 < bw && by + 1 < bh {
+                let bctx = big_ctx(&units, bw, bx, by);
+                let pred = dc_pred(&dcs, bw, bx, by, med);
                 let left = (bx > 0).then(|| modes[idx - 1]);
                 let above = (by > 0).then(|| modes[idx - bw]);
                 let mctx = mode_ctx(left, above);
@@ -586,6 +1405,12 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                 for y in 0..16 {
                     for x in 0..16 {
                         blk16[y * 16 + x] = p.at(bx * 8 + x, by * 8 + y) - 128.0;
+                    }
+                }
+                let mut blk16r = [0f32; 256];
+                for y in 0..16 {
+                    for x in 0..16 {
+                        blk16r[y * 16 + x] = pr.at(bx * 8 + x, by * 8 + y) - 128.0;
                     }
                 }
                 // The four 8x8 blocks as they would be coded (table, DC), with the
@@ -615,9 +1440,9 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                             (None, Some(a)) => a,
                             _ => 0.0,
                         };
-                        let (b8, _) = quad8(&blk16, &blk16, dx, dy);
+                        let (b8, b8r) = quad8(&blk16, &blk16r, dx, dy);
                         let c8 = d.forward(&b8);
-                        let (m, dc, j, z) = pick(cx, &b8, &c8, sp, lm, am);
+                        let (m, dc, j, z) = pick(cx, &b8r, &c8, sp, lm, am);
                         sm[s] = m as u8;
                         sd[s] = dc;
                         cost += j;
@@ -631,7 +1456,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                         let mut best16: Option<(usize, QBlock16)> = None;
                         let mut j16 = f32::MAX;
                         for m in 0..n {
-                            let qb = quantize16(&coef16, &t.step[m], pred);
+                            let qb = quantize16(&coef16, &t.step[m], pred, dc_factor(2, prm.dcfine));
                             let mut est = CostEst::new();
                             est.bit(&mut cx.big[bctx], 1);
                             code_mode(&mut est, &mut cx.mode[mctx], nb, m);
@@ -641,7 +1466,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                                 let px = d16.inverse(&qb.rec);
                                 let mut loss = 0.0;
                                 for &(dx, dy) in QUAD.iter() {
-                                    let (a, b) = quad8(&blk16, &px, dx, dy);
+                                    let (a, b) = quad8(&blk16r, &px, dx, dy);
                                     loss += 1.0 - block_ssim(&a, &b);
                                 }
                                 loss * norm
@@ -680,19 +1505,31 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                             None
                         }
                     }
-                    Strategy::Model(net) => {
+                    Strategy::Model(_) | Strategy::Fixed(_) => {
                         // The model picks the four 8x8 tables as usual; the size is then
                         // decided by cost, like the oracle does, but only against the 16x16
                         // block with the four tables' average and the next coarser table
                         // (2 tries instead of all tables: the model stays fast).
+                        // Fixed (the no-AI baseline) uses its one table everywhere.
                         let lam = t.lambda;
+                        let fixed = match prm.strategy {
+                            Strategy::Fixed(fm) => Some((*fm).min(n - 1)),
+                            _ => None,
+                        };
                         let (sm, j8, nz) = four(&mut cx, &mut |cx: &mut Ctx, b8: &[f32; 64], c8: &[f32; 64], sp: f32, lm: Option<u8>, am: Option<u8>| {
-                            let f = block_features(c8, &t.ref_step, sp);
-                            let x = model_input(&f, block_mean(c8), gfeat, kind, prm.q, lm, am);
-                            let m = net.pick(&x).min(n - 1);
+                            let m = match (prm.strategy, fixed) {
+                                (Strategy::Model(net), _) => {
+                                    let f = block_features(c8, &t.ref_step, sp);
+                                    net.pick(&model_input(&f, block_mean(c8), gfeat, kind, prm.q, lm, am)).min(n - 1)
+                                }
+                                (_, Some(fm)) => fm,
+                                _ => 0,
+                            };
                             let qb = quantize(c8, &t.step[m], sp);
                             let mut est = CostEst::new();
-                            code_mode(&mut est, &mut cx.mode[mode_ctx(lm, am)], nb, m);
+                            if adaptive {
+                                code_mode(&mut est, &mut cx.mode[mode_ctx(lm, am)], nb, m);
+                            }
                             let mut tmp = qb.q;
                             code_block(&mut est, cx, m, &mut tmp);
                             let dist = if use_ssim { (1.0 - block_ssim(b8, &d.inverse(&qb.rec))) * norm } else { qb.dist };
@@ -708,21 +1545,27 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                             let coef16 = d16.forward(&blk16);
                             let mut best16: Option<(usize, QBlock16)> = None;
                             let mut j16 = f32::MAX;
-                            for m in [avg, (avg + 1).min(n - 1)] {
+                            let tries = match fixed {
+                                Some(fm) => vec![fm],
+                                None => vec![avg, (avg + 1).min(n - 1)],
+                            };
+                            for m in tries {
                                 if best16.as_ref().is_some_and(|b| b.0 == m) {
                                     continue;
                                 }
-                                let qb = quantize16(&coef16, &t.step[m], pred);
+                                let qb = quantize16(&coef16, &t.step[m], pred, dc_factor(2, prm.dcfine));
                                 let mut est = CostEst::new();
                                 est.bit(&mut cx.big[bctx], 1);
-                                code_mode(&mut est, &mut cx.mode[mctx], nb, m);
+                                if adaptive {
+                                    code_mode(&mut est, &mut cx.mode[mctx], nb, m);
+                                }
                                 let mut tmp = qb.q;
                                 code_block16(&mut est, &mut cx, m, &mut tmp);
                                 let dist = if use_ssim {
                                     let px = d16.inverse(&qb.rec);
                                     let mut loss = 0.0;
                                     for &(dx, dy) in QUAD.iter() {
-                                        let (a, b) = quad8(&blk16, &px, dx, dy);
+                                        let (a, b) = quad8(&blk16r, &px, dx, dy);
                                         loss += 1.0 - block_ssim(&a, &b);
                                     }
                                     loss * norm
@@ -744,9 +1587,15 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                     }
                     _ => None,
                 };
+                let mut e = CostEst::new();
+                e.bit(&mut cx.big[bctx], choice.is_some() as u32);
+                flag_bits += e.bits as f64;
                 enc.bit(&mut cx.big[bctx], choice.is_some() as u32);
                 if let Some((m, qb)) = choice {
                     if adaptive {
+                        let mut e = CostEst::new();
+                        code_mode(&mut e, &mut cx.mode[mctx], nb, m);
+                        mode_bits += e.bits as f64;
                         code_mode(&mut enc, &mut cx.mode[mctx], nb, m);
                     }
                     let mut qq = qb.q;
@@ -758,7 +1607,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                         modes[i] = m as u8;
                         dcs[i] = qb.dc8;
                         covered[i] = true;
-                        bigmap[i] = true;
+                        units[i] = 1;
                     }
                     hist[m] += 4;
                     continue;
@@ -771,7 +1620,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                 }
             }
             let coef = d.forward(&blk);
-            let pred = dc_pred(&dcs, bw, bx, by);
+            let pred = dc_pred(&dcs, bw, bx, by, med);
             let left = (bx > 0).then(|| modes[idx - 1]);
             let above = (by > 0).then(|| modes[idx - bw]);
             let mctx = mode_ctx(left, above);
@@ -866,6 +1715,9 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
             };
 
             if adaptive {
+                let mut e = CostEst::new();
+                code_mode(&mut e, &mut cx.mode[mctx], nb, mode);
+                mode_bits += e.bits as f64;
                 code_mode(&mut enc, &mut cx.mode[mctx], nb, mode);
             }
             let mut qq = qb.q;
@@ -877,7 +1729,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
             write_block(&mut recon, bx, by, &px);
         }
     }
-    PlaneOut { bytes: enc.finish(), recon, mode_hist: hist, samples, modes, bigmap }
+    PlaneOut { bytes: enc.finish(), recon, mode_hist: hist, samples, modes, units, mode_bits, flag_bits }
 }
 
 pub fn decode_plane(
@@ -890,7 +1742,10 @@ pub fn decode_plane(
     adaptive: bool,
     fixed_mode: usize,
     big: bool,
-) -> (Plane, Vec<u8>, Vec<bool>) {
+    big32: bool,
+    med: bool,
+    dcfine: bool,
+) -> (Plane, Vec<u8>, Vec<u8>) {
     let t = tables(set, kind, q, 0.0);
     let n = set.n();
     let nb = mode_bits(n);
@@ -902,8 +1757,9 @@ pub fn decode_plane(
     let mut recon = Plane::new(bw * 8, bh * 8);
     let d = dct();
     let d16 = dct16();
+    let d32 = crate::dct::dct32();
     let mut covered = vec![false; bw * bh];
-    let mut bigmap = vec![false; bw * bh];
+    let mut units = vec![0u8; bw * bh];
     for by in 0..bh {
         for bx in 0..bw {
             let idx = by * bw + bx;
@@ -912,8 +1768,34 @@ pub fn decode_plane(
             }
             let left = (bx > 0).then(|| modes[idx - 1]);
             let above = (by > 0).then(|| modes[idx - bw]);
+            if big32 && bx % 4 == 0 && by % 4 == 0 && bx + 3 < bw && by + 3 < bh {
+                let c32 = big32_ctx(&units, bw, bx, by);
+                if dec.bit(&mut cx.big32[c32], 0) == 1 {
+                    let mode = if adaptive {
+                        code_mode(&mut dec, &mut cx.mode[mode_ctx(left, above)], nb, 0).min(n - 1)
+                    } else {
+                        fixed_mode.min(n - 1)
+                    };
+                    let mut q = vec![0i32; 1024];
+                    code_block32(&mut dec, &mut cx, mode, &mut q);
+                    let pred = dc_pred(&dcs, bw, bx, by, med);
+                    let (rec, dc8) = dequantize32(&q, &t.step[mode], pred, dc_factor(4, dcfine));
+                    let px = d32.inverse(&rec);
+                    write_block32(&mut recon, bx, by, &px);
+                    for dy in 0..4 {
+                        for dx in 0..4 {
+                            let i = (by + dy) * bw + bx + dx;
+                            modes[i] = mode as u8;
+                            dcs[i] = dc8;
+                            covered[i] = true;
+                            units[i] = 2;
+                        }
+                    }
+                    continue;
+                }
+            }
             if big && bx % 2 == 0 && by % 2 == 0 && bx + 1 < bw && by + 1 < bh {
-                let bctx = big_ctx(&bigmap, bw, bx, by);
+                let bctx = big_ctx(&units, bw, bx, by);
                 if dec.bit(&mut cx.big[bctx], 0) == 1 {
                     let mode = if adaptive {
                         code_mode(&mut dec, &mut cx.mode[mode_ctx(left, above)], nb, 0).min(n - 1)
@@ -922,8 +1804,8 @@ pub fn decode_plane(
                     };
                     let mut q = [0i32; 256];
                     code_block16(&mut dec, &mut cx, mode, &mut q);
-                    let pred = dc_pred(&dcs, bw, bx, by);
-                    let (rec, dc8) = dequantize16(&q, &t.step[mode], pred);
+                    let pred = dc_pred(&dcs, bw, bx, by, med);
+                    let (rec, dc8) = dequantize16(&q, &t.step[mode], pred, dc_factor(2, dcfine));
                     let px = d16.inverse(&rec);
                     write_block16(&mut recon, bx, by, &px);
                     for &(dx, dy) in QUAD.iter() {
@@ -931,7 +1813,7 @@ pub fn decode_plane(
                         modes[i] = mode as u8;
                         dcs[i] = dc8;
                         covered[i] = true;
-                        bigmap[i] = true;
+                        units[i] = 1;
                     }
                     continue;
                 }
@@ -944,7 +1826,7 @@ pub fn decode_plane(
             };
             let mut q = [0i32; 64];
             code_block(&mut dec, &mut cx, mode, &mut q);
-            let pred = dc_pred(&dcs, bw, bx, by);
+            let pred = dc_pred(&dcs, bw, bx, by, med);
             let rec = dequantize(&q, &t.step[mode], pred);
             modes[idx] = mode as u8;
             dcs[idx] = rec[0];
@@ -952,7 +1834,7 @@ pub fn decode_plane(
             write_block(&mut recon, bx, by, &px);
         }
     }
-    (recon, modes, bigmap)
+    (recon, modes, units)
 }
 
 // ---------------------------------------------------------------- image level
@@ -968,6 +1850,10 @@ pub struct Encoded {
     pub mse_cr: f64,
     /// chosen mode per luma block (raster, (w+7)/8 per row)
     pub luma_modes: Vec<u8>,
+    /// block size class per luma 8x8 block (0 = 8x8, 1 = 16x16, 2 = 32x32)
+    pub luma_units: Vec<u8>,
+    /// estimated bits of all strength choices and all block-size flags (all planes)
+    pub signal_bits: [f64; 2],
 }
 
 impl Encoded {
@@ -1003,42 +1889,108 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
     };
     let mut outs = outs;
 
-    // deblocking: one level for luma, one shared by both chroma planes
+    // Gradient restoration first (AIQ5), so the filter levels below are chosen on the
+    // image the decoder will really filter.
+    // The feature bit is only set when restoration changed something: otherwise the file stays
+    // AIQ4 (exactly equivalent, and older readers open it).
+    let grad_used = prm.grad && {
+        use rayon::prelude::*;
+        outs.par_iter_mut()
+            .enumerate()
+            .map(|(i, o)| {
+                let kind = if i == 0 { PlaneKind::Luma } else { PlaneKind::Chroma };
+                let t = tables(prm.set, kind, prm.q, 0.0);
+                restore_gradients(&mut o.recon, &o.units, &o.modes, &t, prm.dcfine)
+            })
+            .collect::<Vec<bool>>()
+            .into_iter()
+            .any(|c| c)
+    };
+
+    // Filters: with EPF (AIQ4) the edge-preserving filter runs first (it removes the grain
+    // patterns, so the block edges become smooth enough for deblocking), then deblocking with
+    // long ramps between big blocks; without EPF deblocking alone, exactly as in AIQ3.
+    // One level for luma and one shared by both chroma planes for each filter.
     let (mut ly, mut lc) = (0u8, 0u8);
-    if prm.deblock {
-        let dims = |o: &PlaneOut| (o.recon.w / 8, o.recon.h / 8);
-        let steps: Vec<Vec<f32>> = outs
-            .iter()
+    let (mut ey, mut ec) = (0u8, 0u8);
+    let dims = |o: &PlaneOut| (o.recon.w / 8, o.recon.h / 8);
+    // The filter levels are chosen against this reference: the original, or (with
+    // AIQ_FILTER_REF_BLUR = r) a blurred copy, so that grain in the photo does not make the
+    // smoothing look like an error (encoder only).
+    let fr = filter_ref_blur();
+    let ref_owned = (fr > 0 && (prm.deblock || prm.epf)).then(|| [blur_plane(&ycc.y, fr), blur_plane(&ycc.cb, fr), blur_plane(&ycc.cr, fr)]);
+    let (ry, rcb, rcr) = match &ref_owned {
+        Some(r) => (&r[0], &r[1], &r[2]),
+        None => (&ycc.y, &ycc.cb, &ycc.cr),
+    };
+    let steps: Vec<Vec<f32>> = if prm.deblock || prm.epf {
+        outs.iter()
             .enumerate()
             .map(|(i, o)| block_steps(prm.set, if i == 0 { PlaneKind::Luma } else { PlaneKind::Chroma }, prm.q, &o.modes))
-            .collect();
-        let (yb, cb) = (dims(&outs[0]), dims(&outs[1]));
-        ly = crate::deblock::choose_level(&[(&ycc.y, &outs[0].recon, yb.0, yb.1, &steps[0][..], &outs[0].bigmap[..])]);
-        lc = crate::deblock::choose_level(&[
-            (&ycc.cb, &outs[1].recon, cb.0, cb.1, &steps[1][..], &outs[1].bigmap[..]),
-            (&ycc.cr, &outs[2].recon, cb.0, cb.1, &steps[2][..], &outs[2].bigmap[..]),
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if prm.epf {
+        ey = crate::deblock::epf_choose(&[(ry, &outs[0].recon, dims(&outs[0]).0, &steps[0][..])]);
+        ec = crate::deblock::epf_choose(&[
+            (rcb, &outs[1].recon, dims(&outs[1]).0, &steps[1][..]),
+            (rcr, &outs[2].recon, dims(&outs[2]).0, &steps[2][..]),
         ]);
+        for (i, o) in outs.iter_mut().enumerate() {
+            let (bw, _) = dims(o);
+            let (w, h) = (o.recon.w, o.recon.h);
+            crate::deblock::epf(&mut o.recon.d, w, h, bw, &steps[i], if i == 0 { ey } else { ec });
+        }
+    }
+    let long = ey > 0 || ec > 0;
+    if prm.deblock {
+        let (yb, cb) = (dims(&outs[0]), dims(&outs[1]));
+        ly = crate::deblock::choose_level_ext(&[(ry, &outs[0].recon, yb.0, yb.1, &steps[0][..], &outs[0].units[..])], long);
+        lc = crate::deblock::choose_level_ext(
+            &[
+                (rcb, &outs[1].recon, cb.0, cb.1, &steps[1][..], &outs[1].units[..]),
+                (rcr, &outs[2].recon, cb.0, cb.1, &steps[2][..], &outs[2].units[..]),
+            ],
+            long,
+        );
         for (i, o) in outs.iter_mut().enumerate() {
             let (bw, bh) = dims(o);
             let w = o.recon.w;
-            crate::deblock::filter(&mut o.recon.d, w, bw, bh, &steps[i], if i == 0 { ly } else { lc }, &o.bigmap, 0);
+            crate::deblock::filter_ext(&mut o.recon.d, w, bw, bh, &steps[i], if i == 0 { ly } else { lc }, &o.units, 0, long);
         }
     }
 
     let mut bytes = Vec::with_capacity(16 + outs.iter().map(|o| o.bytes.len() + 4).sum::<usize>());
-    // AIQ3 when a new tool is used (filter levels and/or big blocks); otherwise exactly AIQ2
-    let v3 = ly > 0 || lc > 0 || prm.big;
-    bytes.extend_from_slice(if v3 { MAGIC3 } else { MAGIC });
+    // AIQ4 when 32x32 blocks, MED DC prediction or the edge-preserving filter are used, AIQ3
+    // for filter levels and/or 16x16 blocks only, otherwise exactly AIQ2 (older readers
+    // refuse what they can't read)
+    let epf_on = ey > 0 || ec > 0;
+    // AIQ5 = AIQ4 + a feature byte (gradient restoration); without it the file is exactly as before
+    let v5 = grad_used || prm.dcfine;
+    let v4 = v5 || prm.big32 || prm.dcmed || epf_on;
+    let v3 = v4 || ly > 0 || lc > 0 || prm.big;
+    bytes.extend_from_slice(if v5 { MAGIC5 } else if v4 { MAGIC4 } else if v3 { MAGIC3 } else { MAGIC });
     bytes.extend_from_slice(&(w as u32).to_le_bytes());
     bytes.extend_from_slice(&(h as u32).to_le_bytes());
     bytes.push(prm.q);
     let flags = match prm.strategy {
         Strategy::Fixed(m) => ((*m).min(prm.set.n() - 1) as u8) << 1,
         _ => 1,
-    } | if prm.big { 16 } else { 0 };
+    } | if prm.big || prm.big32 { 16 } else { 0 }
+        | if prm.big32 { 32 } else { 0 }
+        | if prm.dcmed { 64 } else { 0 }
+        | if epf_on { 128 } else { 0 };
     bytes.push(flags);
     if v3 {
         bytes.push(ly << 4 | lc);
+    }
+    if epf_on {
+        bytes.push(ey << 4 | ec); // AIQ4 flags bit 7: EPF levels
+    }
+    if v5 {
+        // AIQ5 feature byte: bit 0 = gradient restoration, bit 1 = fine DC for big blocks
+        bytes.push(grad_used as u8 | (prm.dcfine as u8) << 1);
     }
     prm.set.write(&mut bytes);
     for o in &outs {
@@ -1053,21 +2005,30 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
     let mut samples = Vec::new();
     let mut planes = Vec::new();
     let mut luma_modes = Vec::new();
+    let mut luma_units = Vec::new();
+    let mut signal_bits = [0f64; 2];
     for (i, o) in outs.into_iter().enumerate() {
         mode_hist[i] = o.mode_hist;
         samples.extend(o.samples);
         planes.push(o.recon);
         if i == 0 {
             luma_modes = o.modes;
+            luma_units = o.units;
         }
+        signal_bits[0] += o.mode_bits;
+        signal_bits[1] += o.flag_bits;
     }
     let planes: [Plane; 3] = planes.try_into().ok().unwrap();
-    Encoded { bytes, w, h, planes, mode_hist, samples, mse_y, mse_cb, mse_cr, luma_modes }
+    Encoded { bytes, w, h, planes, mode_hist, samples, mse_y, mse_cb, mse_cr, luma_modes, luma_units, signal_bits }
 }
 
 pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
-    // AIQ2, or AIQ3 = AIQ2 + one byte of deblocking levels (luma << 4 | chroma) after flags
-    let v3 = bytes.len() >= 4 && &bytes[0..4] == MAGIC3;
+    // AIQ2, or AIQ3 = AIQ2 + one byte of deblocking levels (luma << 4 | chroma) after flags,
+    // or AIQ4 = AIQ3 layout with flags bit 5 (32x32 blocks) and bit 6 (MED DC prediction)
+    // AIQ5 = AIQ4 + one feature byte after the EPF byte
+    let v5 = bytes.len() >= 4 && &bytes[0..4] == MAGIC5;
+    let v4 = v5 || (bytes.len() >= 4 && &bytes[0..4] == MAGIC4);
+    let v3 = v4 || (bytes.len() >= 4 && &bytes[0..4] == MAGIC3);
     if bytes.len() < 15 || !(v3 || &bytes[0..4] == MAGIC) {
         return Err("not an AIQ file".into());
     }
@@ -1080,9 +2041,31 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
     let flags = bytes[13];
     let adaptive = flags & 1 == 1;
     let fixed = ((flags >> 1) & 7) as usize;
-    let (levels, hdr) = if v3 { ([bytes[14] >> 4, bytes[14] & 15], 15) } else { ([0, 0], 14) };
+    let (levels, mut hdr) = if v3 { ([bytes[14] >> 4, bytes[14] & 15], 15) } else { ([0, 0], 14) };
     // flags bit 4 (AIQ3 only): 16x16 big blocks are allowed
     let big = v3 && flags & 16 != 0;
+    let (big32, med) = (v4 && flags & 32 != 0, v4 && flags & 64 != 0);
+    // flags bit 7 (AIQ4 only): edge-preserving filter, one more byte of levels
+    let epf_levels = if v4 && flags & 128 != 0 {
+        let b = *bytes.get(hdr).ok_or("truncated header")?;
+        hdr += 1;
+        [b >> 4, b & 15]
+    } else {
+        [0, 0]
+    };
+    let features = if v5 {
+        let b = *bytes.get(hdr).ok_or("truncated header")?;
+        hdr += 1;
+        b
+    } else {
+        0
+    };
+    // refuse features this decoder does not know (a newer encoder's step would be missing)
+    if features & !3 != 0 {
+        return Err(format!("unsupported AIQ5 feature bits {:#04x} (made by a newer AIQ)", features & !3));
+    }
+    let grad = features & 1 != 0;
+    let dcfine = features & 2 != 0;
     let (set, used) = TableSet::read(&bytes[hdr..])?;
     let mut pos = hdr + used;
     let mut streams = Vec::new();
@@ -1104,15 +2087,111 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
     let planes: Vec<Plane> = (0..3usize)
         .into_par_iter()
         .map(|i| {
-            let (mut p, modes, bigmap) = decode_plane(streams[i], dims[i].0, dims[i].1, dims[i].2, q, &set, adaptive, fixed, big);
+            let (mut p, modes, units) = decode_plane(streams[i], dims[i].0, dims[i].1, dims[i].2, q, &set, adaptive, fixed, big, big32, med, dcfine);
+            if grad {
+                let t = tables(&set, dims[i].2, q, 0.0);
+                restore_gradients(&mut p, &units, &modes, &t, dcfine);
+            }
             let level = levels[(i > 0) as usize];
-            if level > 0 {
+            let elevel = epf_levels[(i > 0) as usize];
+            if level > 0 || elevel > 0 {
                 let steps = block_steps(&set, dims[i].2, q, &modes);
-                let (bw, bh, pw) = (p.w / 8, p.h / 8, p.w);
-                crate::deblock::filter(&mut p.d, pw, bw, bh, &steps, level, &bigmap, 0);
+                let (bw, bh, pw, ph) = (p.w / 8, p.h / 8, p.w, p.h);
+                // same order as the encoder: EPF first, then deblocking (long ramps with EPF)
+                let long = epf_levels[0] > 0 || epf_levels[1] > 0;
+                crate::deblock::epf(&mut p.d, pw, ph, bw, &steps, elevel);
+                if level > 0 {
+                    crate::deblock::filter_ext(&mut p.d, pw, bw, bh, &steps, level, &units, 0, long);
+                }
             }
             p
         })
         .collect();
     Ok(color::ycc_to_rgb(&planes[0], &planes[1], &planes[2], w, h))
+}
+
+#[cfg(test)]
+mod tests_grad {
+    use super::*;
+
+    /// A synthetic photo: a gentle two-way sky gradient, a hard-edged "mountain" and some
+    /// deterministic grain, so that restoration, its edge test and its texture gate all act.
+    fn photo(w: u32, h: u32) -> RgbImage {
+        RgbImage::from_fn(w, h, |x, y| {
+            let (fx, fy) = (x as f32 / w.max(1) as f32, y as f32 / h.max(1) as f32);
+            let grain = (((x * 7919 + y * 104729) % 23) as f32 - 11.0) * 0.6;
+            let ridge = fy > 0.6 + 0.2 * (fx * 9.0).sin();
+            let base = if ridge { [70.0, 60.0 + 30.0 * fx, 50.0] } else { [150.0 + 40.0 * fy, 175.0 + 30.0 * fy, 230.0 - 20.0 * fx] };
+            let px = |v: f32| (v + if ridge { grain * 4.0 } else { grain * 0.3 }).clamp(0.0, 255.0) as u8;
+            image::Rgb([px(base[0]), px(base[1]), px(base[2])])
+        })
+    }
+
+    fn enc(img: &RgbImage, q: u8, grad: bool) -> Encoded {
+        let set = TableSet::parse("flat:0.5,flat:0.7,flat:0.9,flat:1.2,flat:1.6,flat:2.1,flat:2.8,flat:3.7").unwrap();
+        let strat = Strategy::Fixed(7);
+        encode_image(
+            img,
+            &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad, dcfine: false },
+        )
+    }
+
+    /// With gradient restoration the file must decode to exactly the encoder's reconstruction,
+    /// for odd sizes, a single pixel and photos smaller or larger than one 32x32 block.
+    #[test]
+    fn gradient_restoration_round_trips_bit_exactly() {
+        for &(w, h) in &[(1, 1), (7, 9), (17, 33), (65, 31), (100, 75), (300, 200)] {
+            for &q in &[10u8, 30, 60, 95] {
+                let img = photo(w, h);
+                let e = enc(&img, q, true);
+                let dec = decode_image(&e.bytes).unwrap_or_else(|err| panic!("{w}x{h} q{q}: {err}"));
+                assert_eq!(dec.as_raw(), e.to_rgb().as_raw(), "{w}x{h} q{q}: decode differs from the encoder");
+            }
+        }
+    }
+
+    /// Without the option the file is never AIQ5; with it, AIQ5 only when something changed,
+    /// and a smooth gradient at low quality does change.
+    #[test]
+    fn aiq5_only_when_restoration_is_used() {
+        let img = photo(300, 200);
+        assert_ne!(&enc(&img, 30, false).bytes[0..4], MAGIC5);
+        assert_eq!(&enc(&img, 30, true).bytes[0..4], MAGIC5);
+        // a flat grey photo has nothing to restore: the file stays AIQ4
+        let flat = RgbImage::from_pixel(64, 64, image::Rgb([128, 128, 128]));
+        assert_eq!(&enc(&flat, 30, true).bytes[0..4], MAGIC4);
+    }
+
+    /// "Fine DC" (feature bit 1) with and without restoration decodes bit-exactly too.
+    #[test]
+    fn fine_dc_round_trips_bit_exactly() {
+        let set = TableSet::parse("flat:0.5,flat:0.7,flat:0.9,flat:1.2,flat:1.6,flat:2.1,flat:2.8,flat:3.7").unwrap();
+        let strat = Strategy::Fixed(7);
+        for &(w, h) in &[(17, 33), (100, 75), (300, 200)] {
+            for &grad in &[false, true] {
+                for &q in &[10u8, 50, 90] {
+                    let img = photo(w, h);
+                    let e = encode_image(
+                        &img,
+                        &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad, dcfine: true },
+                    );
+                    assert_eq!(&e.bytes[0..4], MAGIC5);
+                    let dec = decode_image(&e.bytes).unwrap();
+                    assert_eq!(dec.as_raw(), e.to_rgb().as_raw(), "{w}x{h} q{q} grad {grad}");
+                }
+            }
+        }
+    }
+
+    /// Unknown AIQ5 feature bits are refused instead of being silently ignored.
+    #[test]
+    fn unknown_aiq5_feature_bits_are_refused() {
+        let mut b = enc(&photo(300, 200), 30, true).bytes;
+        assert_eq!(&b[0..4], MAGIC5);
+        // feature byte: after magic, w, h, q, flags, levels and (flags bit 7) the EPF byte
+        let at = 15 + (b[13] & 128 != 0) as usize;
+        assert_eq!(b[at], 1);
+        b[at] |= 4;
+        assert!(decode_image(&b).is_err());
+    }
 }

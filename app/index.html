@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AIQ · Compress a photo and compare with JPEG</title>
 <style>
-  :root { color-scheme: light; --page:#e9ecf1; --surface:#f7f8fa; --line:#d5dae2; --ink:#0b0b0b; --ink-2:#4a4f5a; --muted:#5e636e; --acc:#2a78d6; --good:#006300; --bad:#b3261e; }
-  :root[data-theme="dark"] { color-scheme: dark; --page:#1d2330; --surface:#262d3b; --line:#3a4356; --ink:#f0efec; --ink-2:#c3c6cf; --muted:#8e95a3; --acc:#3987e5; --good:#0ca30c; --bad:#e66767; }
+  :root { color-scheme: light; --page:#e9ecf1; --surface:#f7f8fa; --line:#d5dae2; --ink:#0b0b0b; --ink-2:#4a4f5a; --muted:#5e636e; --acc:#2a78d6; --acc-fill:#2368c4; --good:#006300; --bad:#b3261e; }
+  :root[data-theme="dark"] { color-scheme: dark; --page:#1d2330; --surface:#262d3b; --line:#3a4356; --ink:#f0efec; --ink-2:#c3c6cf; --muted:#99a0ad; --acc:#3987e5; --acc-fill:#2f72c9; --good:#22b422; --bad:#e66767; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--page); color:var(--ink); font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; }
   .wrap { max-width:1180px; margin:0 auto; padding:0 24px; }
@@ -18,7 +18,7 @@
   .sub { color:var(--ink-2); margin:0 0 18px; }
   button, select { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; }
   button:hover { border-color:var(--acc); }
-  button[aria-pressed="true"] { background:var(--acc); border-color:var(--acc); color:#fff; }
+  button[aria-pressed="true"] { background:var(--acc-fill); border-color:var(--acc-fill); color:#fff; } /* --acc-fill: white text reaches 4.5:1 on it, as on the site */
   #lang { font-weight:650; min-width:44px; }
   a.btn { display:inline-block; text-decoration:none; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:7px 12px; }
   a.btn:hover { border-color:var(--acc); }
@@ -63,7 +63,7 @@
   .presets { display:flex; gap:8px; flex-wrap:wrap; }
   .presets button { line-height:1.25; padding:6px 12px; text-align:left; }
   .presets button small { color:var(--muted); }
-  .presets button[aria-pressed="true"] small { color:#fffc; }
+  .presets button[aria-pressed="true"] small { color:#fff; }
   input[type=range] { width:100%; accent-color:var(--acc); height:28px; cursor:pointer; }
   .scale { display:flex; justify-content:space-between; gap:10px; font-size:12px; color:var(--muted); }
   .scale #qdesc { color:var(--ink-2); font-weight:600; }
@@ -75,19 +75,40 @@
   .sthumbs button { padding:0; width:84px; height:56px; border-radius:8px; overflow:hidden; }
   .sthumbs button img { width:100%; height:100%; object-fit:cover; display:block; }
   .sthumbs button[aria-pressed="true"] { box-shadow:0 0 0 2px var(--acc); }
+  .info { position:relative; display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; color:var(--muted); cursor:help; vertical-align:middle; }
+  .info:hover, .info:focus-visible { color:var(--ink); outline:none; }
+  .info:focus-visible { box-shadow:0 0 0 2px var(--acc); }
+  .info .tipx { position:absolute; top:calc(100% + 8px); left:calc(50% + var(--dx, 0px)); transform:translateX(-50%); width:max-content; max-width:min(320px, 80vw); background:var(--surface); color:var(--ink-2); border:1px solid var(--line); border-radius:8px; padding:8px 11px; font-size:13px; line-height:1.45; font-weight:400; box-shadow:0 8px 24px -6px #0005; opacity:0; visibility:hidden; transition:opacity .12s ease; z-index:30; text-align:left; white-space:normal; }
+  .info.r .tipx { left:auto; right:calc(-6px - var(--dx, 0px)); transform:none; }
+  .info:hover .tipx, .info:focus .tipx { opacity:1; visibility:visible; }
+  .ic { display:inline-grid; place-items:center; }
+  .ic svg { display:block; }
+  .viewer .knob svg { display:block; }
+  .tsum { display:inline-flex; align-items:center; gap:4px; }
   @media (max-width:820px) { .stats { grid-template-columns:1fr; } }
+  /* phone: the brand and the two switches stay on the first row, the page links get their own row */
+  header a.btn { white-space:nowrap; }
+  #hist { overflow-x:auto; }
+  @media (max-width:640px) {
+    #hist th, #hist td { white-space:nowrap; }
+    header .wrap { flex-wrap:wrap; height:auto; padding-top:9px; padding-bottom:9px; row-gap:8px; }
+    header .wrap::after { content:""; order:4; flex-basis:100%; height:0; }
+    header a.btn { order:5; font-size:14px; padding:6px 10px; }
+  }
 </style>
 </head>
 <body>
 <header><div class="wrap">
-  <b>AIQ</b><span class="note" data-i18n="brand_sub">AI-guided image compression · local app</span>
-  <a class="btn" href="/results/" data-i18n="results_link" data-i18n-title="results_title" title="Charts, JPEG comparison by quality level, final test, model card">Results and tables →</a>
+  <b data-i18n-title="brand_sub" title="AI-guided image compression · local app" style="margin-right:auto">AIQ</b>
+  <a class="btn" href="/results/" data-i18n="results_link" data-i18n-title="results_title" title="Charts, JPEG comparison by quality level, final test, model card">Results →</a>
+  <a class="btn" href="/results/idea.html" data-i18n="idea_link" data-i18n-title="idea_title" title="How the system works, earlier work, what is different, AIQ against JPEG and JPEG XL">Idea · JPEG XL →</a>
+  <a class="btn" href="/results/learn.html" data-i18n="learn_link" data-i18n-title="learn_title" title="The five jobs of a codec, where AI fits in, and what to watch and read, in order">Learn →</a>
   <button id="lang" title="Türkçe / English">TR</button>
-  <button id="theme" title="Theme">◐</button>
+  <button id="theme" class="ic" title="Theme" aria-label="Light / dark theme"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.25" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor"/></svg></button>
 </div></header>
 <main class="wrap">
   <h1 data-i18n="h1">Compress your photo, compare with JPEG</h1>
-  <p class="sub" data-i18n="sub">Drop a photo: it is compressed as <b>JPEG</b> and as <b>AIQ (AI)</b> at the quality you choose, and the two are compared side by side. One general AI model runs at every quality level. Everything happens on this computer; the photo is never uploaded anywhere.</p>
+  <p class="sub"><span data-i18n="sub">Drop a photo: it is compressed as <b>JPEG</b> and as <b>AIQ (AI)</b> and the two are compared side by side.</span> <span class="info" tabindex="0" aria-label="More"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.25" fill="currentColor"/></svg><span class="tipx" data-i18n="sub_more">At the quality you choose. One general AI model runs at every quality level. Everything happens on this computer; the photo is never uploaded anywhere.</span></span></p>
 
   <section class="card">
     <div class="drop" id="drop"><b data-i18n="drop_b">Drop a photo here</b><br><span class="note" data-i18n="drop_s">or click to choose · PNG / JPG · drop a <b>.aiq</b> file to open it</span></div>
@@ -110,9 +131,11 @@
       <div class="scale"><span data-i18n="scale_lo">10% · small file, visible artefacts</span><span id="qdesc"></span><span data-i18n="scale_hi">100% · largest file</span></div>
     </div>
     <div class="row">
-      <div class="seg" id="mode"><button aria-pressed="true" data-m="same_quality" data-i18n="m_q" data-i18n-title="m_q_t" title="AIQ reaches the JPEG's quality with the smallest file">Same quality, smallest file</button><button data-m="same_size" data-i18n="m_s" data-i18n-title="m_s_t" title="AIQ gives the best quality at the JPEG's file size">Same size, best quality</button></div>
+      <div class="seg" id="mode"><button aria-pressed="true" data-m="same_quality" data-i18n="m_q" data-i18n-title="m_q_t" title="AIQ reaches the JPEG's quality with the smallest file. Large photos: the setting is found on small sample tiles, then the photo is compressed once (once more if the sample was a little off)">Same quality, smallest file</button><button data-m="same_size" data-i18n="m_s" data-i18n-title="m_s_t" title="AIQ gives the best quality that still fits in the JPEG's file size. Large photos: found on small sample tiles, then the photo is compressed once (once more if it would not fit)">Same size, best quality</button><button data-m="fast" data-i18n="m_f" data-i18n-title="m_f_t" title="Like same quality, but stops as soon as the sample tiles bracket the target and never compresses twice: a little faster; the quality can end up slightly below the JPEG's (the card shows the difference)">Fast (about the same quality)</button></div>
+      <span id="qmbox" style="display:inline-flex;align-items:center;gap:8px"><span class="note" data-i18n="qm_lbl">Equal by:</span><span class="seg" id="qmetric"><button aria-pressed="true" data-k="ssim" data-i18n-title="qm_ssim_t" title="SSIM: structural similarity, closer to how the eye judges quality">SSIM</button><button data-k="psnr" data-i18n-title="qm_psnr_t" title="PSNR: plain pixel error, every pixel difference counts the same">PSNR</button></span></span>
       <span id="refbox" style="display:none;align-items:center;gap:8px"><span class="note" data-i18n="cmp_with">Compare with:</span><span class="seg" id="refsel"></span></span>
-      <span class="note" data-i18n="auto_note">While a photo is loaded, changing the quality or the mode re-runs it immediately.</span>
+      <button class="btn" id="go" disabled style="margin-left:auto;background:var(--acc-fill);color:#fff;border-color:var(--acc-fill);font-weight:650;padding:9px 22px;font-size:15px">Create</button>
+      <span class="note" id="goNote"></span>
     </div>
     <div class="busy" id="busy"><div class="spin"></div><span id="busyText"></span></div>
     <div class="err" id="err"></div>
@@ -124,12 +147,18 @@
       <div class="row" style="margin:0 0 12px">
         <div class="seg" id="view"><button aria-pressed="true" data-v="jpeg">JPEG ↔ AI</button><button data-v="orig" data-i18n="v_orig">Original ↔ AI</button><button data-v="map" data-i18n="v_map">The AI's decisions</button></div>
         <div class="seg" id="zoom"><button aria-pressed="true" data-z="1">1×</button><button data-z="2">2×</button><button data-z="4">4×</button></div>
-        <span class="note" data-i18n="drag_note">Drag the divider · 2× splits the photo into 2 parts, 4× into 4: pick one to look at it up close</span>
+        <span class="info" tabindex="0" aria-label="How to use the viewer"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.25" fill="currentColor"/></svg><span class="tipx" data-i18n="drag_note">Drag the divider · 2× / 4× pick a part · − / + or the mouse wheel zoom further; when zoomed, drag the photo to move around</span></span>
+        <div class="seg" id="mag" style="margin-left:auto;align-items:center">
+          <button data-m="out" data-i18n-title="mag_out" title="Zoom out">−</button>
+          <span id="magval" style="min-width:52px;text-align:center;font-size:14px;font-variant-numeric:tabular-nums">1×</span>
+          <button data-m="in" data-i18n-title="mag_in" title="Zoom in">+</button>
+          <button data-m="reset" class="ic" data-i18n-title="mag_reset" title="Back to the whole view" aria-label="Back to the whole view"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v4h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
       </div>
       <div class="viewer" id="viewer">
         <div class="layer"><img id="imgA" alt=""></div>
         <div class="layer" id="topLayer"><img id="imgB" alt=""></div>
-        <div class="bar" id="vbar"></div><div class="knob" id="vknob">⇔</div>
+        <div class="bar" id="vbar"></div><div class="knob" id="vknob"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
         <span class="tag" id="tagA" style="left:10px"></span><span class="tag" id="tagB" style="right:10px"></span>
         <div class="grid" id="grid"></div>
       </div>
@@ -155,19 +184,25 @@
 (() => {
   const $ = s => document.querySelector(s);
 
-  // ------------------------------------------------------------ language (English default, Turkish optional)
+  // ------------------------------------------------------------ language (browser language first, then the remembered choice)
   const TR = {
     brand_sub: 'yapay zekâ destekli görüntü sıkıştırma · yerel uygulama',
-    results_link: 'Sonuçlar ve tablolar →', results_title: 'Grafikler, kalite seviyesine göre JPEG karşılaştırması, son test, model kartı',
+    results_link: 'Sonuçlar →', results_title: 'Grafikler, kalite seviyesine göre JPEG karşılaştırması, son test, model kartı',
+    idea_link: 'Fikir · JPEG XL →', idea_title: 'Sistem nasıl çalışıyor, önceki çalışmalar, farklarımız, AIQ ile JPEG ve JPEG XL',
+    learn_link: 'Öğren →', learn_title: 'Bir kodeğin beş işi, yapay zekânın yeri ve sırayla bakılacak kaynaklar',
     h1: 'Fotoğrafını sıkıştır, JPEG ile karşılaştır',
-    sub: 'Bir fotoğraf bırak: aynı fotoğraf seçtiğin kalitede <b>JPEG</b> ve <b>AIQ (AI)</b> olarak sıkıştırılır, ikisi yan yana karşılaştırılır. Her kalite seviyesinde aynı, tek bir genel yapay zekâ modeli çalışır. Her şey bu bilgisayarda olur, fotoğraf hiçbir yere gönderilmez.',
+    sub: 'Bir fotoğraf bırak: <b>JPEG</b> ve <b>AIQ (AI)</b> olarak sıkıştırılır, ikisi yan yana karşılaştırılır.',
+    sub_more: 'Seçtiğin kalitede. Her kalite seviyesinde aynı, tek bir genel yapay zekâ modeli çalışır. Her şey bu bilgisayarda olur, fotoğraf hiçbir yere gönderilmez.',
     drop_b: 'Fotoğrafı buraya sürükle', drop_s: 'ya da tıklayıp seç · PNG / JPG · <b>.aiq</b> dosyası bırakırsan açar',
     quality: 'Kalite', p_web: 'Web', p_phone: 'Telefon fotoğrafı', p_high: 'Yüksek', p_nl: 'Neredeyse kayıpsız',
     scale_lo: '%10 · küçük dosya, görünür bozulma', scale_hi: '%100 · en büyük dosya',
-    m_q: 'Aynı kalite, en küçük dosya', m_q_t: 'AI, JPEG ile aynı kaliteye en küçük dosyayla ulaşır',
-    m_s: 'Aynı boyut, en iyi kalite', m_s_t: 'AI, JPEG ile aynı dosya boyutunda en iyi kaliteyi verir',
+    m_q: 'Aynı kalite, en küçük dosya', m_q_t: 'AI, JPEG ile aynı kaliteye en küçük dosyayla ulaşır. Büyük fotoğraflarda ayar küçük örnek parçalarda bulunur, sonra fotoğraf bir kez sıkıştırılır (örnek biraz yanıldıysa bir kez daha)',
+    m_s: 'Aynı boyut, en iyi kalite', m_s_t: 'AI, JPEG dosyasının boyutuna sığan en iyi kaliteyi verir. Büyük fotoğraflarda ayar küçük örnek parçalarda bulunur, sonra fotoğraf bir kez sıkıştırılır (sığmazsa bir kez daha)',
+    m_f: 'Hızlı (yaklaşık aynı kalite)', m_f_t: 'Aynı kalite gibi, ama örnek parçalar hedefi iki yandan çevreler çevrelemez durur ve fotoğrafı asla iki kez sıkıştırmaz: biraz daha hızlı; kalite JPEG\'in biraz altında kalabilir (kart farkı gösterir)',
     auto_note: 'Fotoğraf yüklüyken kaliteyi ya da modu değiştirdiğin an yeniden üretilir.',
-    v_orig: 'Orijinal ↔ AI', v_map: 'AI\'nın kararları', drag_note: 'Ayırıcıyı sürükle · 2× fotoğrafı 2 parçaya, 4× 4 parçaya böler: yakından bakmak istediğin parçayı seç',
+    v_orig: 'Orijinal ↔ AI', v_map: 'AI\'nın kararları', drag_note: 'Ayırıcıyı sürükle · 2× / 4× bir parça seçer · − / + ya da fare tekerleği daha da yaklaştırır; yakınlaşınca fotoğrafı sürükleyerek gezin',
+    mag_out: 'Uzaklaştır', mag_in: 'Yakınlaştır', mag_reset: 'Tüm görünüme dön',
+    qm_lbl: 'Eşitle:', qm_ssim_t: 'SSIM: yapısal benzerlik, kaliteyi göze daha yakın ölçer', qm_psnr_t: 'PSNR: düz piksel hatası, her piksel farkı eşit sayılır',
     aiq_file: 'AIQ dosyası', hist_h: 'Bu oturumdaki sonuçlar',
     samples_t: 'Elinde fotoğraf yok mu? Bunlardan birini dene:',
     cmp_with: 'Karşılaştır:',
@@ -175,7 +210,7 @@
   const EN = {}, ENT = {};
   document.querySelectorAll('[data-i18n]').forEach(e => { if (!(e.dataset.i18n in EN)) EN[e.dataset.i18n] = e.innerHTML; });
   document.querySelectorAll('[data-i18n-title]').forEach(e => { ENT[e.dataset.i18nTitle] = e.title; });
-  let lang = localStorage.getItem('aiqLang') === 'tr' ? 'tr' : 'en';
+  let lang = (localStorage.getItem('aiqLang') || ((navigator.language || '').toLowerCase().startsWith('tr') ? 'tr' : 'en')) === 'tr' ? 'tr' : 'en';
   const L = (en, tr) => lang === 'tr' ? tr : en;
   const loc = () => lang === 'tr' ? 'tr-TR' : 'en-US';
   const num = (x, d = 0) => Number(x).toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -191,7 +226,22 @@
     $('#lang').title = lang === 'tr' ? 'Switch to English' : 'Türkçeye geç';
     $('#level').setAttribute('aria-label', L('Quality percent', 'Kalite yüzdesi'));
     setQ(level.value);
+    placeTips();
   }
+  // (i) hint boxes hang from their icon; nudge each one sideways so it never leaves the window
+  function placeTips() {
+    const W = document.documentElement.clientWidth;
+    document.querySelectorAll('.info .tipx').forEach(t => {
+      t.style.setProperty('--dx', '0px');
+      const b = t.getBoundingClientRect();
+      if (!b.width) return;
+      const dx = b.right > W - 8 ? W - 8 - b.right : b.left < 8 ? 8 - b.left : 0;
+      if (dx) t.style.setProperty('--dx', Math.round(dx) + 'px');
+    });
+  }
+  addEventListener('resize', placeTips);
+  document.addEventListener('pointerenter', e => { if (e.target.closest && e.target.closest('.info')) placeTips(); }, true);
+  document.addEventListener('focusin', e => { if (e.target.closest && e.target.closest('.info')) placeTips(); });
 
   const saved = localStorage.getItem('aiqTheme');
   if (saved) document.documentElement.dataset.theme = saved;
@@ -201,8 +251,12 @@
   let lastFile = null, res = null, view = 'jpeg', zoom = 1, split = 50, dragging = false;
   const history = [];
   const seg = (sel, attr, cb) => document.querySelectorAll(sel + ' button').forEach(b => b.onclick = () => { document.querySelectorAll(sel + ' button').forEach(x => x.setAttribute('aria-pressed', x === b)); cb(b.dataset[attr]); });
-  let mode = 'same_quality';
-  seg('#mode', 'm', m => { mode = m; run(); });
+  // the chosen mode is remembered (e.g. someone who prefers Fast does not wait every time)
+  let mode = ['same_quality', 'same_size', 'fast'].includes(localStorage.getItem('aiqMode')) ? localStorage.getItem('aiqMode') : 'same_quality';
+  seg('#mode', 'm', m => { mode = m; localStorage.setItem('aiqMode', m); $('#qmbox').style.display = m === 'same_size' ? 'none' : 'inline-flex'; updateGo(); });
+  // show the remembered mode
+  document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === mode));
+  $('#qmbox').style.display = mode === 'same_size' ? 'none' : 'inline-flex';
 
   // quality: slider + presets, shown as a percentage
   const level = $('#level');
@@ -213,18 +267,20 @@
     : q < 98 ? L('Near-lossless', 'Neredeyse kayıpsız')
     : L('Highest quality', 'En yüksek kalite');
   function setQ(q) {
-    level.value = q; $('#qval').textContent = pctS(q); $('#qdesc').textContent = describe(+q);
+    level.value = q; $('#qval').textContent = pctS(q);
+    const preset = [...document.querySelectorAll('#presets button')].some(b => +b.dataset.q === +q);
+    $('#qdesc').textContent = preset ? '' : describe(+q);
     document.querySelectorAll('#presets button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.q === +q));
   }
   // live: regenerate shortly after the slider stops moving (not on every pixel)
   let slideTimer = null;
-  level.oninput = () => { setQ(level.value); clearTimeout(slideTimer); slideTimer = setTimeout(run, 300); };
-  document.querySelectorAll('#presets button').forEach(b => b.onclick = () => { setQ(b.dataset.q); run(); });
+  level.oninput = () => { setQ(level.value); updateGo(); };
+  document.querySelectorAll('#presets button').forEach(b => b.onclick = () => { setQ(b.dataset.q); updateGo(); });
   seg('#view', 'v', v => { view = v; show(); });
   // zoom = split into parts: 2× -> left/right, 4× -> four quarters; the chosen part fills the viewer
   let part = null, picking = false;
-  seg('#zoom', 'z', z => { zoom = +z; part = null; picking = zoom > 1; layout(); });
-  $('#lang').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; localStorage.setItem('aiqLang', lang); applyStatic(); if (res) render(false); else layout(); };
+  seg('#zoom', 'z', z => { zoom = +z; part = null; picking = zoom > 1; mag = 1; layout(); });
+  $('#lang').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; localStorage.setItem('aiqLang', lang); applyStatic(); if (res) render(false); else layout(); updateGo(); };
   applyStatic();
 
   const drop = $('#drop'), file = $('#file');
@@ -256,11 +312,15 @@
     if (on) { const t0 = Date.now(); const upd = () => $('#busyText').textContent = `${text} ${((Date.now() - t0) / 1000).toFixed(0)} s`; upd(); timer = setInterval(upd, 500); }
   }
 
-  // A dropped photo is kept; any change of quality or mode re-runs it right away with the
-  // current setting (no cache). If a run is in progress, the latest setting runs next.
-  let running = false, again = false, fileSeq = 0;
+  // A chosen photo is kept; nothing is compressed until "Create" is pressed (each press runs
+  // the current setting, no cache). If a run is in progress, the latest setting runs next.
+  let running = false, again = false, fileSeq = 0, done = '';
   // reference codec to compare against; the server lists what this build offers (JPEG at least)
   let refc = 'jpeg';
+  // what "same quality" means: equal SSIM or equal PSNR (ignored in same-size mode)
+  let qmetric = 'ssim';
+  const qmKey = m => m === 'same_size' ? '-' : qmetric;
+  seg('#qmetric', 'k', k => { qmetric = k; updateGo(); });
   const key = () => `${$('#level').value}|${mode}|${refc}`;
   const rn = r => (r && r.ref && r.ref.name) || 'JPEG';
   fetch('/api/refs').then(r => r.ok ? r.json() : []).then(list => {
@@ -269,7 +329,7 @@
     $('#refsel').innerHTML = list.map(c => `<button data-r="${c.id}" aria-pressed="${c.id === refc}">${c.name}</button>`).join('');
     document.querySelectorAll('#refsel button').forEach(b => b.onclick = () => {
       document.querySelectorAll('#refsel button').forEach(x => x.setAttribute('aria-pressed', x === b));
-      refc = b.dataset.r; run();
+      refc = b.dataset.r; updateGo();
     });
   }).catch(() => {});
 
@@ -277,31 +337,48 @@
     if (f.name.toLowerCase().endsWith('.aiq')) return openAiq(f);
     if (!document.querySelector(`#sthumbs button[data-n="${CSS.escape(f.name)}"]`)) markSample(null);
     lastFile = f; fileSeq++;
-    run();
+    updateGo();
   }
+
+  // the Create button: enabled when there is a photo and its current setting has not been
+  // created yet; says so when the result on screen belongs to an older setting
+  function updateGo() {
+    const go = $('#go'), note = $('#goNote');
+    const cur = `${fileSeq}|${$('#level').value}|${mode}|${refc}|${qmKey(mode)}`;
+    const fresh = !!lastFile && cur !== done;
+    go.disabled = !lastFile || running || !fresh;
+    go.textContent = running ? L('Creating…', 'Oluşturuluyor…') : (res && fresh && done.split('|')[0] === String(fileSeq)) ? L('Create again', 'Yeniden oluştur') : L('Create', 'Oluştur');
+    note.textContent = !lastFile ? L('Choose a photo, pick the quality and mode, then press Create.', 'Bir fotoğraf seç, kaliteyi ve modu belirle, sonra Oluştur\'a bas.')
+      : running ? ''
+      : !res || done.split('|')[0] !== String(fileSeq) ? L(`${lastFile.name} is ready: press Create.`, `${lastFile.name} hazır: Oluştur'a bas.`)
+      : fresh ? L('Settings changed: the result below is for the previous setting.', 'Ayarlar değişti: aşağıdaki sonuç önceki ayara ait.')
+      : '';
+  }
+  $('#go').onclick = () => run();
+  updateGo();
 
   async function run() {
     if (!lastFile) return;
     if (running) { again = true; return; }       // run the latest setting when the current one ends
-    running = true;
-    const seq = fileSeq, f = lastFile, q = $('#level').value, m = mode, rc = refc;
-    const ms = m === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite');
+    running = true; updateGo();
+    const seq = fileSeq, f = lastFile, q = $('#level').value, m = mode, rc = refc, qm = qmKey(mode);
+    const ms = m === 'same_size' ? L('same size', 'aynı boyut') : m === 'fast' ? L(`fast, about the same quality (${qm.toUpperCase()})`, `hızlı, yaklaşık aynı kalite (${qm.toUpperCase()})`) : L(`same quality (${qm.toUpperCase()})`, `aynı kalite (${qm.toUpperCase()})`);
     const rname = (document.querySelector(`#refsel button[data-r="${rc}"]`) || {}).textContent || 'JPEG';
-    busy(true, L(`Compressing (quality ${pctS(q)}, ${ms}: ${rname} + AI search)… large photos can take 10–30 seconds ·`,
-                 `Sıkıştırılıyor (kalite ${pctS(q)}, ${ms}: ${rname} + AI arıyor)… büyük fotoğraflarda 10–30 saniye sürebilir ·`));
+    busy(true, L(`Compressing (quality ${pctS(q)}, ${ms}: ${rname} + AI search)… large photos take about 5–15 seconds ·`,
+                 `Sıkıştırılıyor (kalite ${pctS(q)}, ${ms}: ${rname} + AI arıyor)… büyük fotoğraflarda yaklaşık 5–15 saniye sürer ·`));
     try {
-      const r = await fetch(`/api/compress?q=${q}&mode=${m}&ref=${encodeURIComponent(rc)}`, { method: 'POST', body: f });
+      const r = await fetch(`/api/compress?q=${q}&mode=${m}&ref=${encodeURIComponent(rc)}${qm === 'psnr' ? '&metric=psnr' : ''}`, { method: 'POST', body: f });
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || r.statusText);
       if (seq === fileSeq) {
         const out = { ...j, name: f.name };
         history.unshift(out);
-        // show it only if the user still has this setting selected
-        if (key() === `${q}|${m}|${rc}`) { res = out; render(true); }
+        // show what was asked for with Create (the button says when the settings changed since)
+        res = out; render(true); done = `${seq}|${q}|${m}|${rc}|${qm}`;
       }
     } catch (e) { $('#err').textContent = L('Error: ', 'Hata: ') + e.message; }
     finally {
-      busy(false); running = false;
+      busy(false); running = false; updateGo();
       if (again) { again = false; run(); }
     }
   }
@@ -331,29 +408,39 @@
     const raw = j.w * j.h * 3;
     const share = b => 100 * b / raw;
     const sh = b => { const p = share(b); return pctS(p, p >= 10 ? 0 : 1); };
-    const ratioBar = (b, max) => `<div class="ratio"><div class="track"><div class="fill" style="width:${Math.max(1.5, 100 * b / max).toFixed(1)}%"></div></div><span>${L(`${sh(b)} of the raw size`, `ham boyutun ${sh(b)}'i`)} · 1:${num(raw / b)}</span></div>`;
+    const ratioBar = (b, max) => `<div class="ratio"><div class="track"><div class="fill" style="width:${Math.max(1.5, 100 * b / max).toFixed(1)}%"></div></div><span title="${L(`${sh(b)} of the raw (uncompressed) size`, `ham (sıkıştırılmamış) boyutun ${sh(b)}'i`)}">1:${num(raw / b)}</span></div>`;
     const maxB = Math.max(J.bytes, A.bytes, j.upload_bytes);
-    const modeTxt = j.mode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite');
+    const mtag = (j.metric || 'ssim').toUpperCase();
+    const modeTxt = j.mode === 'same_size' ? L('same size', 'aynı boyut') : j.mode === 'fast' ? L(`fast · ≈ same quality · ${mtag}`, `hızlı · ≈ aynı kalite · ${mtag}`) : L(`same quality · ${mtag}`, `aynı kalite · ${mtag}`);
     const ext = (j.name || '').split('.').pop().toUpperCase();
+    // time to compress the photo once (on this computer), shown next to the file size
+    const secs = ms => ms >= 1000 ? num(ms / 1000, ms >= 10000 ? 0 : 1) + L(' s', ' sn') : num(ms) + ' ms';
+    const tm = (ms, tip, approx) => `<span class="tm" title="${tip}" style="font-size:18px;color:var(--muted)">· ⏱ ${approx ? '≈ ' : ''}${secs(ms)}</span>`;
     $('#stats').innerHTML = `
       <div class="card stat"><div class="h">${L('Original', 'Orijinal')}${ext ? ' · ' + ext : ''}</div><div class="big">${KB(j.upload_bytes)}</div>
         <div class="d">${j.w}×${j.h} · ${num(j.mp, 1)} ${L('megapixels', 'megapiksel')} · ${L('uncompressed', 'sıkıştırılmamış')} ${KB(raw)}</div>${ratioBar(j.upload_bytes, maxB)}</div>
-      <div class="card stat"><div class="h">${rn(j)} · ${L('quality', 'kalite')} ${pctS(J.q)}</div><div class="big">${KB(J.bytes)}</div>
-        <div class="d">SSIM ${num(J.ssim, 4)} · PSNR ${num(J.psnr, 2)} dB · ${num(J.ms)} ms</div>${ratioBar(J.bytes, maxB)}</div>
+      <div class="card stat"><div class="h">${rn(j)} · ${L('quality', 'kalite')} ${pctS(J.q)}</div><div class="big">${KB(J.bytes)} ${tm(J.ms, L(`Time to compress the photo once with ${rn(j)}`, `Fotoğrafı ${rn(j)} ile bir kez sıkıştırma süresi`))}</div>
+        <div class="d">SSIM ${num(J.ssim, 4)} · PSNR ${num(J.psnr, 2)} dB</div>${ratioBar(J.bytes, maxB)}</div>
       <div class="card stat"><div class="h">AI (${modeTxt})</div>
-        <div class="big">${KB(A.bytes)} <span class="${saving > 0.5 ? 'win' : saving < -0.5 ? 'lose' : ''}" style="font-size:18px">${saving >= 0 ? '−' : '+'}${pctS(Math.abs(saving))}</span></div>
-        <div class="d">SSIM ${num(A.ssim, 4)} (${sign(dS, 4)}) · PSNR ${num(A.psnr, 2)} dB (${sign(dP, 2)}) · ${num(A.ms)} ms</div>${ratioBar(A.bytes, maxB)}
-        ${j.mode === 'same_size' && A.bytes < 0.95 * J.bytes ? `<div class="d" style="margin-top:6px">${L(`Note: even AIQ's highest quality setting is smaller than this ${rn(j)} file, so "same size" could not be reached.`, `Not: AIQ'nun en yüksek kalite ayarı bile bu ${rn(j)} dosyasından küçük, bu yüzden "aynı boyut"a ulaşılamadı.`)}</div>` : ''}</div>`;
+        <div class="big">${KB(A.bytes)} <span class="${saving > 0.5 ? 'win' : saving < -0.5 ? 'lose' : ''}" style="font-size:18px">${saving >= 0 ? '−' : '+'}${pctS(Math.abs(saving))}</span> ${tm(A.ms, j.ai.ms_alone ? L('Time to compress the photo once with AIQ at the chosen setting', 'Fotoğrafı seçilen ayarla AIQ ile bir kez sıkıştırma süresi') : L('Time to compress the photo once with AIQ at the chosen setting, measured during the search while other tries ran too (so at most this long)', 'Fotoğrafı seçilen ayarla AIQ ile bir kez sıkıştırma süresi; aramada diğer denemelerle aynı anda ölçüldü (yani en fazla bu kadar)'), !j.ai.ms_alone)}</div>
+        <div class="d">SSIM ${num(A.ssim, 4)} (${sign(dS, 4)}) · PSNR ${num(A.psnr, 2)} dB (${sign(dP, 2)})</div>${ratioBar(A.bytes, maxB)}
+        ${j.mode === 'same_size' && A.q >= 100 && A.bytes < 0.95 * J.bytes ? `<div class="d" style="margin-top:6px">${L(`Note: even AIQ's highest quality setting is smaller than this ${rn(j)} file, so "same size" could not be reached.`, `Not: AIQ'nun en yüksek kalite ayarı bile bu ${rn(j)} dosyasından küçük, bu yüzden "aynı boyut"a ulaşılamadı.`)}</div>` : ''}</div>`;
     $('#downloads').innerHTML = `
       <a class="btn" href="/r/${j.id}/ai.aiq?download">${L('Download the AIQ file', 'AIQ dosyasını indir')} (${KB(A.bytes)})</a>
       <a class="btn" href="/r/${j.id}/${j.ref ? j.ref.file : 'reference.jpg'}?download">${L(`Download the ${rn(j)}`, `${rn(j)} dosyasını indir`)} (${KB(J.bytes)})</a>
       <a class="btn" href="/r/${j.id}/ai.png?download">${L('Download the AI result as PNG', 'AI sonucunu PNG olarak indir')}</a>
-      <span class="note">${L(`Total time ${num(j.total_ms / 1000, 1)} s (${j.ai.search_steps} tries to find the best AI setting)`, `Toplam süre ${num(j.total_ms / 1000, 1)} s (AI için ${j.ai.search_steps} deneme ile en iyi ayar arandı)`)}</span>`;
+      <span class="note tsum">${L('Total', 'Toplam')} ${num(j.total_ms / 1000, 1)} ${L('s', 'sn')} · ${j.ai.probes > 0
+        ? L(`${j.ai.probes} sample tries + ${j.ai.full_encodes} compression${j.ai.full_encodes > 1 ? 's' : ''}`, `${j.ai.probes} örnek deneme + ${j.ai.full_encodes} sıkıştırma`)
+        : L(`${j.ai.search_steps} tries`, `${j.ai.search_steps} deneme`)} <span class="info r" tabindex="0" aria-label="About the times"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.25" fill="currentColor"/></svg><span class="tipx">${j.ai.probes > 0
+        ? L(`⏱ = time to compress the whole photo once on this computer. The setting was found with ${j.ai.probes} tries on small sample tiles (${num(100 * j.ai.probe_share)} % of the photo, so each costs about that share of a full compression); then the photo was compressed ${j.ai.full_encodes > 1 ? 'twice (the sample was a little off, one correction)' : 'once'}. Total ${num(j.total_ms / 1000, 1)} s, including the ${rn(j)} file itself and the previews.${j.mode === 'fast' ? ' Fast mode: no correction, the quality can be slightly below the ' + rn(j) + '.' : ''}`,
+            `⏱ = fotoğrafın tamamını bu bilgisayarda bir kez sıkıştırma süresi. Ayar, küçük örnek parçalarda ${j.ai.probes} denemeyle bulundu (fotoğrafın %${num(100 * j.ai.probe_share)}'i, yani her biri tam sıkıştırmanın o kadarı); sonra fotoğraf ${j.ai.full_encodes > 1 ? 'iki kez (örnek biraz yanılmıştı, bir düzeltme)' : 'bir kez'} sıkıştırıldı. Toplam ${num(j.total_ms / 1000, 1)} sn; ${rn(j)} dosyasının kendisi ve önizlemeler dahil.${j.mode === 'fast' ? ' Hızlı mod: düzeltme yapılmaz, kalite ' + rn(j) + '\'in biraz altında kalabilir.' : ''}`)
+        : L(`⏱ = time to compress once on this computer (measured while the other tries ran at the same time, so ≈ an upper bound). For a small (or very narrow) photo the app simply tries settings on the whole photo: ${j.ai.search_steps} here, to match the ${rn(j)} ${j.mode === 'fast' ? 'approximately (fast mode)' : 'exactly'}; total ${num(j.total_ms / 1000, 1)} s.`,
+            `⏱ = bu bilgisayarda bir kez sıkıştırma süresi (diğer denemelerle aynı anda ölçüldü, yani ≈ en fazla bu kadar). Küçük (ya da çok dar) bir fotoğrafta uygulama ayarları doğrudan fotoğrafın tamamında dener: burada ${j.ai.search_steps} ayar, ${rn(j)} dosyasına ${j.mode === 'fast' ? 'yaklaşık (hızlı mod)' : 'tam'} denk gelmek için; toplam ${num(j.total_ms / 1000, 1)} sn.`)}</span></span></span>`;
     const shades = ['#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#2a78d6', '#1c5cab', '#104281', '#0d366b'];
     $('#mapLegend').innerHTML = `<div class="ramp">${j.strengths.map((s, i) => `<div style="background:${shades[i]};color:${i < 3 ? '#0b0b0b' : '#fff'}">×${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}</div>
       <p class="note">${L('Light = gentle compression (detail kept), dark = strong compression (bits saved where the eye will not notice). The number below is the share of blocks that got that strength.',
                           'Açık renk = hafif sıkıştırma (ayrıntı korunur), koyu = güçlü sıkıştırma (göz fark etmeyeceği için bit tasarrufu). Altındaki sayı, blokların yüzde kaçında o gücün seçildiği.')}</p>`;
-    show(); layout(); renderHistory();
+    show(); layout(); renderHistory(); placeTips();
     if (scroll) $('#result').scrollIntoView({ behavior: 'smooth' });
   }
 
@@ -381,34 +468,100 @@
     const c = zoomed ? part % cols : 0, r = zoomed ? Math.floor(part / cols) : 0;
     const v = $('#viewer'), grid = $('#grid'), bar = $('#parts');
     v.style.aspectRatio = zoomed ? `${res.w / cols} / ${res.h / rows}` : `${res.w} / ${res.h}`;
-    for (const im of [$('#imgA'), $('#imgB')]) Object.assign(im.style, zoomed
-      ? { position: 'absolute', width: cols * 100 + '%', height: rows * 100 + '%', left: -c * 100 + '%', top: -r * 100 + '%', objectFit: 'fill', maxWidth: 'none' }
-      : { position: '', width: '100%', height: '100%', left: '', top: '', objectFit: 'contain', maxWidth: '' });
-    v.classList.toggle('zoomed', zoomed);
+    // the area shown: the chosen part (or the whole photo), then the extra magnification
+    // `mag` around the centre (panX, panY), all in 0..1 photo coordinates
+    region = zoomed ? { x: c / cols, y: r / rows, w: 1 / cols, h: 1 / rows } : { x: 0, y: 0, w: 1, h: 1 };
+    applyView();
+    v.classList.toggle('zoomed', zoomed || mag > 1);
     const names = partNames();
     if (picking) {
       Object.assign(grid.style, { display: 'grid', gridTemplateColumns: `repeat(${cols},1fr)`, gridTemplateRows: `repeat(${rows},1fr)` });
       grid.innerHTML = names.map((n, i) => `<button data-p="${i}">${n}</button>`).join('');
-      grid.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); part = +b.dataset.p; picking = false; layout(); });
+      grid.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); part = +b.dataset.p; picking = false; mag = 1; layout(); });
     } else { grid.style.display = 'none'; grid.innerHTML = ''; }
     $('#pickNote').textContent = picking ? L('Pick the part you want to look at up close', 'Yakından bakmak istediğin parçayı seç')
       : zoomed ? L(`${names[part]} part, ${zoom === 2 ? '2' : '4'}×`, `${names[part]} parça, ${zoom === 2 ? '2' : '4'}×`) : '';
     if (zoomed) {
       bar.style.display = 'inline-flex';
       bar.innerHTML = names.map((n, i) => `<button data-p="${i}" aria-pressed="${i === part}">${n}</button>`).join('');
-      bar.querySelectorAll('button').forEach(b => b.onclick = () => { part = +b.dataset.p; layout(); });
+      bar.querySelectorAll('button').forEach(b => b.onclick = () => { part = +b.dataset.p; mag = 1; layout(); });
     } else bar.style.display = 'none';
   }
+  // ---- extra magnification (− / + buttons, mouse wheel) and panning
+  const MAGS = [1, 1.5, 2, 3, 4, 6, 8, 12, 16];
+  let region = { x: 0, y: 0, w: 1, h: 1 }, mag = 1, panX = 0.5, panY = 0.5;
+  function clampPan() {
+    // keep the shown window inside the region
+    const hw = region.w / mag / 2, hh = region.h / mag / 2;
+    panX = Math.min(region.x + region.w - hw, Math.max(region.x + hw, panX));
+    panY = Math.min(region.y + region.h - hh, Math.max(region.y + hh, panY));
+  }
+  function applyView() {
+    if (mag <= 1) { panX = region.x + region.w / 2; panY = region.y + region.h / 2; }
+    clampPan();
+    const vw = region.w / mag, vh = region.h / mag, vx = panX - vw / 2, vy = panY - vh / 2;
+    const whole = region.w === 1 && mag === 1;
+    for (const im of [$('#imgA'), $('#imgB')]) Object.assign(im.style, whole
+      ? { position: '', width: '100%', height: '100%', left: '', top: '', objectFit: 'contain', maxWidth: '' }
+      : { position: 'absolute', width: 100 / vw + '%', height: 100 / vh + '%', left: -vx / vw * 100 + '%', top: -vy / vh * 100 + '%', objectFit: 'fill', maxWidth: 'none' });
+    const total = (region.w === 1 ? 1 : 1 / region.w) * mag;
+    $('#magval').textContent = mag === 1 ? '1×' : `${num(mag, mag % 1 ? 1 : 0)}×`;
+    $('#magval').title = L(`Total magnification ${num(total, total % 1 ? 1 : 0)}×`, `Toplam yakınlaştırma ${num(total, total % 1 ? 1 : 0)}×`);
+    $('#viewer').classList.toggle('zoomed', !whole);
+    $('#viewer').style.cursor = mag > 1 ? 'grab' : '';
+  }
+  // zoom to the next level, keeping the photo point at (fx, fy) (0..1 of the viewer) in place
+  function setMag(next, fx = 0.5, fy = 0.5) {
+    next = Math.max(1, Math.min(16, next));
+    const px = panX - region.w / mag / 2 + fx * region.w / mag, py = panY - region.h / mag / 2 + fy * region.h / mag;
+    mag = next;
+    panX = px - (fx - 0.5) * region.w / mag; panY = py - (fy - 0.5) * region.h / mag;
+    applyView();
+  }
+  // next level up (dir > 0) or down (dir < 0)
+  const stepMag = (dir, fx, fy) => {
+    const next = dir > 0 ? (MAGS.find(m => m > mag + 1e-6) ?? MAGS[MAGS.length - 1])
+                         : ([...MAGS].reverse().find(m => m < mag - 1e-6) ?? 1);
+    setMag(next, fx, fy);
+  };
+  document.querySelectorAll('#mag button').forEach(b => b.onclick = () => {
+    if (!res) return;
+    if (b.dataset.m === 'in') stepMag(1); else if (b.dataset.m === 'out') stepMag(-1); else setMag(1);
+  });
   const viewer = $('#viewer');
-  viewer.addEventListener('pointerdown', e => { if (picking) return; dragging = true; viewer.setPointerCapture(e.pointerId); mv(e); });
-  viewer.addEventListener('pointerup', () => dragging = false);
-  viewer.addEventListener('pointermove', mv);
+  viewer.addEventListener('wheel', e => {
+    if (!res || picking) return;
+    e.preventDefault();
+    const r = viewer.getBoundingClientRect();
+    stepMag(e.deltaY < 0 ? 1 : -1, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  }, { passive: false });
+  // drag: at 1× it moves the divider anywhere; when magnified it moves the divider only when
+  // grabbed near it (bar or knob) and pans the photo everywhere else
+  let panning = null;
+  viewer.addEventListener('pointerdown', e => {
+    if (picking) return;
+    const r = viewer.getBoundingClientRect();
+    const nearBar = Math.abs(e.clientX - (r.left + split / 100 * r.width)) < 24;
+    viewer.setPointerCapture(e.pointerId);
+    if (mag > 1 && !nearBar) { panning = { x: e.clientX, y: e.clientY, px: panX, py: panY, w: r.width, h: r.height }; viewer.style.cursor = 'grabbing'; return; }
+    dragging = true; mv(e);
+  });
+  viewer.addEventListener('pointerup', () => { dragging = false; if (panning) { panning = null; viewer.style.cursor = mag > 1 ? 'grab' : ''; } });
+  viewer.addEventListener('pointermove', e => {
+    if (panning) {
+      panX = panning.px - (e.clientX - panning.x) / panning.w * region.w / mag;
+      panY = panning.py - (e.clientY - panning.y) / panning.h * region.h / mag;
+      applyView();
+      return;
+    }
+    mv(e);
+  });
   function mv(e) { if (!dragging) return; const r = viewer.getBoundingClientRect(); setSplit((e.clientX - r.left) / r.width * 100); }
 
   function renderHistory() {
     $('#histBox').style.display = history.length ? 'block' : 'none';
     $('#hist').innerHTML = `<table><tr><th>${L('File', 'Dosya')}</th><th>${L('Quality', 'Kalite')}</th><th>${L('Mode', 'Mod')}</th><th>${L('Compared with', 'Karşılaştırılan')}</th><th class="n">${L('Reference', 'Referans')}</th><th class="n">AI</th><th class="n">${L('Difference', 'Fark')}</th><th class="n">SSIM ${L('ref', 'ref')} / AI</th></tr>` +
-      history.map(h => `<tr><td>${h.name}</td><td>${pctS(h.jpeg.q)}</td><td>${h.mode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite')}</td><td>${rn(h)}</td><td class="n">${KB(h.jpeg.bytes)}</td><td class="n">${KB(h.ai.bytes)}</td><td class="n">${pctS((1 - h.ai.bytes / h.jpeg.bytes) * 100)}</td><td class="n">${num(h.jpeg.ssim, 4)} / ${num(h.ai.ssim, 4)}</td></tr>`).join('') + '</table>';
+      history.map(h => `<tr><td>${h.name}</td><td>${pctS(h.jpeg.q)}</td><td>${h.mode === 'same_size' ? L('same size', 'aynı boyut') : h.mode === 'fast' ? L('fast', 'hızlı') + ' · ' + (h.metric || 'ssim').toUpperCase() : L('same quality', 'aynı kalite') + ' · ' + (h.metric || 'ssim').toUpperCase()}</td><td>${rn(h)}</td><td class="n">${KB(h.jpeg.bytes)}</td><td class="n">${KB(h.ai.bytes)}</td><td class="n">${pctS((1 - h.ai.bytes / h.jpeg.bytes) * 100)}</td><td class="n">${num(h.jpeg.ssim, 4)} / ${num(h.ai.ssim, 4)}</td></tr>`).join('') + '</table>';
   }
   setSplit(50);
 })();

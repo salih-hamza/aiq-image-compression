@@ -34,14 +34,19 @@ aiq — AI-guided adaptive quantization codec
   aiq abtest <a.png,b.png,...> <out dir> [--q 30] [--mode model=FILE]
        blind-test material: the mode vs JPEG / fixed Annex K / fixed flat at the same file size
   aiq                                    (no arguments) start the web app and open the browser
-  aiq serve [--model FILE] [--port 8099] [--no-browser] [--no-deblock] [--no-big]
+  aiq serve [--model FILE] [--port 8099] [--no-browser] [--no-deblock] [--no-big] [--no-big32] [--no-epf] [--no-grad] [--no-dcfine]
        local web app: drop a photo, get JPEG vs AI; results and tables at /results/
   aiq origtest <a.png,...> <out dir> [--ref-q 90] [--ratios 1,0.8,0.7,0.6] [--mode model=FILE]
        'which one is the original?' material: JPEG q90 and the mode at fractions of its size
   all encoding commands accept --metric sse|ssim (what the oracle optimises on luma, default sse),
-  --deblock (decoder-side deblocking filter) and --big (16x16 blocks where they pay off); both
-  write AIQ3 files. In bench --modes a method can take them as suffixes: model=m.txt~16~db.
-  The app (aiq serve / double-click) uses both by default.
+  --deblock (decoder-side deblocking filter) and --big (16x16 blocks where they pay off), both
+  AIQ3; --big32 (also 32x32 blocks), --epf (edge-preserving filter in the decoder) and --dcmed
+  (median DC prediction, off by default: it did not help), these write AIQ4 files. In bench
+  --modes a method can take them as suffixes: model=m.txt~32~db~epf (~16, ~32, ~db, ~epf, ~med).
+  --dcfine (finer DC steps for 16x16/32x32 blocks; AIQ5), suffix ~dcf.
+  --grad (gradient restoration in the decoder: flat blocks get their neighbours' slope; AIQ5), suffix ~gr.
+  --sizemap FILE (encode) writes the photo with the chosen block sizes as colours.
+  The app (aiq serve / double-click) uses deblock, 16x16, 32x32, EPF, gradient restoration and fine DC by default.
   and --tables SET, e.g. robidoux:0.6,robidoux:1,klein:1.6 (default annexk:0.6,1,1.6,2.6).
   Base tables: annexk flat msssim robidoux psnrhvs klein watson ahumada peterson.
   In bench --modes, NAME@SET uses its own set with '+' between modes: oracle@klein:1+watson:1
@@ -62,6 +67,11 @@ fn main() {
             k: 0.08,
             deblock: true,
             big: true,
+            big32: true,
+            dcmed: false,
+            epf: true,
+            grad: true,
+            dcfine: true,
             open_browser: true,
         });
         if let Err(e) = res {
@@ -228,6 +238,37 @@ fn list_images(dir: &str, limit: usize) -> Result<Vec<std::path::PathBuf>, Strin
     Ok(v)
 }
 
+/// LOCAL ONLY: JPEG XL round trip with the official libjxl tools (cjxl -q q, effort 7).
+/// Tools folder from AIQ_JXL_BIN. Returns (file bytes, decoded image, encode seconds).
+fn jxl_roundtrip(src: &std::path::Path, q: u8) -> Result<(usize, image::RgbImage, f64), String> {
+    use std::hash::{Hash, Hasher};
+    use std::process::{Command, Stdio};
+    let bin = std::env::var("AIQ_JXL_BIN").map_err(|_| "set AIQ_JXL_BIN to the folder with cjxl/djxl")?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    src.hash(&mut h);
+    let stem = std::env::temp_dir().join(format!("aiqjxl_{}_{:x}_{q}", std::process::id(), h.finish()));
+    let (jxl, png) = (stem.with_extension("jxl"), stem.with_extension("png"));
+    let t = Instant::now();
+    let st = Command::new(format!("{bin}/cjxl"))
+        .arg(src).arg(&jxl).args(["-q", &q.to_string(), "-e", "7", "--num_threads", "1"])
+        .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("cjxl: {e}"))?;
+    let secs = t.elapsed().as_secs_f64();
+    if !st.success() {
+        return Err(format!("cjxl failed on {}", src.display()));
+    }
+    let st = Command::new(format!("{bin}/djxl"))
+        .arg(&jxl).arg(&png).args(["--num_threads", "1"])
+        .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("djxl: {e}"))?;
+    if !st.success() {
+        return Err(format!("djxl failed on {}", src.display()));
+    }
+    let n = std::fs::metadata(&jxl).map_err(|e| e.to_string())?.len() as usize;
+    let dec = load_rgb(&png)?;
+    let _ = std::fs::remove_file(&jxl);
+    let _ = std::fs::remove_file(&png);
+    Ok((n, dec, secs))
+}
+
 /// Standard JPEG at libjpeg quality q (Annex K tables), 4:2:0, optimised Huffman tables.
 fn jpeg_encode(img: &image::RgbImage, q: u8) -> Result<Vec<u8>, String> {
     let mut buf = Vec::new();
@@ -272,6 +313,11 @@ fn cmd_encode(inp: &str, out: &str, o: &Opts) -> Result<(), String> {
         seed: 1,
         deblock: o.contains_key("deblock"),
         big: o.contains_key("big"),
+        big32: o.contains_key("big32"),
+        dcmed: o.contains_key("dcmed"),
+        epf: o.contains_key("epf"),
+        grad: o.contains_key("grad"),
+        dcfine: o.contains_key("dcfine"),
     };
     let t = Instant::now();
     let enc = encode_image(&img, &prm);
@@ -295,6 +341,35 @@ fn cmd_encode(inp: &str, out: &str, o: &Opts) -> Result<(), String> {
         "luma modes: {:?} (%)",
         enc.mode_hist[0].iter().map(|&c| (100 * c / tot.max(1)) as u32).collect::<Vec<_>>()
     );
+    let nb = enc.luma_units.len().max(1) as f64;
+    let share = |u: u8| 100.0 * enc.luma_units.iter().filter(|&&x| x == u).count() as f64 / nb;
+    println!("luma block sizes: 8x8 {:.1}%  16x16 {:.1}%  32x32 {:.1}%", share(0), share(1), share(2));
+    let tb = enc.bytes.len() as f64 * 8.0;
+    println!(
+        "side info: strength choices {:.0} bits ({:.2}% of the file), block-size flags {:.0} bits ({:.2}%)",
+        enc.signal_bits[0],
+        100.0 * enc.signal_bits[0] / tb,
+        enc.signal_bits[1],
+        100.0 * enc.signal_bits[1] / tb
+    );
+    // --sizemap FILE: the photo in grey with the block size as colour (8x8 grey, 16x16 blue, 32x32 green)
+    if let Some(path) = o.get("sizemap") {
+        let bw = (img.width() as usize + 7) / 8;
+        let mut m = image::RgbImage::new(img.width(), img.height());
+        for (x, y, px) in m.enumerate_pixels_mut() {
+            let p = img.get_pixel(x, y);
+            let g = 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
+            let c: [f32; 3] = match enc.luma_units[(y as usize / 8) * bw + x as usize / 8] {
+                0 => [g, g, g],
+                1 => [40.0, 110.0, 230.0],
+                _ => [40.0, 200.0, 90.0],
+            };
+            let mix = |cc: f32| (0.45 * g + 0.55 * cc).clamp(0.0, 255.0) as u8;
+            *px = image::Rgb([mix(c[0]), mix(c[1]), mix(c[2])]);
+        }
+        m.save(path).map_err(|e| e.to_string())?;
+        println!("block size map -> {path}");
+    }
     Ok(())
 }
 
@@ -335,16 +410,27 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
         .collect();
     let default_set = table_set(o)?;
     // "jpeg" = a real baseline JPEG file (libjpeg quality scale, 4:2:0, optimised Huffman)
-    let is_jpeg: Vec<bool> = names.iter().map(|s| s == "jpeg").collect();
+    // "jxl"  = JPEG XL via the official libjxl cjxl/djxl tools (LOCAL ONLY, not in the public repo)
+    let is_jpeg: Vec<bool> = names.iter().map(|s| s == "jpeg" || s == "jxl").collect();
+    let is_jxl: Vec<bool> = names.iter().map(|s| s == "jxl").collect();
     // suffixes per method: "~db" = deblocking filter, "~16" = 16x16 big blocks
     // (e.g. model=m.txt~16~db); --deblock / --big turn them on for every method
     let has = |s: &str, tag: &str| s.split('~').skip(1).any(|t| t == tag);
     let dbs: Vec<bool> = names.iter().map(|s| has(s, "db") || o.contains_key("deblock")).collect();
     let bigs: Vec<bool> = names.iter().map(|s| has(s, "16") || o.contains_key("big")).collect();
+    // "~32" = 32x32 blocks (implies 16x16), "~med" = MED DC prediction
+    let big32s: Vec<bool> = names.iter().map(|s| has(s, "32") || o.contains_key("big32")).collect();
+    let meds: Vec<bool> = names.iter().map(|s| has(s, "med") || o.contains_key("dcmed")).collect();
+    // "~epf" = edge-preserving filter in the decoder
+    let epfs: Vec<bool> = names.iter().map(|s| has(s, "epf") || o.contains_key("epf")).collect();
+    // "~gr" = gradient restoration in the decoder (AIQ5)
+    let grads: Vec<bool> = names.iter().map(|s| has(s, "gr") || o.contains_key("grad")).collect();
+    // "~dcf" = finer DC steps for big blocks (AIQ5)
+    let dcfs: Vec<bool> = names.iter().map(|s| has(s, "dcf") || o.contains_key("dcfine")).collect();
     let strats: Vec<(Strategy, quant::TableSet)> = names
         .iter()
         .map(|s| s.split('~').next().unwrap_or(s))
-        .map(|s| if s == "jpeg" { Ok((Strategy::Fixed(0), default_set.clone())) } else { parse_strategy_set(s, &default_set) })
+        .map(|s| if s == "jpeg" || s == "jxl" { Ok((Strategy::Fixed(0), default_set.clone())) } else { parse_strategy_set(s, &default_set) })
         .collect::<Result<_, _>>()?;
     let files = list_images(dir, limit)?;
     println!("bench: {} images, q = {:?}, k = {k}, metric = {met:?}, modes = {:?}", files.len(), qs, names);
@@ -361,10 +447,17 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
                 let mut per_q = Vec::new();
                 if is_jpeg[si] {
                     for &q in &qs {
-                        let t = Instant::now();
-                        let bytes = jpeg_encode(&img, q)?;
-                        let secs = t.elapsed().as_secs_f64();
-                        let dec = jpeg_decode(&bytes)?;
+                        let (nbytes, dec, secs) = if is_jxl[si] {
+                            jxl_roundtrip(f, q)?
+                        } else {
+                            let t = Instant::now();
+                            let bytes = jpeg_encode(&img, q)?;
+                            let secs = t.elapsed().as_secs_f64();
+                            (bytes.len(), jpeg_decode(&bytes)?, secs)
+                        };
+                        if dec.dimensions() != img.dimensions() {
+                            return Err(format!("{}: decoded size differs", f.display()));
+                        }
                         let dy = color::rgb_to_ycc(&dec);
                         let ssim = color::ssim(orig_y, &dy.y);
                         let (my, mb, mr) = (
@@ -373,7 +466,7 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
                             color::plane_mse(&orig.cr, &dy.cr),
                         );
                         per_q.push(Point {
-                            bits: bytes.len() as f64 * 8.0,
+                            bits: nbytes as f64 * 8.0,
                             pixels: (img.width() * img.height()) as f64,
                             psnr_yuv: color::psnr((6.0 * my + mb + mr) / 8.0),
                             psnr_rgb: color::psnr(color::rgb_mse(&img, &dec)),
@@ -397,6 +490,11 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
                         seed: 1,
                         deblock: dbs[si],
                         big: bigs[si],
+                        big32: big32s[si],
+                        dcmed: meds[si],
+                        epf: epfs[si],
+                        grad: grads[si],
+                        dcfine: dcfs[si],
                     };
                     let t = Instant::now();
                     let enc = encode_image(&img, &prm);
@@ -619,6 +717,11 @@ fn cmd_serve(o: &Opts) -> Result<(), String> {
         // the app uses both new tools unless told not to
         deblock: !o.contains_key("no-deblock"),
         big: !o.contains_key("no-big"),
+        big32: !o.contains_key("no-big32"),
+        dcmed: o.contains_key("dcmed"),
+        epf: !o.contains_key("no-epf"),
+        grad: !o.contains_key("no-grad"),
+        dcfine: !o.contains_key("no-dcfine"),
         open_browser: !o.contains_key("no-browser"),
     })
 }
@@ -645,7 +748,7 @@ fn cmd_sitepics(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         let encs: Vec<(codec::Encoded, f64)> = (1..=100u8)
             .into_par_iter()
             .map(|q| {
-                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") });
+                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine") });
                 let s = color::ssim(&orig_y, &e.planes[0]);
                 (e, s)
             })
@@ -697,7 +800,7 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
 
     let ad = encode_image(
         &img,
-        &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") },
+        &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine") },
     );
     // baseline: one fixed table (--baseline, default Annex K) at the quality whose file size
     // is closest to the adaptive file
@@ -708,7 +811,7 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         .map(|fq| {
             encode_image(
                 &img,
-                &EncodeParams { q: fq, k_lambda: k, metric: met, set: &base_set, strategy: &fixed, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") },
+                &EncodeParams { q: fq, k_lambda: k, metric: met, set: &base_set, strategy: &fixed, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine") },
             )
         })
         .min_by_key(|e| (e.bytes.len() as i64 - ad.bytes.len() as i64).abs())
@@ -824,7 +927,7 @@ fn cmd_abtest(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("img").to_string();
         let orig_y = color::rgb_to_ycc(&img).y;
         let enc = |s: &Strategy, set: &quant::TableSet, q: u8| {
-            encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set, strategy: s, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") })
+            encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set, strategy: s, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine") })
         };
         let ai = enc(&strat, &set, q);
         let target = ai.bytes.len() as i64;
@@ -908,7 +1011,7 @@ fn cmd_origtest(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         // our encodes for every quality once, then pick the closest size per ratio
         let encs: Vec<codec::Encoded> = (1..=100u8)
             .into_par_iter()
-            .map(|q| encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") }))
+            .map(|q| encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine") }))
             .collect();
         for &r in &ratios {
             let target = (jb.len() as f64 * r) as i64;
@@ -976,6 +1079,11 @@ fn cmd_gen_data(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
                         seed,
                         deblock: false,
                         big: false,
+                        big32: false,
+                        dcmed: false,
+                        epf: false,
+                        grad: false,
+                        dcfine: false,
                     };
                     v.extend(encode_image(&img, &prm).samples);
                 }
