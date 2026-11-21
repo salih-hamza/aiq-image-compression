@@ -38,7 +38,8 @@ aiq — AI-guided adaptive quantization codec
        same file size: fixed table vs per-block choice, plus a colour map of the chosen tables
   aiq abtest <a.png,b.png,...> <out dir> [--q 30] [--mode model=FILE]
        blind-test material: the mode vs JPEG / fixed Annex K / fixed flat at the same file size
-  aiq                                    (no arguments) start the web app and open the browser
+  aiq [file]                             (no arguments, or one .aiq/.png/.jpg file) desktop build:
+       open the app window; command-line build: start the web app and open the browser
   aiq serve [--model FILE] [--port 8099] [--no-browser] [--no-deblock] [--no-big]
        local web app: drop a photo, get JPEG vs AI; results and tables at /results/
   aiq origtest <a.png,...> <out dir> [--ref-q 90] [--ratios 1,0.8,0.7,0.6] [--mode model=FILE]
@@ -66,7 +67,15 @@ fn main() {
         if args.is_empty() || one_file {
             let first = one_file.then(|| std::path::PathBuf::from(&args[0]));
             if let Err(e) = gui::run(first) {
-                // no usable graphics (e.g. a VM without OpenGL): fall back to the browser app
+                // wgpu could not start: try again in a new process with OpenGL
+                if std::env::var_os("AIQ_RENDERER").is_none() {
+                    if let Ok(exe) = std::env::current_exe() {
+                        if let Ok(st) = std::process::Command::new(exe).args(&args).env("AIQ_RENDERER", "glow").status() {
+                            std::process::exit(st.code().unwrap_or(1));
+                        }
+                    }
+                }
+                // no usable graphics at all (e.g. a VM): fall back to the browser app
                 gui::message(&format!("The AIQ window could not be opened ({e}).\nStarting the browser version instead."));
                 if let Err(e) = server::run(app_config(true)) {
                     gui::message(&format!("AIQ could not start: {e}"));
@@ -110,6 +119,7 @@ fn main() {
         "origtest" if pos.len() >= 3 => cmd_origtest(&pos[1], &pos[2], &opt),
         "sitepics" if pos.len() >= 3 => cmd_sitepics(&pos[1], &pos[2], &opt),
         "calib" if pos.len() >= 3 => cmd_calib(&pos[1], &pos[2], &opt),
+        "qtest" if pos.len() >= 2 => cmd_qtest(&pos[1], &opt),
         "serve" => cmd_serve(&opt),
         "fit-rule" if pos.len() >= 3 => cmd_fit_rule(&pos[1], &pos[2]),
         "eval" if pos.len() >= 2 => cmd_eval(&pos[1], &opt),
@@ -746,6 +756,31 @@ fn cmd_calib(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
             }
         }
         eprintln!("{name}: {:.1}s", t.elapsed().as_secs_f64());
+    }
+    Ok(())
+}
+
+/// The app's compression, exact search vs one-shot (sample probe): time, quality, size.
+fn cmd_qtest(dir: &str, o: &Opts) -> Result<(), String> {
+    let files = list_images(dir, get(o, "limit", usize::MAX)?)?;
+    let levels: Vec<u8> = o.get("levels").map(String::as_str).unwrap_or("50,70,85,95").split(',').map(|s| s.trim().parse().unwrap()).collect();
+    let cfg = app_config(false);
+    let strat = Strategy::Model(Mlp::builtin());
+    let exact = !o.contains_key("no-exact");
+    println!("file,level,q_exact,q_fast,q_probe,full_encodes,bytes_exact,bytes_fast,ms_exact,ms_fast");
+    for p in &files {
+        let img = load_rgb(p)?;
+        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("?");
+        for &l in &levels {
+            let t = Instant::now();
+            let a = if exact { Some(server::match_jpeg(&img, l, &cfg, &strat, None, false)?) } else { None };
+            let ta = t.elapsed().as_secs_f64() * 1000.0;
+            let t = Instant::now();
+            let b = server::match_jpeg(&img, l, &cfg, &strat, None, true)?;
+            let tb = t.elapsed().as_secs_f64() * 1000.0;
+            let (aq, ab) = a.map(|a| (a.q as i32, a.bytes.len() as i64)).unwrap_or((-1, -1));
+            println!("{name},{l},{aq},{},{},{},{ab},{},{ta:.0},{tb:.0}", b.q, b.q_probe.map(|q| q as i32).unwrap_or(-1), b.full_encodes, b.bytes.len());
+        }
     }
     Ok(())
 }

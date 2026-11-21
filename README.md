@@ -6,18 +6,36 @@ Blocks the eye will scrutinise (smooth skies, skin, edges) keep their detail; bl
 errors hide (foliage, feathers, gravel) are compressed harder. The result is a smaller file
 than JPEG at the same visual quality.
 
-## Try it in one minute (no installation)
+## Install the app
 
-1. Download the zip for your system from the **[latest release](../../releases/latest)**:
-   `aiq-windows-x64.zip`, `aiq-macos-arm64.zip` or `aiq-linux-x64.zip`.
-2. Unzip and start it: **double-click `aiq.exe`** on Windows; on macOS right-click `aiq` → *Open*
-   (first time only, the binary is unsigned); on Linux `chmod +x aiq && ./aiq`.
-3. Your browser opens the app at `http://127.0.0.1:8099`. Drop a photo (or click one of the
-   five built-in sample photos), pick a quality, and compare JPEG and AIQ side by side,
-   download the files, or open the **Results and tables** page from the top bar.
+Download from the **[latest release](../../releases/latest)**:
 
-One file, ~7 MB, model built in, no GPU needed; your photos never leave your computer.
+| System | File | What you get |
+|---|---|---|
+| Windows | `AIQ-Setup-windows-x64.exe` | Installer (no admin rights needed): Start menu entry, **.aiq files open on double-click**, "Compress with AIQ" on PNG/JPG right-click |
+| macOS (Apple silicon + Intel) | `AIQ-macos.dmg` | Drag **AIQ** to Applications; .aiq files open on double-click |
+| Linux | `aiq-linux-x64.tar.gz` | Unpack, run `sh install.sh`: app menu entry and the .aiq file type |
+
+AIQ is a desktop app with its own window: **open or drop a .aiq file to view it**, or **drop a
+photo (PNG/JPG) to compress it**. A quality slider works like JPEG's quality; AIQ makes the
+smallest file that looks at least as good (SSIM) as a JPEG at that quality and shows how much
+smaller it is. Switch between AIQ and the original (or hold Space), zoom with the mouse wheel
+or pinch, drag to pan, double-click to fit; save as .aiq or PNG.
+
+The downloads are not signed yet, so the first start shows a warning: on Windows
+*More info → Run anyway*; on macOS *System Settings → Privacy & Security → Open Anyway*
+(or in Terminal `xattr -dr com.apple.quarantine /Applications/AIQ.app`).
+
+Portable / command-line builds are in the same release (`aiq-windows-x64.zip`,
+`aiq-macos.zip`): `aiq encode`, `aiq decode`, and `aiq serve` for the browser version.
 See [`docs/HOW_TO_USE.txt`](docs/HOW_TO_USE.txt) (English + Turkish).
+
+**One encode instead of ten.** Matching a JPEG's quality needs the right AIQ quality setting
+for each photo. The exact way is a search (about 10 encodes of the whole photo); the app
+instead searches on a 1/8 sample of the photo (64×64 tiles on a lattice) and then encodes the
+whole photo once. On 14 CLIC photos at four qualities: 1.3 full encodes on average,
+**2.9× faster**, never below the JPEG's quality, files 1.1% larger than the exact search.
+The browser version uses the same estimate as the starting point of its exact search.
 
 ![Results website](docs/screenshot_site.png)
 
@@ -246,6 +264,15 @@ on Windows the MSVC build tools.
   smaller cards use `--max 6000000` (~2 GB).
 * Tested on: AMD Ryzen 5 7500X3D + AMD RX 9070 XT (16 GB), Windows 11. Not yet tested on an
   NVIDIA GPU.
+
+### Desktop app
+
+    cargo build --release --features gui
+
+Needs, on Linux, `libgtk-3-dev` (file dialogs). The window uses wgpu (DirectX 12 / Metal /
+Vulkan) and falls back to OpenGL, then to the browser version. Without `--features gui` you
+get the command-line tool and the browser app only. The installers are built by
+[`.github/workflows/release.yml`](.github/workflows/release.yml) (see `packaging/`).
 
 ### Web app (drop a photo, compare with JPEG)
 

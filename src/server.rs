@@ -426,6 +426,12 @@ fn compress(
             &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, strip: cfg.strip },
         )
     };
+    // first visit of a photo in "same quality" mode: a quick estimate on a sample of the
+    // photo, so the search usually ends after its first round (guess and its neighbours)
+    let guess = match guess {
+        None if !same_size => probe_q(&img, jq, cfg, strat).ok().flatten(),
+        g => g,
+    };
     let (found, steps) = search_q(same_size, guess, |q| {
         let t = Instant::now();
         let e = enc(q);
@@ -545,43 +551,116 @@ pub struct Matched {
     pub jpeg_bytes: usize,
     pub psnr: f64,
     pub jpeg_psnr: f64,
+    /// quality found on the sample (fast mode) and number of full-size encodes
+    pub q_probe: Option<u8>,
+    pub full_encodes: usize,
 }
 
 /// The desktop app's compression (same rule as the web app's "same quality" mode): the
 /// smallest AIQ file whose SSIM is at least that of a JPEG at quality `jq`. `guess` is the
-/// AIQ quality found for the same photo last time (speeds up the search). The file is
+/// AIQ quality found for the same photo last time (speeds up the exact search). The file is
 /// checked to decode to exactly the returned image.
+///
+/// `fast`: instead of the exact search (~10 encodes of the whole photo), the quality is
+/// found on a small sample of the photo ([`probe_q`]) and the whole photo is encoded once,
+/// one step below that unless the quality is very high (the sample is right or one step
+/// too high in most cases). Only if that falls short of the JPEG is it encoded again one
+/// step higher. On the CLIC test photos: 1.3 full encodes on average, files 0.9% larger
+/// than with the exact search, never worse than the JPEG. Small photos use the exact search.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
-pub fn match_jpeg(img: &RgbImage, jq: u8, cfg: &Config, strat: &Strategy, guess: Option<u8>) -> Result<Matched, String> {
+pub fn match_jpeg(img: &RgbImage, jq: u8, cfg: &Config, strat: &Strategy, guess: Option<u8>, fast: bool) -> Result<Matched, String> {
     if img.width() < 8 || img.height() < 8 || img.width() > 16384 || img.height() > 16384 {
         return Err("image must be between 8 and 16384 pixels per side".into());
     }
-    let (refo, sref) = rayon::join(
-        || encode_reference("jpeg", img, jq),
-        || color::SsimRef::new(&color::rgb_to_ycc(img).y),
+    // full-size JPEG and SSIM reference, and (in parallel) the quality found on the sample
+    let ((refo, sref), q_probe) = rayon::join(
+        || rayon::join(|| encode_reference("jpeg", img, jq), || color::SsimRef::new(&color::rgb_to_ycc(img).y)),
+        || if fast { probe_q(img, jq, cfg, strat) } else { Ok(None) },
     );
-    let refo = refo?;
+    let (refo, q_probe) = (refo?, q_probe?);
     let jssim = sref.ssim(&color::rgb_to_ycc(&refo.decoded).y);
     let jpeg_psnr = color::psnr(color::rgb_mse(img, &refo.decoded));
-    let enc = |q: u8| {
-        encode_image(
-            img,
-            &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, strip: cfg.strip },
-        )
-    };
-    let (found, _) = search_q(false, guess, |q| {
-        let e = enc(q);
-        let ok = sref.ssim(&e.planes[0]) >= jssim;
-        (ok, ok.then_some(e))
-    });
-    let (q, e) = match found {
-        Some((q, Some(e))) => (q, e),
-        _ => (100, enc(100)),
+    let mut full_encodes = 1;
+    let (q, e) = match q_probe {
+        Some(qp) => {
+            let q0 = if qp <= 92 { qp.saturating_sub(1).max(1) } else { qp };
+            let (mut q, mut e) = (q0, encode_app(img, q0, cfg, strat));
+            while q < 100 && sref.ssim(&e.planes[0]) < jssim {
+                q += 1;
+                e = encode_app(img, q, cfg, strat);
+                full_encodes += 1;
+            }
+            (q, e)
+        }
+        None => {
+            let (q, e, n) = search_ssim(img, &sref, jssim, guess, cfg, strat);
+            full_encodes = n;
+            (q, e)
+        }
     };
     let rgb = e.to_rgb();
     if decode_image(&e.bytes)?.as_raw() != rgb.as_raw() {
         return Err("internal error: decode mismatch".into());
     }
     let psnr = color::psnr(color::rgb_mse(img, &rgb));
-    Ok(Matched { bytes: e.bytes, rgb, q, jpeg_bytes: refo.file.len(), psnr, jpeg_psnr })
+    Ok(Matched { bytes: e.bytes, rgb, q, jpeg_bytes: refo.file.len(), psnr, jpeg_psnr, q_probe, full_encodes })
+}
+
+/// AIQ file of the app's settings at quality q.
+fn encode_app(img: &RgbImage, q: u8, cfg: &Config, strat: &Strategy) -> Encoded {
+    encode_image(
+        img,
+        &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, strip: cfg.strip },
+    )
+}
+
+/// Exact search: the smallest q whose SSIM reaches `jssim` (100 if none does); also
+/// returns the number of encodes.
+fn search_ssim(img: &RgbImage, sref: &color::SsimRef, jssim: f64, guess: Option<u8>, cfg: &Config, strat: &Strategy) -> (u8, Encoded, usize) {
+    let (found, tries) = search_q(false, guess, |q| {
+        let e = encode_app(img, q, cfg, strat);
+        let ok = sref.ssim(&e.planes[0]) >= jssim;
+        (ok, ok.then_some(e))
+    });
+    match found {
+        Some((q, Some(e))) => (q, e, tries),
+        _ => (100, encode_app(img, 100, cfg, strat), tries + 1),
+    }
+}
+
+/// The AIQ quality that matches a JPEG at `jq`, found on a sample of the photo ([`mosaic`],
+/// ~1/8 of it, against a JPEG of the same sample): costs about a third of one full encode.
+/// None if the photo is too small to sample.
+pub fn probe_q(img: &RgbImage, jq: u8, cfg: &Config, strat: &Strategy) -> Result<Option<u8>, String> {
+    let Some(m) = mosaic(img) else { return Ok(None) };
+    let (r, mref) = rayon::join(|| encode_reference("jpeg", &m, jq), || color::SsimRef::new(&color::rgb_to_ycc(&m).y));
+    let js = mref.ssim(&color::rgb_to_ycc(&r?.decoded).y);
+    Ok(Some(search_ssim(&m, &mref, js, None, cfg, strat).0))
+}
+
+/// A sample of the photo for quick quality probes: about 1/8 of its 64x64 tiles, picked on
+/// a diagonal lattice (so every region and row/column position is represented) and packed
+/// into a roughly square image. None if the photo is too small for sampling to pay off.
+pub fn mosaic(img: &RgbImage) -> Option<RgbImage> {
+    const T: u32 = 64;
+    const STEP: u32 = 8;
+    let (tw, th) = (img.width() / T, img.height() / T);
+    let picks: Vec<(u32, u32)> = (0..th).flat_map(|ty| (0..tw).map(move |tx| (tx, ty))).filter(|(tx, ty)| (tx + 3 * ty) % STEP == 0).collect();
+    if picks.len() < 24 {
+        return None;
+    }
+    let cols = (picks.len() as f64).sqrt().ceil() as u32;
+    let rows = (picks.len() as u32).div_ceil(cols);
+    let mut out = RgbImage::new(cols * T, rows * T);
+    for i in 0..(cols * rows) as usize {
+        // last row: repeat the first tiles so the sample has no empty space
+        let (tx, ty) = picks[i % picks.len()];
+        let (ox, oy) = ((i as u32 % cols) * T, (i as u32 / cols) * T);
+        for y in 0..T {
+            for x in 0..T {
+                out.put_pixel(ox + x, oy + y, *img.get_pixel(tx * T + x, ty * T + y));
+            }
+        }
+    }
+    Some(out)
 }

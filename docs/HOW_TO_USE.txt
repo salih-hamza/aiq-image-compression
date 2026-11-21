@@ -3,42 +3,52 @@ AIQ - AI-guided photo compression
 
 ENGLISH
 
-1. Unzip this folder anywhere.
-2. Start the app:
-   - Windows: double-click aiq.exe
-     (if SmartScreen warns "unknown publisher": More info -> Run anyway)
-   - macOS:   right-click "aiq" -> Open (first time only, the file is not signed),
-              or in Terminal:  xattr -d com.apple.quarantine ./aiq && ./aiq
-   - Linux:   chmod +x aiq && ./aiq
-3. Your browser opens http://127.0.0.1:8099 . Drop a photo (PNG or JPG),
-   pick a quality, and compare JPEG with AIQ side by side.
-   "Results and tables" at the top shows the charts and measurements.
-4. Keep the small black window open while you use the app; close it to stop.
+Install
+  - Windows: run AIQ-Setup-windows-x64.exe (no administrator rights needed).
+    If SmartScreen warns "unknown publisher": More info -> Run anyway.
+  - macOS:   open AIQ-macos.dmg and drag AIQ into Applications. The first start shows a
+    warning (the app is not signed yet): System Settings -> Privacy & Security ->
+    "Open Anyway". Or in Terminal:  xattr -dr com.apple.quarantine /Applications/AIQ.app
+  - Linux:   unpack aiq-linux-x64.tar.gz and run:  sh install.sh
+
+Use
+  - Double-click any .aiq file: it opens in AIQ.
+  - Start AIQ (Start menu / Applications / app menu) and drop a photo (PNG or JPG) on the
+    window, or use "Open...". AIQ compresses it right away.
+  - "Quality" works like JPEG quality: AIQ makes the smallest file that looks at least as
+    good as a JPEG at that quality. The bottom bar shows both sizes.
+  - "AIQ" / "Original" switches the view (or hold Space). Mouse wheel or pinch: zoom.
+    Drag: move. Double-click: fit to window.
+  - "Save .aiq..." saves the compressed file; "Save PNG..." saves the decoded picture.
+  - Windows: right-click a PNG/JPG -> "Compress with AIQ".
 
 Everything runs on your own computer; photos are never uploaded anywhere.
-No GPU is needed. The .aiq files can be opened again by dropping them into the app,
-or with:  aiq decode photo.aiq photo.png
-To open .aiq files by double-click (Windows): right-click a .aiq file -> Open with ->
-Choose another app -> More apps -> Look for another app on this PC -> pick aiq.exe,
-tick "Always use this app". The photo then opens in your normal image viewer.
+
+Command line (portable zip):  aiq encode photo.png photo.aiq --q 80
+                              aiq decode photo.aiq photo.png
+                              aiq serve      (browser version)
 
 
 TÜRKÇE
 
-1. Bu klasörü istediğin yere çıkar.
-2. Uygulamayı başlat:
-   - Windows: aiq.exe'ye çift tıkla
-     ("tanınmayan yayıncı" uyarısı çıkarsa: Ek bilgi -> Yine de çalıştır)
-   - macOS:   "aiq" dosyasına sağ tık -> Aç (sadece ilk sefer, dosya imzalı değil)
-   - Linux:   chmod +x aiq && ./aiq
-3. Tarayıcın http://127.0.0.1:8099 adresini açar. Fotoğrafı (PNG ya da JPG) sürükle,
-   kaliteyi seç, JPEG ile AIQ'yu yan yana karşılaştır.
-   Üstteki "Sonuçlar ve tablolar" grafikleri ve ölçümleri gösterir.
-4. Uygulamayı kullanırken küçük siyah pencere açık kalsın; kapatınca uygulama durur.
+Kurulum
+  - Windows: AIQ-Setup-windows-x64.exe'yi çalıştır (yönetici izni gerekmez).
+    "Tanınmayan yayıncı" uyarısı çıkarsa: Ek bilgi -> Yine de çalıştır.
+  - macOS:   AIQ-macos.dmg'yi aç, AIQ'yu Uygulamalar (Applications) klasörüne sürükle.
+    İlk açılışta uyarı çıkar (uygulama henüz imzalı değil): Sistem Ayarları ->
+    Gizlilik ve Güvenlik -> "Yine de Aç". Ya da Terminal'de:
+    xattr -dr com.apple.quarantine /Applications/AIQ.app
+  - Linux:   aiq-linux-x64.tar.gz'yi aç ve şunu çalıştır:  sh install.sh
+
+Kullanım
+  - Herhangi bir .aiq dosyasına çift tıkla: AIQ'da açılır.
+  - AIQ'yu başlat (Başlat menüsü / Uygulamalar / uygulama menüsü), pencereye bir fotoğraf
+    (PNG ya da JPG) sürükle ya da "Aç..." düğmesini kullan. AIQ hemen sıkıştırır.
+  - "Kalite", JPEG kalitesi gibi çalışır: AIQ, o kalitedeki bir JPEG kadar iyi görünen en
+    küçük dosyayı üretir. Alttaki çubuk iki boyutu da gösterir.
+  - "AIQ" / "Orijinal" görüntüyü değiştirir (ya da Boşluk tuşunu basılı tut). Fare
+    tekerleği ya da iki parmak: yakınlaştır. Sürükle: kaydır. Çift tık: pencereye sığdır.
+  - ".aiq kaydet..." sıkıştırılmış dosyayı, "PNG kaydet..." açılmış resmi kaydeder.
+  - Windows: PNG/JPG dosyasına sağ tık -> "AIQ ile sıkıştır".
 
 Her şey kendi bilgisayarında çalışır, fotoğraflar hiçbir yere gönderilmez.
-Ekran kartı gerekmez. .aiq dosyalarını uygulamaya sürükleyerek tekrar açabilirsin.
-.aiq dosyalarını çift tıklayarak açmak için (Windows): .aiq dosyasına sağ tık -> Birlikte aç ->
-Başka bir uygulama seç -> Diğer uygulamalar -> Bu bilgisayarda başka bir uygulama ara ->
-aiq.exe'yi seç, "Her zaman bu uygulamayı kullan"ı işaretle. Fotoğraf normal resim
-görüntüleyicinde açılır.

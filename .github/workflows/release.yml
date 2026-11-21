@@ -48,6 +48,42 @@ jobs:
           cp target/release/aiq.exe README.md LICENSE docs/HOW_TO_USE.txt dist/aiq-windows-x64/
           cp -r examples dist/aiq-windows-x64/
           cd dist && 7z a -bso0 aiq-windows-x64.zip aiq-windows-x64
+      - name: UI test (install, open an .aiq by its file type, screenshot)
+        if: github.ref == 'refs/heads/masaustu'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory shots | Out-Null
+          Start-Process -Wait dist\AIQ-Setup-windows-x64.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER'
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\AIQ" | Out-File shots\installed.txt
+          (Get-ItemProperty 'HKCU:\Software\Classes\AIQ.Image\shell\open\command').'(default)' | Out-File shots\assoc.txt
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("shots\$name.png")
+          }
+          # like a double-click: the shell opens the file with its registered program
+          Start-Process (Resolve-Path examples\kodim23\aiq.aiq)
+          Start-Sleep 15
+          Shot "windows-open-aiq"
+          Get-Process aiq -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle | Out-File shots\procs.txt
+          Stop-Process -Name aiq -Force -ErrorAction SilentlyContinue
+          Start-Sleep 2
+          & "$env:LOCALAPPDATA\Programs\AIQ\aiq.exe" decode examples\kodim15\aiq.aiq photo.png
+          Start-Process "$env:LOCALAPPDATA\Programs\AIQ\aiq.exe" -ArgumentList (Resolve-Path photo.png)
+          Start-Sleep 20
+          Shot "windows-compress"
+          Stop-Process -Name aiq -Force -ErrorAction SilentlyContinue
+      - name: Upload screenshots
+        if: always() && github.ref == 'refs/heads/masaustu'
+        shell: bash
+        run: |
+          cd shots
+          git init -q && git checkout -q -b ekran-windows && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "UI test screenshots ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" ekran-windows
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -87,6 +123,30 @@ jobs:
           cp aiq README.md LICENSE docs/HOW_TO_USE.txt dist/aiq-macos/
           cp -r examples dist/aiq-macos/
           cd dist && zip -qr aiq-macos.zip aiq-macos
+      - name: UI test (open an .aiq with Finder's default app, screenshot)
+        if: github.ref == 'refs/heads/masaustu'
+        run: |
+          mkdir -p shots
+          cp -R dist/AIQ.app /Applications/
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/AIQ.app
+          open examples/kodim23/aiq.aiq
+          sleep 15
+          screencapture -x shots/macos-open-aiq.png || true
+          ps aux | grep -i "[a]iq" > shots/procs.txt || true
+          pkill -f "AIQ.app/Contents/Resources/aiq" || true
+          ./aiq decode examples/kodim15/aiq.aiq /tmp/photo.png
+          sips -Z 2400 /tmp/photo.png --out /tmp/photo-big.png >/dev/null
+          open -a /Applications/AIQ.app /tmp/photo-big.png
+          sleep 25
+          screencapture -x shots/macos-compress.png || true
+          pkill -f "AIQ.app/Contents/Resources/aiq" || true
+      - name: Upload screenshots
+        if: always() && github.ref == 'refs/heads/masaustu'
+        run: |
+          cd shots
+          git init -q && git checkout -q -b ekran-macos && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "UI test screenshots ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" ekran-macos
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -119,6 +179,29 @@ jobs:
           cp assets/aiq-256.png dist/aiq-linux-x64/aiq.png
           cp -r examples dist/aiq-linux-x64/
           tar -C dist -czf dist/aiq-linux-x64.tar.gz aiq-linux-x64
+      - name: UI test (virtual screen, screenshots)
+        if: github.ref == 'refs/heads/masaustu'
+        run: |
+          sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libgl1-mesa-dri imagemagick >/dev/null
+          mkdir -p shots
+          Xvfb :99 -screen 0 1280x860x24 & sleep 3
+          export DISPLAY=:99
+          unset WAYLAND_DISPLAY
+          ./target/release/aiq examples/kodim23/aiq.aiq > shots/view.log 2>&1 & P=$!
+          sleep 10; import -window root shots/linux-view-wgpu.png; kill $P || true
+          AIQ_RENDERER=glow ./target/release/aiq examples/kodim03/aiq.aiq > shots/glow.log 2>&1 & P=$!
+          sleep 10; import -window root shots/linux-view-glow.png; kill $P || true
+          ./target/release/aiq decode examples/kodim15/aiq.aiq /tmp/photo.png
+          convert /tmp/photo.png -resize 2400x /tmp/photo-big.png
+          ./target/release/aiq /tmp/photo-big.png > shots/compress.log 2>&1 & P=$!
+          sleep 30; import -window root shots/linux-compress.png; kill $P || true
+      - name: Upload screenshots
+        if: always() && github.ref == 'refs/heads/masaustu'
+        run: |
+          cd shots
+          git init -q && git checkout -q -b ekran-linux && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "UI test screenshots ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" ekran-linux
       - uses: actions/upload-artifact@v4
         with:
           name: linux

@@ -16,6 +16,8 @@ const IMAGE_EXT: [&str; 3] = ["png", "jpg", "jpeg"];
 const DEFAULT_LEVEL: u8 = 85;
 
 /// Opens the window (blocks until it is closed). `first` = file to show right away.
+/// Draws with wgpu (DirectX 12 / Metal / Vulkan) unless AIQ_RENDERER=glow (OpenGL), which
+/// main() uses as the second try when wgpu cannot start.
 pub fn run(first: Option<PathBuf>) -> Result<(), String> {
     let mut vp = egui::ViewportBuilder::default()
         .with_title("AIQ")
@@ -27,7 +29,8 @@ pub fn run(first: Option<PathBuf>) -> Result<(), String> {
         let img = img.to_rgba8();
         vp = vp.with_icon(egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() });
     }
-    let opts = eframe::NativeOptions { viewport: vp, ..Default::default() };
+    let renderer = if std::env::var("AIQ_RENDERER").is_ok_and(|r| r == "glow") { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu };
+    let opts = eframe::NativeOptions { viewport: vp, renderer, ..Default::default() };
     eframe::run_native("AIQ", opts, Box::new(move |cc| Ok(Box::new(App::new(cc, first))))).map_err(|e| e.to_string())
 }
 
@@ -179,7 +182,7 @@ impl App {
         self.status = format!("Sıkıştırılıyor (kalite {level})…");
         self.spawn(ctx, move || {
             let t = Instant::now();
-            match server::match_jpeg(&img, level, &eng.cfg, &eng.strat, guess) {
+            match server::match_jpeg(&img, level, &eng.cfg, &eng.strat, guess, true) {
                 Ok(m) => Msg::Encoded { job, level, m, secs: t.elapsed().as_secs_f64() },
                 Err(e) => Msg::Failed { job: Some(job), err: e },
             }
