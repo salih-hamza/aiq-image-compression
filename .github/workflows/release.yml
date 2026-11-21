@@ -56,6 +56,11 @@ jobs:
           Start-Process -Wait dist\AIQ-Setup-windows-x64.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER'
           Get-ChildItem "$env:LOCALAPPDATA\Programs\AIQ" | Out-File shots\installed.txt
           (Get-ItemProperty 'HKCU:\Software\Classes\AIQ.Image\shell\open\command').'(default)' | Out-File shots\assoc.txt
+          # the runner has no graphics driver: give the test install Mesa's software OpenGL
+          $env:GH_TOKEN = "${{ github.token }}"
+          gh release download -R pal1000/mesa-dist-win --pattern "mesa3d-*-release-msvc.7z" -D mesa
+          7z x -y -omesa (Get-ChildItem mesa\*.7z).FullName | Out-Null
+          Copy-Item mesa\x64\*.dll "$env:LOCALAPPDATA\Programs\AIQ\"
           Add-Type -AssemblyName System.Windows.Forms,System.Drawing
           function Shot($name) {
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
