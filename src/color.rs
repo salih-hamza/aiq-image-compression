@@ -27,17 +27,28 @@ pub struct Ycc {
 }
 
 pub fn rgb_to_ycc(img: &RgbImage) -> Ycc {
+    use rayon::prelude::*;
     let (w, h) = (img.width() as usize, img.height() as usize);
     let mut y = Plane::new(w, h);
     let mut cbf = Plane::new(w, h);
     let mut crf = Plane::new(w, h);
-    for (i, p) in img.pixels().enumerate() {
-        let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
-        y.d[i] = 0.299 * r + 0.587 * g + 0.114 * b;
-        cbf.d[i] = -0.168_736 * r - 0.331_264 * g + 0.5 * b + 128.0;
-        crf.d[i] = 0.5 * r - 0.418_688 * g - 0.081_312 * b + 128.0;
-    }
-    Ycc { y, cb: down2(&cbf), cr: down2(&crf) }
+    // rows in parallel (2026-11-21); same per-pixel arithmetic as before
+    let raw = img.as_raw();
+    y.d.par_chunks_mut(w)
+        .zip(cbf.d.par_chunks_mut(w))
+        .zip(crf.d.par_chunks_mut(w))
+        .enumerate()
+        .for_each(|(py, ((yr, cbr), crr))| {
+            let src = &raw[py * w * 3..(py + 1) * w * 3];
+            for (i, p) in src.chunks_exact(3).enumerate() {
+                let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
+                yr[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+                cbr[i] = -0.168_736 * r - 0.331_264 * g + 0.5 * b + 128.0;
+                crr[i] = 0.5 * r - 0.418_688 * g - 0.081_312 * b + 128.0;
+            }
+        });
+    let (cb, cr) = rayon::join(|| down2(&cbf), || down2(&crf));
+    Ycc { y, cb, cr }
 }
 
 fn down2(p: &Plane) -> Plane {

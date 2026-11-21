@@ -92,7 +92,7 @@ pub fn choose_level(planes: &[(&crate::color::Plane, &crate::color::Plane, usize
                 let y0 = by * 8 - 8;
                 buf.copy_from_slice(&rec.d[y0 * w..(y0 + 16) * w]);
                 let rows = (by - 1) * bw..(by + 1) * bw;
-                filter(&mut buf, w, bw, 2, &q[rows.clone()], level, &big[rows], by - 1);
+                filter_strip(&mut buf, w, bw, &q[rows.clone()], level, &big[rows], by - 1);
                 // rows around the middle edge that the next edge does not touch
                 for r in 6..14 {
                     let y = y0 + r;
@@ -111,6 +111,39 @@ pub fn choose_level(planes: &[(&crate::color::Plane, &crate::color::Plane, usize
     let scores: Vec<(u8, f64)> = (0..16u8).into_par_iter().map(|l| (l, sse(l))).collect();
     // lowest error; ties go to the weaker filter
     scores.iter().fold((0u8, f64::MAX), |b, &(l, s)| if s < b.1 { (l, s) } else { b }).0
+}
+
+/// `filter` on a two-block-row strip (16 pixel rows), computing only the rows 6..14 that
+/// `choose_level` measures: vertical edges on rows 6..14 (rows 6..10 feed the horizontal
+/// edge at row 8), then that horizontal edge. Gives exactly the same values on those rows
+/// as the full `filter`, at half the work and without nested threads (2026-11-21).
+fn filter_strip(d: &mut [f32], w: usize, bw: usize, q: &[f32], level: u8, big: &[bool], by0: usize) {
+    if level == 0 || bw == 0 {
+        return;
+    }
+    let k = strength(level);
+    for y in 6..14 {
+        let row = &mut d[y * w..(y + 1) * w];
+        let r0 = (y / 8) * bw;
+        for bx in 1..bw {
+            if bx % 2 == 1 && big[r0 + bx - 1] && big[r0 + bx] {
+                continue;
+            }
+            let thr = k * 0.5 * (q[r0 + bx - 1] + q[r0 + bx]);
+            let x = bx * 8;
+            edge(row, x - 2, x - 1, x, x + 1, thr);
+        }
+    }
+    let (by, y) = (1usize, 8usize);
+    for x in 0..bw * 8 {
+        let bx = x / 8;
+        let i = by * bw + bx;
+        if (by0 + by) % 2 == 1 && big[i - bw] && big[i] {
+            continue;
+        }
+        let thr = k * 0.5 * (q[i - bw] + q[i]);
+        edge(d, (y - 2) * w + x, (y - 1) * w + x, y * w + x, (y + 1) * w + x, thr);
+    }
 }
 
 #[cfg(test)]
