@@ -70,13 +70,15 @@ fn main() {
                 // wgpu could not start: try again in a new process with OpenGL
                 if std::env::var_os("AIQ_RENDERER").is_none() {
                     if let Ok(exe) = std::env::current_exe() {
-                        if let Ok(st) = std::process::Command::new(exe).args(&args).env("AIQ_RENDERER", "glow").status() {
+                        let st = std::process::Command::new(exe).args(&args).env("AIQ_RENDERER", "glow").env("AIQ_FIRST_ERROR", &e).status();
+                        if let Ok(st) = st {
                             std::process::exit(st.code().unwrap_or(1));
                         }
                     }
                 }
                 // no usable graphics at all (e.g. a VM): fall back to the browser app
-                gui::message(&format!("The AIQ window could not be opened ({e}).\nStarting the browser version instead."));
+                let first = std::env::var("AIQ_FIRST_ERROR").map(|f| format!("{f}\n")).unwrap_or_default();
+                gui::message(&format!("The AIQ window could not be opened:\n{first}{e}\n\nStarting the browser version instead."));
                 if let Err(e) = server::run(app_config(true)) {
                     gui::message(&format!("AIQ could not start: {e}"));
                     std::process::exit(1);

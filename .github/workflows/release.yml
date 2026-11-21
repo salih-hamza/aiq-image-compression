@@ -71,7 +71,7 @@ jobs:
           Get-Process aiq -ErrorAction SilentlyContinue | Select-Object Id, MainWindowTitle | Out-File shots\procs.txt
           Stop-Process -Name aiq -Force -ErrorAction SilentlyContinue
           Start-Sleep 2
-          & "$env:LOCALAPPDATA\Programs\AIQ\aiq.exe" decode examples\kodim15\aiq.aiq photo.png
+          Start-Process -Wait "$env:LOCALAPPDATA\Programs\AIQ\aiq.exe" -ArgumentList 'decode','examples\kodim15\aiq.aiq','photo.png'
           Start-Process "$env:LOCALAPPDATA\Programs\AIQ\aiq.exe" -ArgumentList (Resolve-Path photo.png)
           Start-Sleep 20
           Shot "windows-compress"
@@ -182,7 +182,7 @@ jobs:
       - name: UI test (virtual screen, screenshots)
         if: github.ref == 'refs/heads/masaustu'
         run: |
-          sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libgl1-mesa-dri imagemagick >/dev/null
+          sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libgl1-mesa-dri libxkbcommon-x11-0 imagemagick >/dev/null
           mkdir -p shots
           Xvfb :99 -screen 0 1280x860x24 & sleep 3
           export DISPLAY=:99

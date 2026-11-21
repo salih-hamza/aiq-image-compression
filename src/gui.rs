@@ -30,8 +30,32 @@ pub fn run(first: Option<PathBuf>) -> Result<(), String> {
         vp = vp.with_icon(egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() });
     }
     let renderer = if std::env::var("AIQ_RENDERER").is_ok_and(|r| r == "glow") { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu };
-    let opts = eframe::NativeOptions { viewport: vp, renderer, ..Default::default() };
+    let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(c) = &mut wgpu_options.wgpu_setup {
+        c.native_adapter_selector = Some(Arc::new(pick_adapter));
+    }
+    let opts = eframe::NativeOptions { viewport: vp, renderer, wgpu_options, ..Default::default() };
     eframe::run_native("AIQ", opts, Box::new(move |cc| Ok(Box::new(App::new(cc, first))))).map_err(|e| e.to_string())
+}
+
+/// Graphics adapter for the window: a GPU that can draw to it (integrated first: plenty for
+/// showing pictures and easier on laptop batteries), else a software one (e.g. Windows'
+/// WARP on machines or VMs without a graphics driver).
+fn pick_adapter(adapters: &[eframe::wgpu::Adapter], surface: Option<&eframe::wgpu::Surface<'_>>) -> Result<eframe::wgpu::Adapter, String> {
+    use eframe::wgpu::DeviceType;
+    let rank = |a: &eframe::wgpu::Adapter| match a.get_info().device_type {
+        DeviceType::IntegratedGpu => 0,
+        DeviceType::DiscreteGpu => 1,
+        DeviceType::VirtualGpu => 2,
+        DeviceType::Other => 3,
+        DeviceType::Cpu => 4,
+    };
+    adapters
+        .iter()
+        .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
+        .min_by_key(|a| rank(a))
+        .cloned()
+        .ok_or_else(|| format!("no graphics adapter can draw the window ({} found)", adapters.len()))
 }
 
 /// A message box (used when even the window fails).
@@ -294,7 +318,7 @@ impl App {
 
     fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal(|ui| {
-            if ui.button("📂  Aç…").on_hover_text("Bir .aiq dosyası ya da fotoğraf (PNG, JPG) aç").clicked() {
+            if ui.button("🗁  Aç…").on_hover_text("Bir .aiq dosyası ya da fotoğraf (PNG, JPG) aç").clicked() {
                 self.open_dialog(ctx);
             }
             let mut recompress = false;
@@ -364,7 +388,7 @@ impl App {
                         ui.separator();
                         let pct = 100.0 * (1.0 - a / j);
                         let cmp = if pct >= 0.0 { format!("%{pct:.0} daha küçük") } else { format!("%{:.0} daha büyük", -pct) };
-                        ui.label(format!("aynı kalitedeki JPEG {} → AIQ {cmp}", size_text(r.m.jpeg_bytes as u64)))
+                        ui.label(format!("aynı kalitedeki JPEG {}, AIQ {cmp}", size_text(r.m.jpeg_bytes as u64)))
                             .on_hover_text(format!("JPEG kalite {}: PSNR {:.2} dB\nAIQ: PSNR {:.2} dB, {:.1} sn", r.level, r.m.jpeg_psnr, r.m.psnr, r.secs));
                     }
                 }
@@ -415,7 +439,7 @@ impl eframe::App for App {
                 None => {
                     ui.centered_and_justified(|ui| {
                         ui.label(
-                            egui::RichText::new("Bir .aiq dosyasını ya da fotoğrafı buraya sürükleyip bırak\nveya üstteki  📂 Aç…  düğmesini kullan")
+                            egui::RichText::new("Bir .aiq dosyasını ya da fotoğrafı buraya sürükleyip bırak\nveya üstteki  Aç…  düğmesini kullan")
                                 .size(18.0)
                                 .color(egui::Color32::from_gray(170)),
                         );
