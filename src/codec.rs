@@ -21,6 +21,8 @@ const NBANDS: usize = 22;
 const MAGIC: &[u8; 4] = b"AIQ2";
 /// AIQ2 + deblocking levels (since 2026-11-13)
 const MAGIC3: &[u8; 4] = b"AIQ3";
+/// AIQ3 + independent horizontal strips (since 2026-11-21)
+const MAGIC4: &[u8; 4] = b"AIQ4";
 /// "no neighbour" state for the mode context
 const NONE: usize = MAX_MODES;
 
@@ -477,6 +479,11 @@ pub struct EncodeParams<'a> {
     /// (AIQ3, flags bit 4). The oracle decides by cost; the model when the four 8x8
     /// blocks would keep (almost) nothing but their DC.
     pub big: bool,
+    /// AIQ4 strips (2026-11-21): luma pixel rows per horizontal strip (a multiple of 32;
+    /// 0 = whole planes, AIQ2/AIQ3). Every strip of every plane is coded on its own (own
+    /// range coder and contexts, no prediction from the strip above), so encoder and
+    /// decoder can work on all strips at the same time.
+    pub strip: usize,
 }
 
 /// Model path: a 2x2 group whose four 8x8 blocks keep more nonzero AC coefficients than
@@ -533,21 +540,22 @@ pub fn encode_plane(p: &Plane, kind: PlaneKind, prm: &EncodeParams) -> PlaneOut 
     if let Strategy::Oracle(o) = prm.strategy {
         if o.two_pass && prm.set.n() > 1 {
             // pass 1 only provides the neighbours' modes for pass 2 (no samples from it)
-            let first = encode_pass(p, kind, &EncodeParams { sample_rate: 0.0, ..*prm }, None);
-            return encode_pass(p, kind, prm, Some(&first.modes));
+            let first = encode_pass(p, kind, &EncodeParams { sample_rate: 0.0, ..*prm }, None, None);
+            return encode_pass(p, kind, prm, Some(&first.modes), None);
         }
     }
-    encode_pass(p, kind, prm, None)
+    encode_pass(p, kind, prm, None, None)
 }
 
 /// One encoding pass. `prior` = every block's mode from an earlier pass (oracle2): the
 /// oracle then also counts the bits its choice costs the right and lower neighbours.
-fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u8]>) -> PlaneOut {
+/// `norm`: the image-wide texture level when `p` is only a strip of the plane (AIQ4).
+fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u8]>, norm: Option<f32>) -> PlaneOut {
     let t: Tables = tables(prm.set, kind, prm.q, prm.k_lambda);
     let n = prm.set.n();
     let nb = mode_bits(n);
     let (bw, bh) = ((p.w + 7) / 8, (p.h + 7) / 8);
-    let mut enc = Encoder::new();
+    let mut enc = Encoder::with_fast(prm.strip > 0);
     let mut cx = Ctx::new();
     let mut modes = vec![0u8; bw * bh];
     let mut dcs = vec![0f32; bw * bh];
@@ -561,7 +569,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
     // oracle's trade-off depends on this image-wide texture level (one cheap pass).
     let boundary = use_ssim && matches!(prm.strategy, Strategy::Oracle(o) if o.boundary);
     let norm = if use_ssim && matches!(prm.strategy, Strategy::Oracle(_) | Strategy::Model(_)) {
-        ssim_norm(p, bw, bh)
+        norm.unwrap_or_else(|| ssim_norm(p, bw, bh))
     } else {
         0.0
     };
@@ -890,12 +898,13 @@ pub fn decode_plane(
     adaptive: bool,
     fixed_mode: usize,
     big: bool,
+    fast: bool,
 ) -> (Plane, Vec<u8>, Vec<bool>) {
     let t = tables(set, kind, q, 0.0);
     let n = set.n();
     let nb = mode_bits(n);
     let (bw, bh) = ((w + 7) / 8, (h + 7) / 8);
-    let mut dec = Decoder::new(data);
+    let mut dec = Decoder::with_fast(data, fast);
     let mut cx = Ctx::new();
     let mut modes = vec![0u8; bw * bh];
     let mut dcs = vec![0f32; bw * bh];
@@ -986,11 +995,80 @@ impl Encoded {
     }
 }
 
+/// Pixel rows of strip `s` in a plane of height `h` with `rows` rows per strip.
+fn strip_range(s: usize, rows: usize, h: usize) -> (usize, usize) {
+    (s * rows, ((s + 1) * rows).min(h))
+}
+
+/// A copy of rows y0..y1 of a plane (the strip's own picture: edge replication at its
+/// bottom only matters for the last strip, where it is the plane's own bottom edge).
+fn sub_plane(p: &Plane, y0: usize, y1: usize) -> Plane {
+    Plane { w: p.w, h: y1 - y0, d: p.d[y0 * p.w..y1 * p.w].to_vec() }
+}
+
+/// AIQ4: encodes every strip of every plane in parallel and puts the strips' pictures,
+/// modes and big-block maps back together into whole-plane outputs. Returns those and
+/// the coded bytes per plane per strip.
+fn encode_strips(srcs: &[&Plane; 3], prm: &EncodeParams, strip: usize) -> (Vec<PlaneOut>, Vec<Vec<Vec<u8>>>) {
+    use rayon::prelude::*;
+    let h = srcs[0].h;
+    let ns = (h + strip - 1) / strip;
+    // the model's image-level input stays the whole plane's texture level
+    let norms: Vec<Option<f32>> = (0..3)
+        .map(|i| {
+            let p = srcs[i];
+            (i == 0).then(|| ssim_norm(p, (p.w + 7) / 8, (p.h + 7) / 8))
+        })
+        .collect();
+    let jobs: Vec<(usize, usize)> = (0..3).flat_map(|i| (0..ns).map(move |s| (i, s))).collect();
+    let parts: Vec<PlaneOut> = jobs
+        .par_iter()
+        .map(|&(i, s)| {
+            let kind = if i == 0 { PlaneKind::Luma } else { PlaneKind::Chroma };
+            let rows = if i == 0 { strip } else { strip / 2 };
+            let (y0, y1) = strip_range(s, rows, srcs[i].h);
+            let sub = sub_plane(srcs[i], y0, y1);
+            let p = EncodeParams { seed: prm.seed.wrapping_add((i * 1000 + s) as u64 * 7919), ..*prm };
+            encode_pass(&sub, kind, &p, None, norms[i])
+        })
+        .collect();
+    let mut outs = Vec::new();
+    let mut bytes = Vec::new();
+    let mut it = parts.into_iter();
+    for i in 0..3 {
+        let p = srcs[i];
+        let (bw, bh) = ((p.w + 7) / 8, (p.h + 7) / 8);
+        let mut recon = Plane::new(bw * 8, bh * 8);
+        let (mut modes, mut bigmap, mut samples) = (Vec::new(), Vec::new(), Vec::new());
+        let mut hist = [0u64; MAX_MODES];
+        let mut pb = Vec::new();
+        let mut row = 0;
+        for _ in 0..ns {
+            let o = it.next().unwrap();
+            let n = o.recon.d.len();
+            recon.d[row * recon.w..row * recon.w + n].copy_from_slice(&o.recon.d);
+            row += o.recon.h;
+            modes.extend(o.modes);
+            bigmap.extend(o.bigmap);
+            samples.extend(o.samples);
+            for m in 0..MAX_MODES {
+                hist[m] += o.mode_hist[m];
+            }
+            pb.push(o.bytes);
+        }
+        outs.push(PlaneOut { bytes: Vec::new(), recon, mode_hist: hist, samples, modes, bigmap });
+        bytes.push(pb);
+    }
+    (outs, bytes)
+}
+
 pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
     let ycc = color::rgb_to_ycc(img);
     let (w, h) = (img.width() as usize, img.height() as usize);
     let srcs = [&ycc.y, &ycc.cb, &ycc.cr];
-    let outs: Vec<PlaneOut> = {
+    let strip = if prm.strip > 0 { ((prm.strip + 31) / 32 * 32).min(1 << 16) } else { 0 };
+    let mut strip_bytes: Vec<Vec<Vec<u8>>> = Vec::new();
+    let outs: Vec<PlaneOut> = if strip == 0 {
         use rayon::prelude::*;
         (0..3usize)
             .into_par_iter()
@@ -1000,6 +1078,10 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
                 encode_plane(srcs[i], kind, &p)
             })
             .collect()
+    } else {
+        let (outs, bytes) = encode_strips(&srcs, prm, strip);
+        strip_bytes = bytes;
+        outs
     };
     let mut outs = outs;
 
@@ -1027,8 +1109,9 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
 
     let mut bytes = Vec::with_capacity(16 + outs.iter().map(|o| o.bytes.len() + 4).sum::<usize>());
     // AIQ3 when a new tool is used (filter levels and/or big blocks); otherwise exactly AIQ2
-    let v3 = ly > 0 || lc > 0 || prm.big;
-    bytes.extend_from_slice(if v3 { MAGIC3 } else { MAGIC });
+    let v4 = strip > 0;
+    let v3 = v4 || ly > 0 || lc > 0 || prm.big;
+    bytes.extend_from_slice(if v4 { MAGIC4 } else if v3 { MAGIC3 } else { MAGIC });
     bytes.extend_from_slice(&(w as u32).to_le_bytes());
     bytes.extend_from_slice(&(h as u32).to_le_bytes());
     bytes.push(prm.q);
@@ -1040,10 +1123,23 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
     if v3 {
         bytes.push(ly << 4 | lc);
     }
+    if v4 {
+        bytes.extend_from_slice(&((strip / 32) as u16).to_le_bytes());
+    }
     prm.set.write(&mut bytes);
-    for o in &outs {
-        bytes.extend_from_slice(&(o.bytes.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&o.bytes);
+    if v4 {
+        // per plane, per strip: length + range coder stream
+        for planes in &strip_bytes {
+            for st in planes {
+                bytes.extend_from_slice(&(st.len() as u32).to_le_bytes());
+                bytes.extend_from_slice(st);
+            }
+        }
+    } else {
+        for o in &outs {
+            bytes.extend_from_slice(&(o.bytes.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(&o.bytes);
+        }
     }
 
     let mse_y = color::plane_mse(&ycc.y, &outs[0].recon);
@@ -1067,7 +1163,8 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
 
 pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
     // AIQ2, or AIQ3 = AIQ2 + one byte of deblocking levels (luma << 4 | chroma) after flags
-    let v3 = bytes.len() >= 4 && &bytes[0..4] == MAGIC3;
+    let v4 = bytes.len() >= 4 && &bytes[0..4] == MAGIC4;
+    let v3 = v4 || (bytes.len() >= 4 && &bytes[0..4] == MAGIC3);
     if bytes.len() < 15 || !(v3 || &bytes[0..4] == MAGIC) {
         return Err("not an AIQ file".into());
     }
@@ -1083,8 +1180,23 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
     let (levels, hdr) = if v3 { ([bytes[14] >> 4, bytes[14] & 15], 15) } else { ([0, 0], 14) };
     // flags bit 4 (AIQ3 only): 16x16 big blocks are allowed
     let big = v3 && flags & 16 != 0;
+    let (strip, hdr) = if v4 {
+        if bytes.len() < hdr + 2 {
+            return Err("truncated file".into());
+        }
+        (u16::from_le_bytes([bytes[hdr], bytes[hdr + 1]]) as usize * 32, hdr + 2)
+    } else {
+        (0, hdr)
+    };
+    if v4 && strip == 0 {
+        return Err("bad strip height".into());
+    }
     let (set, used) = TableSet::read(&bytes[hdr..])?;
-    let mut pos = hdr + used;
+    let pos = hdr + used;
+    if v4 {
+        return decode_strips(bytes, pos, w, h, q, &set, adaptive, fixed, big, levels, strip);
+    }
+    let mut pos = pos;
     let mut streams = Vec::new();
     for _ in 0..3 {
         if pos + 4 > bytes.len() {
@@ -1104,7 +1216,7 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
     let planes: Vec<Plane> = (0..3usize)
         .into_par_iter()
         .map(|i| {
-            let (mut p, modes, bigmap) = decode_plane(streams[i], dims[i].0, dims[i].1, dims[i].2, q, &set, adaptive, fixed, big);
+            let (mut p, modes, bigmap) = decode_plane(streams[i], dims[i].0, dims[i].1, dims[i].2, q, &set, adaptive, fixed, big, false);
             let level = levels[(i > 0) as usize];
             if level > 0 {
                 let steps = block_steps(&set, dims[i].2, q, &modes);
@@ -1115,4 +1227,123 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
         })
         .collect();
     Ok(color::ycc_to_rgb(&planes[0], &planes[1], &planes[2], w, h))
+}
+
+/// AIQ4 body: per plane, per strip a length and a stream. All strips of all planes are
+/// decoded in parallel, put together, then deblocked per plane as in AIQ3.
+#[allow(clippy::too_many_arguments)]
+fn decode_strips(
+    bytes: &[u8],
+    mut pos: usize,
+    w: usize,
+    h: usize,
+    q: u8,
+    set: &TableSet,
+    adaptive: bool,
+    fixed: usize,
+    big: bool,
+    levels: [u8; 2],
+    strip: usize,
+) -> Result<RgbImage, String> {
+    use rayon::prelude::*;
+    let rd = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as usize;
+    let (cw, ch) = ((w + 1) / 2, (h + 1) / 2);
+    let dims = [(w, h, PlaneKind::Luma), (cw, ch, PlaneKind::Chroma), (cw, ch, PlaneKind::Chroma)];
+    let ns = (h + strip - 1) / strip;
+    let mut jobs = Vec::new();
+    for i in 0..3 {
+        let rows = if i == 0 { strip } else { strip / 2 };
+        for s in 0..ns {
+            if pos + 4 > bytes.len() {
+                return Err("truncated file".into());
+            }
+            let len = rd(pos);
+            pos += 4;
+            if pos + len > bytes.len() {
+                return Err("truncated file".into());
+            }
+            let (y0, y1) = strip_range(s, rows, dims[i].1);
+            if y0 >= y1 {
+                return Err("bad strip layout".into());
+            }
+            jobs.push((i, y1 - y0, &bytes[pos..pos + len]));
+            pos += len;
+        }
+    }
+    let parts: Vec<(Plane, Vec<u8>, Vec<bool>)> = jobs
+        .par_iter()
+        .map(|&(i, sh, data)| decode_plane(data, dims[i].0, sh, dims[i].2, q, set, adaptive, fixed, big, true))
+        .collect();
+    let mut it = parts.into_iter();
+    let mut planes = Vec::new();
+    let mut maps = Vec::new();
+    for i in 0..3 {
+        let (pw, ph) = (dims[i].0, dims[i].1);
+        let (bw, bh) = ((pw + 7) / 8, (ph + 7) / 8);
+        let mut p = Plane::new(bw * 8, bh * 8);
+        let (mut modes, mut bigmap) = (Vec::new(), Vec::new());
+        let mut row = 0;
+        for _ in 0..ns {
+            let (sp, m, b) = it.next().unwrap();
+            let n = sp.d.len();
+            p.d[row * p.w..row * p.w + n].copy_from_slice(&sp.d);
+            row += sp.h;
+            modes.extend(m);
+            bigmap.extend(b);
+        }
+        planes.push(p);
+        maps.push((modes, bigmap));
+    }
+    planes.par_iter_mut().zip(maps.par_iter()).enumerate().for_each(|(i, (p, (modes, bigmap)))| {
+        let level = levels[(i > 0) as usize];
+        if level > 0 {
+            let steps = block_steps(set, dims[i].2, q, modes);
+            let (bw, bh, pw) = (p.w / 8, p.h / 8, p.w);
+            crate::deblock::filter(&mut p.d, pw, bw, bh, &steps, level, bigmap, 0);
+        }
+    });
+    Ok(color::ycc_to_rgb(&planes[0], &planes[1], &planes[2], w, h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::select::Strategy;
+
+    fn test_image(w: u32, h: u32) -> RgbImage {
+        RgbImage::from_fn(w, h, |x, y| {
+            let v = ((x * 7 + y * 3) % 256) as u8;
+            let n = ((x * 31 + y * 17) % 23) as u8;
+            image::Rgb([v, v.wrapping_add(n), 255 - v])
+        })
+    }
+
+    /// AIQ4: the decoder gives exactly the picture the encoder measured, for strip layouts
+    /// with a short last strip and odd sizes.
+    #[test]
+    fn aiq4_strips_roundtrip() {
+        let set = TableSet::parse("annexk:0.6,annexk:1,annexk:1.6,annexk:2.6").unwrap();
+        let strat = Strategy::Fixed(1);
+        for &(w, h, strip) in &[(70u32, 101u32, 32usize), (64, 64, 64), (33, 200, 96), (100, 31, 32)] {
+            let img = test_image(w, h);
+            for &(deblock, big) in &[(false, false), (true, true)] {
+                let prm = EncodeParams {
+                    q: 40,
+                    k_lambda: 0.02,
+                    metric: Metric::Sse,
+                    set: &set,
+                    strategy: &strat,
+                    sample_rate: 0.0,
+                    seed: 1,
+                    deblock,
+                    big,
+                    strip,
+                };
+                let enc = encode_image(&img, &prm);
+                assert_eq!(&enc.bytes[0..4], MAGIC4);
+                let dec = decode_image(&enc.bytes).expect("decodes");
+                assert_eq!(dec.as_raw(), enc.to_rgb().as_raw(), "{w}x{h} strip {strip}");
+            }
+        }
+    }
 }

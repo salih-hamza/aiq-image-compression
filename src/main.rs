@@ -272,6 +272,7 @@ fn cmd_encode(inp: &str, out: &str, o: &Opts) -> Result<(), String> {
         seed: 1,
         deblock: o.contains_key("deblock"),
         big: o.contains_key("big"),
+        strip: get(o, "strip", 0usize)?,
     };
     let t = Instant::now();
     let enc = encode_image(&img, &prm);
@@ -397,6 +398,7 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
                         seed: 1,
                         deblock: dbs[si],
                         big: bigs[si],
+                        strip: 0,
                     };
                     let t = Instant::now();
                     let enc = encode_image(&img, &prm);
@@ -645,7 +647,7 @@ fn cmd_sitepics(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         let encs: Vec<(codec::Encoded, f64)> = (1..=100u8)
             .into_par_iter()
             .map(|q| {
-                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") });
+                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), strip: 0 });
                 let s = color::ssim(&orig_y, &e.planes[0]);
                 (e, s)
             })
@@ -697,7 +699,7 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
 
     let ad = encode_image(
         &img,
-        &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") },
+        &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), strip: 0 },
     );
     // baseline: one fixed table (--baseline, default Annex K) at the quality whose file size
     // is closest to the adaptive file
@@ -708,7 +710,7 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         .map(|fq| {
             encode_image(
                 &img,
-                &EncodeParams { q: fq, k_lambda: k, metric: met, set: &base_set, strategy: &fixed, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") },
+                &EncodeParams { q: fq, k_lambda: k, metric: met, set: &base_set, strategy: &fixed, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), strip: 0 },
             )
         })
         .min_by_key(|e| (e.bytes.len() as i64 - ad.bytes.len() as i64).abs())
@@ -824,7 +826,7 @@ fn cmd_abtest(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("img").to_string();
         let orig_y = color::rgb_to_ycc(&img).y;
         let enc = |s: &Strategy, set: &quant::TableSet, q: u8| {
-            encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set, strategy: s, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") })
+            encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set, strategy: s, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), strip: 0 })
         };
         let ai = enc(&strat, &set, q);
         let target = ai.bytes.len() as i64;
@@ -908,7 +910,7 @@ fn cmd_origtest(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         // our encodes for every quality once, then pick the closest size per ratio
         let encs: Vec<codec::Encoded> = (1..=100u8)
             .into_par_iter()
-            .map(|q| encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big") }))
+            .map(|q| encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), strip: 0 }))
             .collect();
         for &r in &ratios {
             let target = (jb.len() as f64 * r) as i64;
@@ -976,6 +978,7 @@ fn cmd_gen_data(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
                         seed,
                         deblock: false,
                         big: false,
+                        strip: 0,
                     };
                     v.extend(encode_image(&img, &prm).samples);
                 }

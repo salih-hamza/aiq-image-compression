@@ -421,7 +421,7 @@ fn compress(
     let enc = |q: u8| {
         encode_image(
             &img,
-            &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big },
+            &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, strip: 0 },
         )
     };
     let (found, steps) = search_q(same_size, guess, |q| {
