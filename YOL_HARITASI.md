@@ -1,6 +1,6 @@
 # AIQ — Geliştirme yol haritası ve notlar
 
-*Son güncelleme: 21 Kasım 2026, 14:00*
+*Son güncelleme: 21 Kasım 2026, 16:15*
 
 ## Hedefler (öncelik sırasıyla)
 
@@ -55,13 +55,37 @@ Her değişiklik bu dördüyle, sabit test setlerinde eski sürümle karşılaş
 - [x] **Veri seti tamamlandı (21 Kasım 13:36):** 10.000 eğitim fotoğrafı (LSDIR 3.878, Flickr2K 2.590, CLIC telefon 1.038, DIV2K 794, OST 700, CLIC pro 509, Unsplash 491), hepsi PNG, Drive'da 24 paket. Test: 124 fotoğraf (Kodak 24 + CLIC 100). DIV2K valid bulunamadı.
 - [x] `AIQ/notebooklar/AIQ_2_baslangic_olcumu.ipynb` hazır: codec'i Colab'da derler, AIQ'yu JPEG ile karşılaştırır (BD-rate: Butteraugli, SSIM, PSNR, Cb/Cr; hız; açıcı tutarlılığı). Sonuçlar `AIQ/olcumler/baslangic/`.
   - İlk denemede Butteraugli kuruldu (apt `libjxl-devtools`). SSIMULACRA2 kurulamadı (paket içermiyor, `cargo install ssimulacra2_rs` derleme hatası); sonraki notebook'ta başka yolla eklenecek.
-  - iPad'den çalıştırırken bağlantı koptu; ölçüm başlamadı.
+  - Ölçüm 21 Kasım 16:06'da tamamlandı, sonuçlar aşağıda.
 
 ## Sıradaki adım (sen, bilgisayar başında)
 
 1. `GITHUB_TOKEN` secret'ı Colab'da ekli olmalı (yoksa aşağıdaki 9. adım).
 2. `AIQ_2_baslangic_olcumu` → **Runtime → Change runtime type → CPU** → **Run all**. ~30–60 dk, sekme açık ve bilgisayar uyanık kalsın.
 3. Bitince "6) Rapor" çıktısını Claude'a gönder (ya da "baksana" de, Drive'dan okur).
+
+## Başlangıç ölçümü sonuçları (21 Kasım 2026, commit c183c4e)
+
+124 test fotoğrafı (Kodak 24 + CLIC 100), web uygulaması ayarları. BD-rate: aynı kalitede AIQ dosyası JPEG'e göre (negatif = AIQ daha küçük).
+
+| Ölçü | Ortalama | Medyan | AIQ'nun daha iyi olduğu fotoğraf |
+|---|---|---|---|
+| Butteraugli (göze en yakın) | **−10,2%** | −7,7% | %66 |
+| SSIM (parlaklık) | −35,7% | −32,0% | %100 |
+| PSNR-RGB | −31,5% | −29,0% | %100 |
+| Renk Cb / Cr | −22,0% / −22,0% | −23,7% / −24,7% | %82 |
+
+- **Düşük bit hızında** (q20–40) güçlü: Butteraugli −19%. **Yüksek bit hızında** (q55–85) zayıf: Butteraugli −4%.
+- **Kodak'ta Butteraugli'ye göre JPEG'den %2,5 kötü**, CLIC'te −13%.
+- AIQ en yüksek q85'te ~0,96 bpp'ye çıkıyor; yüksek kalite aralığı (1–3 bpp) ölçülmedi.
+- **Hız** (ms/megapiksel): AIQ sıkıştırma 233, açma 72. JPEG (libjpeg-turbo) sıkıştırma 13, açma 10. Açma ~7 kat yavaş.
+- **Açıcı tutarlılığı:** Kusursuz (en büyük fark 0,005 dB, yuvarlama).
+- SSIMULACRA2 ölçülemedi (araç kurulamadı).
+
+**Sonuç:** Model SSIM'e göre eğitildiği için SSIM'de çok iyi, göze yakın ölçüde (Butteraugli) kazanç küçük. Öncelikler buna göre güncellendi:
+1. Entropi kodlama (komşu bağlamı + işaret tahmini): kaliteyi değiştirmeden tüm ölçülerde boyut kazancı.
+2. Algısal ölçüyle yeniden etiketleme (Butteraugli/SSIMULACRA2'ye yakın bir ölçü): göze görünen kalite.
+3. Decoder hızlandırma (SIMD IDCT, deblock): açma hızı JPEG'e yaklaşmalı.
+4. Ölçüme yüksek kalite aralığını (q90–98) ve SSIMULACRA2'yi eklemek.
 
 ## Senin yapacakların (ilk kurulum, tamamlandı)
 
