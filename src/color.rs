@@ -66,20 +66,52 @@ fn up2(p: &Plane, x: usize, y: usize) -> f32 {
 }
 
 pub fn ycc_to_rgb(y: &Plane, cb: &Plane, cr: &Plane, w: usize, h: usize) -> RgbImage {
-    let mut img = RgbImage::new(w as u32, h as u32);
-    for py in 0..h {
-        for px in 0..w {
-            let yy = y.at(px, py);
-            let b_ = up2(cb, px, py) - 128.0;
-            let r_ = up2(cr, px, py) - 128.0;
+    use rayon::prelude::*;
+    // Same arithmetic as `up2` per pixel (bit-identical output), but the column positions
+    // and weights are computed once, rows run in parallel, and rounding avoids the slow
+    // libm `roundf` call (2026-11-21: this function was ~55% of decode time).
+    let cols: Vec<(usize, f32)> = (0..w)
+        .map(|x| {
+            let sx = ((x as f32 + 0.5) * 0.5 - 0.5).max(0.0);
+            let x0 = sx as usize;
+            (x0, sx - x0 as f32)
+        })
+        .collect();
+    let mut buf = vec![0u8; w * h * 3];
+    buf.par_chunks_mut(w * 3).enumerate().for_each(|(py, row)| {
+        let sy = ((py as f32 + 0.5) * 0.5 - 0.5).max(0.0);
+        let y0 = sy as usize;
+        let fy = sy - y0 as f32;
+        let yrow = &y.d[py.min(y.h - 1) * y.w..];
+        for (px, out) in row.chunks_exact_mut(3).enumerate() {
+            let (x0, fx) = cols[px];
+            let bil = |p: &Plane| {
+                let a = p.at(x0, y0) * (1.0 - fx) + p.at(x0 + 1, y0) * fx;
+                let b = p.at(x0, y0 + 1) * (1.0 - fx) + p.at(x0 + 1, y0 + 1) * fx;
+                a * (1.0 - fy) + b * fy
+            };
+            let yy = yrow[px.min(y.w - 1)];
+            let b_ = bil(cb) - 128.0;
+            let r_ = bil(cr) - 128.0;
             let r = yy + 1.402 * r_;
             let g = yy - 0.344_136 * b_ - 0.714_136 * r_;
             let b = yy + 1.772 * b_;
-            let c = |v: f32| v.round().clamp(0.0, 255.0) as u8;
-            img.put_pixel(px as u32, py as u32, image::Rgb([c(r), c(g), c(b)]));
+            out[0] = round_u8(r);
+            out[1] = round_u8(g);
+            out[2] = round_u8(b);
         }
-    }
-    img
+    });
+    RgbImage::from_raw(w as u32, h as u32, buf).expect("buffer size matches")
+}
+
+/// `v.round().clamp(0.0, 255.0) as u8` without the libm call: clamp first (same result,
+/// since round(-0.4) = -0 clamps to 0 and round(254.6) = 255), then round half away from
+/// zero on a non-negative value with an exact truncation.
+#[inline]
+fn round_u8(v: f32) -> u8 {
+    let v = v.clamp(0.0, 255.0);
+    let t = v as u32;
+    (t + (v - t as f32 >= 0.5) as u32) as u8
 }
 
 /// MSE between an original plane and a (possibly padded) reconstruction,
