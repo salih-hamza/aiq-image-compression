@@ -29,6 +29,12 @@ pub fn dct() -> &'static Dct {
 }
 
 impl Dct {
+    /// Basis value of frequency `u` at pixel position `x` (orthonormal, as in `forward`).
+    #[inline]
+    pub fn basis(&self, u: usize, x: usize) -> f32 {
+        self.c[u][x]
+    }
+
     /// x: pixels row-major [y*8+x]  ->  F[v*8+u] (v = vertical frequency).
     pub fn forward(&self, x: &[f32; 64]) -> [f32; 64] {
         let c = &self.c;

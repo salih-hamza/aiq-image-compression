@@ -45,6 +45,13 @@ pub struct Ctx {
     sig16: [[[u16; 3]; NBANDS16]; MAX_MODES],
     gt1_16: [[[u16; 3]; 4]; MAX_MODES],
     mag16: [[[u16; 16]; 4]; MAX_MODES],
+    // AIQ4 neighbour contexts (2026-11-21), see `Nb`
+    sig_n: [[[[u16; 3]; NLVL]; NBANDS]; MAX_MODES],
+    gt1_n: [[[[u16; 3]; NLVL]; 4]; MAX_MODES],
+    last_n: [[[u16; 64]; NLAST]; MAX_MODES],
+    /// AIQ4 sign prediction: "sign differs from the prediction", by confidence,
+    /// magnitude class and frequency class
+    sgn: [[[u16; 3]; 3]; 3],
 }
 
 const NBANDS16: usize = 26;
@@ -66,6 +73,10 @@ impl Ctx {
             sig16: [[[PROB_INIT; 3]; NBANDS16]; MAX_MODES],
             gt1_16: [[[PROB_INIT; 3]; 4]; MAX_MODES],
             mag16: [[[PROB_INIT; 16]; 4]; MAX_MODES],
+            sig_n: [[[[PROB_INIT; 3]; NLVL]; NBANDS]; MAX_MODES],
+            gt1_n: [[[[PROB_INIT; 3]; NLVL]; 4]; MAX_MODES],
+            last_n: [[[PROB_INIT; 64]; NLAST]; MAX_MODES],
+            sgn: [[[PROB_INIT; 3]; 3]; 3],
         })
     }
 }
@@ -203,6 +214,131 @@ fn big_ctx(bigmap: &[bool], bw: usize, bx: usize, by: usize) -> usize {
 /// The 8x8 blocks of a 16x16 block, as (dx, dy) offsets.
 const QUAD: [(usize, usize); 4] = [(0, 0), (1, 0), (0, 1), (1, 1)];
 
+// ---------------------------------------------------------------- AIQ4 neighbour contexts
+/// Level classes of the neighbours' amplitude at one frequency, in units of this block's step.
+const NLVL: usize = 4;
+/// Classes of the neighbours' last nonzero position.
+const NLAST: usize = 5;
+
+/// What the left and upper 8x8 blocks (already coded, same strip) say about this block:
+/// per zigzag position a class of their dequantized amplitude relative to this block's
+/// step, and a class of their last nonzero position. Textured neighbours make nonzero
+/// coefficients (and a late last one) more likely; flat ones make zeros more likely.
+pub struct Nb {
+    lvl: [u8; 64],
+    last: u8,
+}
+
+/// Per-block record kept for the neighbours: |q| * step per zigzag position, last position.
+#[derive(Clone, Copy)]
+struct Seen {
+    amp: [f32; 64],
+    last: u8,
+}
+
+const UNSEEN: Seen = Seen { amp: [0.0; 64], last: 0 };
+
+fn seen_of(q: &[i32; 64], step: &[f32; 64]) -> Seen {
+    let mut amp = [0f32; 64];
+    let mut last = 0u8;
+    for k in 1..64 {
+        if q[k] != 0 {
+            amp[k] = q[k].unsigned_abs() as f32 * step[ZIGZAG[k]];
+            last = k as u8;
+        }
+    }
+    Seen { amp, last }
+}
+
+fn neighbours(seen: &[Seen], bw: usize, bx: usize, by: usize, step: &[f32; 64]) -> Nb {
+    let i = by * bw + bx;
+    let l = (bx > 0).then(|| &seen[i - 1]);
+    let a = (by > 0).then(|| &seen[i - bw]);
+    let mut lvl = [0u8; 64];
+    let (sum_last, n) = match (l, a) {
+        (Some(l), Some(a)) => (l.last as u32 + a.last as u32, 2),
+        (Some(x), None) | (None, Some(x)) => (x.last as u32, 1),
+        _ => (0, 0),
+    };
+    if n > 0 {
+        for k in 1..64 {
+            let amp = l.map_or(0.0, |s| s.amp[k]) + a.map_or(0.0, |s| s.amp[k]);
+            let r = amp * (2.0 / n as f32) / step[ZIGZAG[k]];
+            lvl[k] = if r < 0.5 {
+                0
+            } else if r < 1.5 {
+                1
+            } else if r < 3.5 {
+                2
+            } else {
+                3
+            };
+        }
+    }
+    let avg = (sum_last + n / 2) / n.max(1);
+    let last = match avg {
+        0 => 0,
+        1..=3 => 1,
+        4..=10 => 2,
+        11..=25 => 3,
+        _ => 4,
+    };
+    Nb { lvl, last }
+}
+
+// ---------------------------------------------------------------- AIQ4 sign prediction
+/// Highest zigzag position whose sign is predicted.
+const SGN_K: usize = 63;
+
+/// Contribution of a unit coefficient (raster index) to the block's left column (0..8)
+/// and top row (8..16) pixels.
+fn boundary_basis() -> &'static [[f32; 16]; 64] {
+    static B: std::sync::OnceLock<[[f32; 16]; 64]> = std::sync::OnceLock::new();
+    B.get_or_init(|| {
+        let d = dct();
+        let mut b = [[0f32; 16]; 64];
+        for i in 0..64 {
+            let (v, u) = (i / 8, i % 8);
+            for j in 0..8 {
+                b[i][j] = d.basis(v, j) * d.basis(u, 0); // left column, row j
+                b[i][8 + j] = d.basis(v, 0) * d.basis(u, j); // top row, column j
+            }
+        }
+        b
+    })
+}
+
+/// Sign prediction for the low frequencies of an 8x8 block (2026-11-21): a coefficient's
+/// sign is guessed as the one that makes the block's left column / top row continue the
+/// already decoded neighbour pixels best, given the DC and the coefficients before it.
+/// The coder then only sends whether the guess was wrong, with an adaptive probability.
+pub struct SignPred {
+    /// neighbour pixels next to the left column (0..8) and top row (8..16), minus 128
+    t: [f32; 16],
+    /// 1 where that neighbour exists (same strip), else 0
+    w: [f32; 16],
+    step: [f32; 64],
+    dc_pred: f32,
+}
+
+fn sign_pred(recon: &Plane, bx: usize, by: usize, step: &[f32; 64], dc_pred: f32) -> Option<SignPred> {
+    if bx == 0 && by == 0 {
+        return None;
+    }
+    let (mut t, mut w) = ([0f32; 16], [0f32; 16]);
+    for j in 0..8 {
+        if bx > 0 {
+            t[j] = recon.d[(by * 8 + j) * recon.w + bx * 8 - 1] - 128.0;
+            w[j] = 1.0;
+        }
+        if by > 0 {
+            t[8 + j] = recon.d[(by * 8 - 1) * recon.w + bx * 8 + j] - 128.0;
+            w[8 + j] = 1.0;
+        }
+    }
+    Some(SignPred { t, w, step: *step, dc_pred })
+}
+
 /// Bits needed to send a mode index out of n.
 #[inline]
 pub fn mode_bits(n: usize) -> u32 {
@@ -278,13 +414,24 @@ fn code_mode<C: Coder>(c: &mut C, ctx: &mut [u16; 15], nb: u32, m: usize) -> usi
 
 /// Codes one quantized block. q is in zigzag order, q[0] = DC prediction residual.
 /// Encoder: q is read. Decoder: q must be all zeros and is filled in.
-fn code_block<C: Coder>(c: &mut C, cx: &mut Ctx, mode: usize, q: &mut [i32; 64]) {
+/// `nb`: AIQ4 neighbour contexts; None = the AIQ2/AIQ3 contexts.
+/// `sp`: AIQ4 sign prediction (None = signs are sent as plain bits).
+fn code_block<C: Coder>(c: &mut C, cx: &mut Ctx, mode: usize, q: &mut [i32; 64], nb: Option<&Nb>, sp: Option<&SignPred>) {
     // DC residual
     let nz = c.bit(&mut cx.dc_nz[mode], (q[0] != 0) as u32);
     if nz == 1 {
         let s = c.bypass((q[0] < 0) as u32);
         let m = code_eg(c, &mut cx.dc_eg[mode], q[0].unsigned_abs().saturating_sub(1)) + 1;
         q[0] = if s == 1 { -(m as i32) } else { m as i32 };
+    }
+    // AIQ4 sign prediction: boundary pixels of the partial reconstruction so far
+    let bb = boundary_basis();
+    let mut bnd = [0f32; 16];
+    if let Some(p) = sp {
+        let dc = p.dc_pred + q[0] as f32 * p.step[0];
+        for j in 0..16 {
+            bnd[j] = dc * bb[0][j];
+        }
     }
     // AC
     let mut last_enc = 0usize;
@@ -294,7 +441,10 @@ fn code_block<C: Coder>(c: &mut C, cx: &mut Ctx, mode: usize, q: &mut [i32; 64])
             break;
         }
     }
-    let last = code_tree6(c, &mut cx.last[mode], last_enc as u32) as usize;
+    let last = match nb {
+        Some(n) => code_tree6(c, &mut cx.last_n[mode][n.last as usize], last_enc as u32) as usize,
+        None => code_tree6(c, &mut cx.last[mode], last_enc as u32) as usize,
+    };
     for k in 1..=last {
         let n1 = (k >= 2 && q[k - 1] != 0) as usize;
         let n2 = (k >= 3 && q[k - 2] != 0) as usize;
@@ -302,14 +452,46 @@ fn code_block<C: Coder>(c: &mut C, cx: &mut Ctx, mode: usize, q: &mut [i32; 64])
         let sig = if k == last {
             1
         } else {
-            c.bit(&mut cx.sig[mode][band(k)][nzc], (q[k] != 0) as u32)
+            let ctx = match nb {
+                Some(n) => &mut cx.sig_n[mode][band(k)][n.lvl[k] as usize][nzc],
+                None => &mut cx.sig[mode][band(k)][nzc],
+            };
+            c.bit(ctx, (q[k] != 0) as u32)
         };
         if sig == 1 {
             let bc = bandc(k);
             let a = q[k].unsigned_abs().saturating_sub(1);
-            let g = c.bit(&mut cx.gt1[mode][bc][nzc], (a > 0) as u32);
+            let gctx = match nb {
+                Some(n) => &mut cx.gt1_n[mode][bc][n.lvl[k] as usize][nzc],
+                None => &mut cx.gt1[mode][bc][nzc],
+            };
+            let g = c.bit(gctx, (a > 0) as u32);
             let mag = if g == 1 { 2 + code_eg(c, &mut cx.mag[mode][bc], a.saturating_sub(1)) } else { 1 };
-            let s = c.bypass((q[k] < 0) as u32);
+            let s = match sp {
+                Some(p) if k <= SGN_K => {
+                    let i = ZIGZAG[k];
+                    let amp = mag as f32 * p.step[i];
+                    let (mut dot, mut vv) = (0f32, 0f32);
+                    for j in 0..16 {
+                        let v = bb[i][j] * amp;
+                        dot += p.w[j] * v * (p.t[j] - bnd[j]);
+                        vv += p.w[j] * v * v;
+                    }
+                    let guess = (dot < 0.0) as u32; // 1 = negative
+                    let r = dot.abs() / (vv + 1e-6);
+                    let conf = if r < 0.5 { 0 } else if r < 1.5 { 1 } else { 2 };
+                    let mc = (mag as usize - 1).min(2);
+                    let kc = if k <= 2 { 0 } else if k <= 14 { 1 } else { 2 };
+                    let wrong = c.bit(&mut cx.sgn[conf][mc][kc], ((q[k] < 0) as u32) ^ guess);
+                    let s = wrong ^ guess;
+                    let sv = if s == 1 { -amp } else { amp };
+                    for j in 0..16 {
+                        bnd[j] += bb[i][j] * sv;
+                    }
+                    s
+                }
+                _ => c.bypass((q[k] < 0) as u32),
+            };
             q[k] = if s == 1 { -(mag as i32) } else { mag as i32 };
         } else {
             q[k] = 0;
@@ -555,8 +737,10 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
     let n = prm.set.n();
     let nb = mode_bits(n);
     let (bw, bh) = ((p.w + 7) / 8, (p.h + 7) / 8);
-    let mut enc = Encoder::with_fast(prm.strip > 0);
+    let v4 = prm.strip > 0;
+    let mut enc = Encoder::with_fast(v4);
     let mut cx = Ctx::new();
+    let mut seen = vec![UNSEEN; if v4 { bw * bh } else { 0 }];
     let mut modes = vec![0u8; bw * bh];
     let mut dcs = vec![0f32; bw * bh];
     let mut recon = Plane::new(bw * 8, bh * 8);
@@ -673,7 +857,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                                 let mut est = CostEst::new();
                                 code_mode(&mut est, &mut cx.mode[sctx], nb, m);
                                 let mut tmp = qb.q;
-                                code_block(&mut est, cx, m, &mut tmp);
+                                code_block(&mut est, cx, m, &mut tmp, None, None);
                                 let dist = if use_ssim { (1.0 - block_ssim(b8, &d.inverse(&qb.rec))) * norm } else { qb.dist };
                                 let j = dist + lam * est.bits;
                                 if j < best.2 {
@@ -702,7 +886,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                             let mut est = CostEst::new();
                             code_mode(&mut est, &mut cx.mode[mode_ctx(lm, am)], nb, m);
                             let mut tmp = qb.q;
-                            code_block(&mut est, cx, m, &mut tmp);
+                            code_block(&mut est, cx, m, &mut tmp, None, None);
                             let dist = if use_ssim { (1.0 - block_ssim(b8, &d.inverse(&qb.rec))) * norm } else { qb.dist };
                             let z = qb.q[1..].iter().filter(|v| **v != 0).count();
                             (m, qb.rec[0], dist + lam * est.bits, z)
@@ -798,7 +982,8 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                         let mut est = CostEst::new();
                         code_mode(&mut est, &mut cx.mode[mctx], nb, m);
                         let mut tmp = qb.q;
-                        code_block(&mut est, &mut cx, m, &mut tmp);
+                        let nbm = v4.then(|| neighbours(&seen, bw, bx, by, &t.step[m]));
+                        code_block(&mut est, &mut cx, m, &mut tmp, nbm.as_ref(), None);
                         let dist = if use_ssim {
                             // the expensive part: reconstruct the pixels for every candidate
                             let px = d.inverse(&qb.rec);
@@ -877,7 +1062,12 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                 code_mode(&mut enc, &mut cx.mode[mctx], nb, mode);
             }
             let mut qq = qb.q;
-            code_block(&mut enc, &mut cx, mode, &mut qq);
+            let nbm = v4.then(|| neighbours(&seen, bw, bx, by, &t.step[mode]));
+            let spm = if v4 { sign_pred(&recon, bx, by, &t.step[mode], pred) } else { None };
+            code_block(&mut enc, &mut cx, mode, &mut qq, nbm.as_ref(), spm.as_ref());
+            if v4 {
+                seen[idx] = seen_of(&qb.q, &t.step[mode]);
+            }
             modes[idx] = mode as u8;
             dcs[idx] = qb.rec[0];
             hist[mode] += 1;
@@ -906,6 +1096,7 @@ pub fn decode_plane(
     let (bw, bh) = ((w + 7) / 8, (h + 7) / 8);
     let mut dec = Decoder::with_fast(data, fast);
     let mut cx = Ctx::new();
+    let mut seen = vec![UNSEEN; if fast { bw * bh } else { 0 }];
     let mut modes = vec![0u8; bw * bh];
     let mut dcs = vec![0f32; bw * bh];
     let mut recon = Plane::new(bw * 8, bh * 8);
@@ -952,8 +1143,13 @@ pub fn decode_plane(
                 fixed_mode.min(n - 1)
             };
             let mut q = [0i32; 64];
-            code_block(&mut dec, &mut cx, mode, &mut q);
+            let nbm = fast.then(|| neighbours(&seen, bw, bx, by, &t.step[mode]));
             let pred = dc_pred(&dcs, bw, bx, by);
+            let spm = if fast { sign_pred(&recon, bx, by, &t.step[mode], pred) } else { None };
+            code_block(&mut dec, &mut cx, mode, &mut q, nbm.as_ref(), spm.as_ref());
+            if fast {
+                seen[idx] = seen_of(&q, &t.step[mode]);
+            }
             let rec = dequantize(&q, &t.step[mode], pred);
             modes[idx] = mode as u8;
             dcs[idx] = rec[0];
