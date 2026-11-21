@@ -1,10 +1,15 @@
 //! aiq — DCT image codec with per-block quantization-mode choice (fixed / oracle / rule / AI).
+// The desktop build is a windowed app on Windows (no console window when double-clicked);
+// command-line use attaches to the console it was started from (see attach_console).
+#![cfg_attr(all(windows, feature = "gui"), windows_subsystem = "windows")]
 
 mod codec;
 mod color;
 mod dataset;
 mod dct;
 mod deblock;
+#[cfg(feature = "gui")]
+mod gui;
 mod metrics;
 mod quant;
 mod rc;
@@ -53,19 +58,28 @@ aiq — AI-guided adaptive quantization codec
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Desktop build: no arguments, or a single file (double-clicked .aiq, "Open with",
+    // dropped on the program) opens the window.
+    #[cfg(feature = "gui")]
+    {
+        let one_file = args.len() == 1 && std::path::Path::new(&args[0]).is_file();
+        if args.is_empty() || one_file {
+            let first = one_file.then(|| std::path::PathBuf::from(&args[0]));
+            if let Err(e) = gui::run(first) {
+                // no usable graphics (e.g. a VM without OpenGL): fall back to the browser app
+                gui::message(&format!("The AIQ window could not be opened ({e}).\nStarting the browser version instead."));
+                if let Err(e) = server::run(app_config(true)) {
+                    gui::message(&format!("AIQ could not start: {e}"));
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        attach_console();
+    }
     // No arguments (e.g. double-clicked): start the web app and open the browser.
     if args.is_empty() {
-        let res = server::run(server::Config {
-            port: 8099,
-            model: None,
-            set: quant::TableSet::parse(RELEASE_SET).expect("valid table set"),
-            k: 0.08,
-            deblock: true,
-            big: true,
-            strip: RELEASE_STRIP,
-            open_browser: true,
-        });
-        if let Err(e) = res {
+        if let Err(e) = server::run(app_config(true)) {
             eprintln!("error: {e}");
             eprintln!("Press Enter to close.");
             let _ = std::io::stdin().read_line(&mut String::new());
@@ -95,6 +109,7 @@ fn main() {
         "abtest" if pos.len() >= 3 => cmd_abtest(&pos[1], &pos[2], &opt),
         "origtest" if pos.len() >= 3 => cmd_origtest(&pos[1], &pos[2], &opt),
         "sitepics" if pos.len() >= 3 => cmd_sitepics(&pos[1], &pos[2], &opt),
+        "calib" if pos.len() >= 3 => cmd_calib(&pos[1], &pos[2], &opt),
         "serve" => cmd_serve(&opt),
         "fit-rule" if pos.len() >= 3 => cmd_fit_rule(&pos[1], &pos[2]),
         "eval" if pos.len() >= 2 => cmd_eval(&pos[1], &opt),
@@ -130,6 +145,35 @@ fn view_aiq(path: &str) -> Result<(), String> {
         println!("Decoded to {p}");
     }
     Ok(())
+}
+
+/// Settings of the released app (web and desktop): built-in model, release tables, AIQ4.
+fn app_config(open_browser: bool) -> server::Config {
+    server::Config {
+        port: 8099,
+        model: None,
+        set: quant::TableSet::parse(RELEASE_SET).expect("valid table set"),
+        k: 0.08,
+        deblock: true,
+        big: true,
+        strip: RELEASE_STRIP,
+        open_browser,
+    }
+}
+
+/// Windowed (desktop) build on Windows: print to the console the command was typed in.
+#[cfg(feature = "gui")]
+fn attach_console() {
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn AttachConsole(process_id: u32) -> i32;
+        }
+        // ATTACH_PARENT_PROCESS; fails harmlessly when there is no parent console
+        unsafe {
+            AttachConsole(u32::MAX);
+        }
+    }
 }
 
 type Opts = HashMap<String, String>;
@@ -662,6 +706,48 @@ fn cmd_serve(o: &Opts) -> Result<(), String> {
         strip: get(o, "strip", RELEASE_STRIP)?,
         open_browser: !o.contains_key("no-browser"),
     })
+}
+
+/// Data for the app's one-shot quality prediction (scripts/fit_qpred.py): per photo the
+/// luma SSIM and size of the app's AIQ files on a q grid and of JPEG on a quality grid.
+/// CSV rows: file,w,h,codec,q,bytes,ssim
+fn cmd_calib(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
+    use std::io::Write;
+    let files = list_images(dir, get(o, "limit", usize::MAX)?)?;
+    let cfg = app_config(false);
+    let strat = Strategy::Model(Mlp::builtin());
+    let aq: Vec<u8> = (1..=100u8).filter(|q| q % 3 == 1 || *q == 100).collect();
+    let jq: Vec<u8> = (5..=100u8).filter(|q| q % 5 == 0).collect();
+    let mut f = std::fs::File::create(out).map_err(|e| e.to_string())?;
+    writeln!(f, "file,w,h,codec,q,bytes,ssim").map_err(|e| e.to_string())?;
+    for p in &files {
+        let img = load_rgb(p)?;
+        let sref = color::SsimRef::new(&color::rgb_to_ycc(&img).y);
+        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("?");
+        let t = Instant::now();
+        let a: Vec<(u8, usize, f64)> = aq
+            .par_iter()
+            .map(|&q| {
+                let e = encode_image(&img, &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, strip: cfg.strip });
+                (q, e.bytes.len(), sref.ssim(&e.planes[0]))
+            })
+            .collect();
+        let j: Vec<(u8, usize, f64)> = jq
+            .par_iter()
+            .map(|&q| {
+                let b = jpeg_encode(&img, q).unwrap();
+                let d = jpeg_decode(&b).unwrap();
+                (q, b.len(), sref.ssim(&color::rgb_to_ycc(&d).y))
+            })
+            .collect();
+        for (c, v) in [("aiq", &a), ("jpeg", &j)] {
+            for (q, b, s) in v {
+                writeln!(f, "{name},{},{},{c},{q},{b},{s:.6}", img.width(), img.height()).map_err(|e| e.to_string())?;
+            }
+        }
+        eprintln!("{name}: {:.1}s", t.elapsed().as_secs_f64());
+    }
+    Ok(())
 }
 
 /// Side-by-side material for the website: per image a JPEG at --ref-q (default 85) and

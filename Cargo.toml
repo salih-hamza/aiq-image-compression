@@ -11,10 +11,18 @@ burn = { version = "0.22.1", default-features = false, features = ["std", "optim
 jpeg-encoder = "0.7.1"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 tiny_http = "0.12.0"
+# desktop app (feature "gui"): native window + file dialogs
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"], optional = true }
+rfd = { version = "0.15", optional = true }
+
+[build-dependencies]
+# Windows icon resource for the desktop build
+embed-resource = { version = "2.4", optional = true }
 
 [features]
 default = []
 train = ["dep:burn"]
+gui = ["dep:eframe", "dep:rfd", "dep:embed-resource"]
 
 [profile.release]
 opt-level = 3

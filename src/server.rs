@@ -532,3 +532,56 @@ fn compress(
     );
     Ok((json, Job { files }, aq))
 }
+
+/// Result of [`match_jpeg`]: an AIQ file and the JPEG it was matched against.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub struct Matched {
+    /// the .aiq file
+    pub bytes: Vec<u8>,
+    /// what the file decodes to
+    pub rgb: RgbImage,
+    /// AIQ quality knob that was chosen
+    pub q: u8,
+    pub jpeg_bytes: usize,
+    pub psnr: f64,
+    pub jpeg_psnr: f64,
+}
+
+/// The desktop app's compression (same rule as the web app's "same quality" mode): the
+/// smallest AIQ file whose SSIM is at least that of a JPEG at quality `jq`. `guess` is the
+/// AIQ quality found for the same photo last time (speeds up the search). The file is
+/// checked to decode to exactly the returned image.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn match_jpeg(img: &RgbImage, jq: u8, cfg: &Config, strat: &Strategy, guess: Option<u8>) -> Result<Matched, String> {
+    if img.width() < 8 || img.height() < 8 || img.width() > 16384 || img.height() > 16384 {
+        return Err("image must be between 8 and 16384 pixels per side".into());
+    }
+    let (refo, sref) = rayon::join(
+        || encode_reference("jpeg", img, jq),
+        || color::SsimRef::new(&color::rgb_to_ycc(img).y),
+    );
+    let refo = refo?;
+    let jssim = sref.ssim(&color::rgb_to_ycc(&refo.decoded).y);
+    let jpeg_psnr = color::psnr(color::rgb_mse(img, &refo.decoded));
+    let enc = |q: u8| {
+        encode_image(
+            img,
+            &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, strip: cfg.strip },
+        )
+    };
+    let (found, _) = search_q(false, guess, |q| {
+        let e = enc(q);
+        let ok = sref.ssim(&e.planes[0]) >= jssim;
+        (ok, ok.then_some(e))
+    });
+    let (q, e) = match found {
+        Some((q, Some(e))) => (q, e),
+        _ => (100, enc(100)),
+    };
+    let rgb = e.to_rgb();
+    if decode_image(&e.bytes)?.as_raw() != rgb.as_raw() {
+        return Err("internal error: decode mismatch".into());
+    }
+    let psnr = color::psnr(color::rgb_mse(img, &rgb));
+    Ok(Matched { bytes: e.bytes, rgb, q, jpeg_bytes: refo.file.len(), psnr, jpeg_psnr })
+}
