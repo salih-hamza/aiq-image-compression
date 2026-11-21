@@ -53,6 +53,8 @@ pub struct Config {
     pub deblock: bool,
     /// 16x16 big blocks (AIQ3 files)
     pub big: bool,
+    /// AIQ4 strip height (0 = AIQ3 files)
+    pub strip: usize,
     /// open the app in the default browser once the server is up
     pub open_browser: bool,
 }
@@ -164,7 +166,7 @@ pub fn run(cfg: Config) -> Result<(), String> {
     let (server, port) = bound.ok_or("no free port found")?;
     let url = format!("http://127.0.0.1:{port}/");
     println!("AIQ is running at {url}");
-    println!("  model: {}", cfg.model.as_deref().unwrap_or("built-in (aiq_v3)"));
+    println!("  model: {}", cfg.model.as_deref().unwrap_or("built-in (aiq_v4)"));
     println!("  results and tables: {url}results/");
     println!("Keep this window open while you use the app; close it (or press Ctrl+C) to stop.");
     if cfg.open_browser {
@@ -421,7 +423,7 @@ fn compress(
     let enc = |q: u8| {
         encode_image(
             &img,
-            &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, strip: 0 },
+            &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, strip: cfg.strip },
         )
     };
     let (found, steps) = search_q(same_size, guess, |q| {

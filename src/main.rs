@@ -62,6 +62,7 @@ fn main() {
             k: 0.08,
             deblock: true,
             big: true,
+            strip: RELEASE_STRIP,
             open_browser: true,
         });
         if let Err(e) = res {
@@ -606,8 +607,12 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
-/// Table set of the released model.
-const RELEASE_SET: &str = "flat:0.5,flat:0.7,flat:0.9,flat:1.2,flat:1.6,flat:2.1,flat:2.8,flat:3.7";
+/// Table set of the released model (v0.5, aiq_v4: PSNR-HVS-shaped tables; the earlier
+/// aiq_v3 model was trained for the same eight scales of the flat table).
+const RELEASE_SET: &str =
+    "psnrhvs:0.5,psnrhvs:0.7,psnrhvs:0.9,psnrhvs:1.2,psnrhvs:1.6,psnrhvs:2.1,psnrhvs:2.8,psnrhvs:3.7";
+/// Strip height of the app's AIQ4 files (luma pixel rows; see EncodeParams::strip).
+const RELEASE_STRIP: usize = 256;
 
 /// Local web app (see server.rs). Without --model it uses the built-in model.
 fn cmd_serve(o: &Opts) -> Result<(), String> {
@@ -621,6 +626,7 @@ fn cmd_serve(o: &Opts) -> Result<(), String> {
         // the app uses both new tools unless told not to
         deblock: !o.contains_key("no-deblock"),
         big: !o.contains_key("no-big"),
+        strip: get(o, "strip", RELEASE_STRIP)?,
         open_browser: !o.contains_key("no-browser"),
     })
 }
