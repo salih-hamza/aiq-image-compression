@@ -1,6 +1,6 @@
 # AIQ — Geliştirme yol haritası ve notlar
 
-*Son güncelleme: 21 Kasım 2026*
+*Son güncelleme: 21 Kasım 2026, 14:00*
 
 ## Hedefler (öncelik sırasıyla)
 
@@ -52,7 +52,18 @@ Her değişiklik bu dördüyle, sabit test setlerinde eski sürümle karşılaş
   - 500'lük `.tar` paketleri + `veri/manifest.csv`. Yarıda kalınca kaldığı yerden devam ediyor.
   - Mantığı sahte verilerle test edildi. Gerçek indirme adresleri ilk çalıştırmada doğrulanacak.
 
-## Senin yapacakların (bilgisayar başında)
+- [x] **Veri seti tamamlandı (21 Kasım 13:36):** 10.000 eğitim fotoğrafı (LSDIR 3.878, Flickr2K 2.590, CLIC telefon 1.038, DIV2K 794, OST 700, CLIC pro 509, Unsplash 491), hepsi PNG, Drive'da 24 paket. Test: 124 fotoğraf (Kodak 24 + CLIC 100). DIV2K valid bulunamadı.
+- [x] `AIQ/notebooklar/AIQ_2_baslangic_olcumu.ipynb` hazır: codec'i Colab'da derler, AIQ'yu JPEG ile karşılaştırır (BD-rate: Butteraugli, SSIM, PSNR, Cb/Cr; hız; açıcı tutarlılığı). Sonuçlar `AIQ/olcumler/baslangic/`.
+  - İlk denemede Butteraugli kuruldu (apt `libjxl-devtools`). SSIMULACRA2 kurulamadı (paket içermiyor, `cargo install ssimulacra2_rs` derleme hatası); sonraki notebook'ta başka yolla eklenecek.
+  - iPad'den çalıştırırken bağlantı koptu; ölçüm başlamadı.
+
+## Sıradaki adım (sen, bilgisayar başında)
+
+1. `GITHUB_TOKEN` secret'ı Colab'da ekli olmalı (yoksa aşağıdaki 9. adım).
+2. `AIQ_2_baslangic_olcumu` → **Runtime → Change runtime type → CPU** → **Run all**. ~30–60 dk, sekme açık ve bilgisayar uyanık kalsın.
+3. Bitince "6) Rapor" çıktısını Claude'a gönder (ya da "baksana" de, Drive'dan okur).
+
+## Senin yapacakların (ilk kurulum, tamamlandı)
 
 1. **Hugging Face:** Hesap aç → huggingface.co/ofsoundof/LSDIR koşullarını kabul et → Settings → Access Tokens → **Read** token oluştur.
 2. **Drive'da 40–60 GB boş yer** olduğunu kontrol et.
