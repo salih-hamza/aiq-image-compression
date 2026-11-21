@@ -29,6 +29,48 @@ See [`docs/HOW_TO_USE.txt`](docs/HOW_TO_USE.txt) (English + Turkish).
 
 ---
 
+## New in v0.5: a perceptual teacher, a bigger model, parallel AIQ4 files
+
+* **New model (`aiq_v4`) trained against a perceptual target.** The v3 model learned from an
+  SSIM teacher over eight strengths of a *flat* table, which scores well on SSIM/PSNR but not
+  on what the eye sees. Five teachers were compared by Butteraugli on 54 test photos; the
+  winner, **PSNR-HVS-shaped tables + SSIM**, was used to label 6.3 M blocks from 3,000 training
+  photos, and a 86→128→64→8 network was trained on a GPU (PyTorch, exported to the same
+  plain-text format). The model matches its teacher (−27.7% vs −27.6% Butteraugli BD-rate).
+* **AIQ4 files.** Each plane is cut into 256-row strips that are coded independently, so
+  encoding and decoding use all CPU cores. Contexts start with fast adaptation (a 4-bit
+  counter per context), neighbouring blocks feed the coefficient contexts, and AC signs are
+  predicted from how the block edge continues its neighbours. AIQ2/AIQ3 files still open,
+  bit-identically.
+* **Faster code paths** (same output): colour conversion, deblock level search.
+* **Open `.aiq` files by double-click:** *Open with → aiq.exe* (or `aiq photo.aiq`) decodes it
+  and shows it in your image viewer.
+
+All 124 test photos (Kodak 24 + CLIC 2020 valid 100), size difference at equal quality,
+per-photo BD-rate (negative = smaller):
+
+| | Butteraugli (3-norm) | PSNR-RGB |
+|---|---:|---:|
+| v0.4 vs JPEG | −10.2% | −31.5% |
+| **v0.5 vs JPEG** | **−28.6%** | −27.8% |
+| **v0.5 vs v0.4** | **−21.1%** | +2.6% |
+
+Speed on a 12-core machine (12 largest CLIC photos, q55, ms per megapixel, encode / decode):
+
+| Cores | v0.4 | v0.5 |
+|---:|---:|---:|
+| 1 | 225 / 65 | 255 / 63 |
+| 4 | 160 / 58 | **80 / 21** |
+| 12 | 161 / 58 | **60 / 14** |
+
+The PSNR trade-off is expected: the model now minimises the error the eye sees rather than
+the squared error. On one core, encoding is ~13% slower (the model is twice as large).
+Measured with the Colab notebooks of this round (`AIQ_5_egitim`, `AIQ_6_son_dogrulama`);
+SSIMULACRA2 was not available there. The v0.4 section below and the results website
+describe earlier versions.
+
+---
+
 ## New in v0.4: deblocking filter and 16×16 blocks
 
 Two classic codec tools, **same AI model (v3), no retraining**:
@@ -155,7 +197,7 @@ A small MLP, **86 → 64 → 32 → 8**, looks at a block once and predicts the 
 |---|---|
 | Parameters | **7,912** (5,568 + 2,080 + 264) |
 | Compute | 7,808 multiply-adds per 8×8 block (~2.2 G for a 12 MP photo) |
-| File | `models/aiq_v3.txt`, 91 KB plain text |
+| File | `models/aiq_v4.txt` (v0.5), 252 KB plain text; v0.4 model: `models/aiq_v3.txt`, 91 KB |
 | Training data | 24.4 M oracle-labelled blocks from ~5,083 photos |
 | Training | 10 epochs, 286 s on an AMD RX 9070 XT (all data in VRAM, 12.3 GB) |
 | Agreement with the oracle | 84.8 % on held-out blocks; average cost of a wrong pick 1.29 bits/block |
@@ -272,7 +314,7 @@ src/
   server.rs    the local web app (tiny_http)
   main.rs      command-line interface, JPEG baseline, benchmarks
 app/index.html web app UI (embedded into the binary)
-models/        aiq_v3.txt, the released model (plain-text weights, 91 KB)
+models/        aiq_v4.txt, the released model (v0.5, 252 KB); aiq_v3.txt (v0.4, 91 KB)
 examples/      4 Kodak images: original, JPEG q85, .aiq, decoded, block map
 docs/          results website (docs/site/index.html), raw results (JSON), screenshots
 scripts/       run-app.bat / run-app.sh, reproduce.ps1 (full training pipeline)

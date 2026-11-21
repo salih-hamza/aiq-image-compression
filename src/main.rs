@@ -73,6 +73,17 @@ fn main() {
         }
         return;
     }
+    // A single .aiq file (double-clicked with "Open with -> aiq", or dropped on aiq.exe):
+    // decode it and show it in the system's image viewer.
+    if args.len() == 1 && args[0].to_ascii_lowercase().ends_with(".aiq") && std::path::Path::new(&args[0]).is_file() {
+        if let Err(e) = view_aiq(&args[0]) {
+            eprintln!("error: {e}");
+            eprintln!("Press Enter to close.");
+            let _ = std::io::stdin().read_line(&mut String::new());
+            std::process::exit(1);
+        }
+        return;
+    }
     let (pos, opt) = parse_args(&args);
     let cmd = pos.first().map(String::as_str).unwrap_or("");
     let res = match cmd {
@@ -97,6 +108,28 @@ fn main() {
         eprintln!("error: {e}");
         std::process::exit(1);
     }
+}
+
+/// Decodes an .aiq file to a PNG in the temp folder and opens it with the default viewer.
+fn view_aiq(path: &str) -> Result<(), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let img = codec::decode_image(&bytes)?;
+    let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("aiq");
+    let dir = std::env::temp_dir().join("aiq-view");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let png = dir.join(format!("{stem}.png"));
+    img.save(&png).map_err(|e| e.to_string())?;
+    let p = png.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("cmd").args(["/C", "start", "", &p]).status();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&p).status();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(&p).status();
+    if r.map(|s| !s.success()).unwrap_or(true) {
+        println!("Decoded to {p}");
+    }
+    Ok(())
 }
 
 type Opts = HashMap<String, String>;

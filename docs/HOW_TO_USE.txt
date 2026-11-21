@@ -18,6 +18,9 @@ ENGLISH
 Everything runs on your own computer; photos are never uploaded anywhere.
 No GPU is needed. The .aiq files can be opened again by dropping them into the app,
 or with:  aiq decode photo.aiq photo.png
+To open .aiq files by double-click (Windows): right-click a .aiq file -> Open with ->
+Choose another app -> More apps -> Look for another app on this PC -> pick aiq.exe,
+tick "Always use this app". The photo then opens in your normal image viewer.
 
 
 TÜRKÇE
@@ -35,3 +38,7 @@ TÜRKÇE
 
 Her şey kendi bilgisayarında çalışır, fotoğraflar hiçbir yere gönderilmez.
 Ekran kartı gerekmez. .aiq dosyalarını uygulamaya sürükleyerek tekrar açabilirsin.
+.aiq dosyalarını çift tıklayarak açmak için (Windows): .aiq dosyasına sağ tık -> Birlikte aç ->
+Başka bir uygulama seç -> Diğer uygulamalar -> Bu bilgisayarda başka bir uygulama ara ->
+aiq.exe'yi seç, "Her zaman bu uygulamayı kullan"ı işaretle. Fotoğraf normal resim
+görüntüleyicinde açılır.
