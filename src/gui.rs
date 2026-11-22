@@ -361,9 +361,11 @@ impl App {
                     let ready = p.result.is_some();
                     save_aiq = ui.add_enabled(ready, egui::Button::new("💾  .aiq kaydet…")).clicked();
                     save_png = ui.add_enabled(ready, egui::Button::new("🖼  PNG kaydet…")).clicked();
-                    ui.separator();
-                    ui.selectable_value(&mut self.show_orig, false, "AIQ");
-                    ui.selectable_value(&mut self.show_orig, true, "Orijinal").on_hover_text("Karşılaştırmak için (ya da Boşluk tuşunu basılı tut)");
+                    if p.result.is_some() {
+                        ui.separator();
+                        ui.selectable_value(&mut self.show_orig, false, "AIQ");
+                        ui.selectable_value(&mut self.show_orig, true, "Orijinal").on_hover_text("Karşılaştırmak için (ya da Boşluk tuşunu basılı tut)");
+                    }
                 }
             }
             if self.busy > 0 {
