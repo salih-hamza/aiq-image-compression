@@ -190,8 +190,9 @@ impl App {
             });
         } else if IMAGE_EXT.contains(&ext.as_str()) {
             self.status = format!("Açılıyor: {}", file_name(&path));
-            self.spawn(ctx, move || match image::open(&path) {
-                Ok(img) => Msg::Photo { path, file_bytes, img: img.to_rgb8() },
+            // upright (EXIF orientation of phone photos)
+            self.spawn(ctx, move || match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| crate::decode_upright(&b)) {
+                Ok(img) => Msg::Photo { path, file_bytes, img },
                 Err(e) => Msg::Failed { job: None, err: format!("{}: {e}", file_name(&path)) },
             });
         } else {

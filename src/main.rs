@@ -343,8 +343,21 @@ fn jpeg_decode(bytes: &[u8]) -> Result<image::RgbImage, String> {
     image::RgbImage::from_raw(info.width as u32, info.height as u32, px).ok_or_else(|| "bad JPEG buffer".into())
 }
 
+/// Decodes a PNG / JPEG upright: phone and camera photos are often stored sideways with an
+/// EXIF "orientation" tag that viewers apply; without it they would be compressed sideways.
+pub fn decode_upright(bytes: &[u8]) -> Result<image::RgbImage, String> {
+    use image::ImageDecoder;
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut dec = reader.into_decoder().map_err(|e| e.to_string())?;
+    let orientation = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?;
+    img.apply_orientation(orientation);
+    Ok(img.to_rgb8())
+}
+
 fn load_rgb(p: &std::path::Path) -> Result<image::RgbImage, String> {
-    Ok(image::open(p).map_err(|e| format!("{}: {e}", p.display()))?.to_rgb8())
+    let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    decode_upright(&bytes).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 // ---------------------------------------------------------------- commands

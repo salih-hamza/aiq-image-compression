@@ -399,7 +399,7 @@ fn compress(
 ) -> Result<(String, Job, u8), String> {
     let codec = reference_codecs().into_iter().find(|c| c.0 == refc).ok_or(format!("unknown reference codec '{refc}'"))?;
     let t_all = Instant::now();
-    let img = image::load_from_memory(body).map_err(|e| format!("cannot read image: {e}"))?.to_rgb8();
+    let img = crate::decode_upright(body).map_err(|e| format!("cannot read image: {e}"))?;
     if img.width() < 8 || img.height() < 8 || img.width() > 16384 || img.height() > 16384 {
         return Err("image must be between 8 and 16384 pixels per side".into());
     }
