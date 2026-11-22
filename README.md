@@ -33,9 +33,12 @@ See [`docs/HOW_TO_USE.txt`](docs/HOW_TO_USE.txt) (English + Turkish).
 **One encode instead of ten.** Matching a JPEG's quality needs the right AIQ quality setting
 for each photo. The exact way is a search (about 10 encodes of the whole photo); the app
 instead searches on a 1/8 sample of the photo (64×64 tiles on a lattice) and then encodes the
-whole photo once. On 14 CLIC photos at four qualities: 1.3 full encodes on average,
-**2.9× faster**, never below the JPEG's quality, files 1.1% larger than the exact search.
-The browser version uses the same estimate as the starting point of its exact search.
+whole photo once (small photos: a 1/4 sample). Against the exact search, never below the
+JPEG's quality: 14 CLIC photos (2 MP) at four qualities 1.3 full encodes on average,
+**2.9× faster**, files 1.1% larger; 24 Kodak photos (0.4 MP) 1.2 encodes, 2.2× faster,
+files 0.9% larger. The browser version (`aiq serve`) works the same way in "same quality"
+mode and has the same viewer: Ctrl + wheel / pinch / double-click to zoom, drag to move,
+hold Space for the original.
 
 ![Results website](docs/screenshot_site.png)
 

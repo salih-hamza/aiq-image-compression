@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.png">
 <title>AIQ · Compress a photo and compare with JPEG</title>
 <style>
   :root { color-scheme: light; --page:#e9ecf1; --surface:#f7f8fa; --line:#d5dae2; --ink:#0b0b0b; --ink-2:#4a4f5a; --muted:#5e636e; --acc:#2a78d6; --good:#006300; --bad:#b3261e; }
@@ -35,17 +36,20 @@
   .stat .big { font-size:26px; font-weight:650; }
   .stat .d { font-size:13px; color:var(--muted); }
   .win { color:var(--good); font-weight:650; } .lose { color:var(--bad); font-weight:650; }
-  .viewer { position:relative; overflow:hidden; border-radius:10px; background:#111; user-select:none; touch-action:none; cursor:ew-resize; }
+  .viewer { position:relative; overflow:hidden; border-radius:10px; background:#111; user-select:none; -webkit-user-select:none; touch-action:none; cursor:ew-resize; }
+  .viewer.single { cursor:zoom-in; }
+  .viewer.zin { cursor:grab; }
+  .viewer.zin.panning { cursor:grabbing; }
+  .viewer .layer { overflow:hidden; }
+  .viewer img { transform-origin:0 0; -webkit-user-drag:none; }
+  .viewer .ztag { position:absolute; right:10px; bottom:10px; background:#000a; color:#fff; font-size:12px; padding:2px 7px; border-radius:6px; z-index:4; pointer-events:none; }
+  .viewer .ztag:empty { display:none; }
   .viewer .layer { position:absolute; inset:0; }
   .viewer img { width:100%; height:100%; object-fit:contain; display:block; }
   .viewer.zoomed img { image-rendering:pixelated; }
   .viewer .bar { position:absolute; top:0; bottom:0; width:2px; background:#fff; left:50%; box-shadow:0 0 0 1px #0006; }
   .viewer .knob { position:absolute; top:50%; left:50%; width:34px; height:34px; margin:-17px 0 0 -17px; border-radius:50%; background:#fff; box-shadow:0 2px 8px #0008; display:grid; place-items:center; color:#222; }
   .viewer .tag { position:absolute; top:10px; background:#000a; color:#fff; font-size:13px; padding:3px 8px; border-radius:6px; z-index:2; }
-  .viewer .grid { position:absolute; inset:0; z-index:3; display:none; }
-  .viewer .grid button { border:1px dashed #fffa; border-radius:0; background:#0004; color:#fff; font-weight:650; font-size:16px; cursor:pointer; }
-  .viewer .grid button:hover { background:#2a78d666; border:2px solid #fff; }
-  .partbar { display:none; }
   .ramp { display:flex; gap:2px; margin-top:10px; }
   .ramp div { flex:1; font-size:11px; text-align:center; padding:4px 0; border-radius:4px; }
   .busy { display:none; align-items:center; gap:10px; color:var(--ink-2); margin-top:14px; }
@@ -123,17 +127,16 @@
     <div class="card">
       <div class="row" style="margin:0 0 12px">
         <div class="seg" id="view"><button aria-pressed="true" data-v="jpeg">JPEG ↔ AI</button><button data-v="orig" data-i18n="v_orig">Original ↔ AI</button><button data-v="map" data-i18n="v_map">The AI's decisions</button></div>
-        <div class="seg" id="zoom"><button aria-pressed="true" data-z="1">1×</button><button data-z="2">2×</button><button data-z="4">4×</button></div>
-        <span class="note" data-i18n="drag_note">Drag the divider · 2× splits the photo into 2 parts, 4× into 4: pick one to look at it up close</span>
+        <div class="seg" id="zoom"><button aria-pressed="true" data-z="fit" data-i18n="z_fit">Fit</button><button data-z="1" class="zp">100%</button><button data-z="2" class="zp">200%</button><button data-z="4" class="zp">400%</button></div>
+        <span class="note" data-i18n="drag_note">Drag the divider · Ctrl + wheel, two fingers or double-click: zoom · drag: move · double-click again: fit · hold Space: original</span>
       </div>
       <div class="viewer" id="viewer">
         <div class="layer"><img id="imgA" alt=""></div>
         <div class="layer" id="topLayer"><img id="imgB" alt=""></div>
         <div class="bar" id="vbar"></div><div class="knob" id="vknob">⇔</div>
         <span class="tag" id="tagA" style="left:10px"></span><span class="tag" id="tagB" style="right:10px"></span>
-        <div class="grid" id="grid"></div>
+        <span class="ztag"></span>
       </div>
-      <div class="row" style="margin-top:10px"><div class="seg partbar" id="parts"></div><span class="note" id="pickNote"></span></div>
       <div id="mapLegend" style="display:none"></div>
       <div class="row" id="downloads"></div>
     </div>
@@ -142,7 +145,7 @@
   <section id="decoded" style="display:none" class="card">
     <h2 data-i18n="aiq_file">AIQ file</h2>
     <div id="decInfo" class="note"></div>
-    <img id="decImg" alt="" style="width:100%;border-radius:10px;margin-top:10px">
+    <div class="viewer single" id="dviewer" style="margin-top:10px"><div class="layer"><img id="decImg" alt=""></div><span class="ztag"></span></div>
     <div class="row" id="decDl"></div>
   </section>
 
@@ -167,7 +170,8 @@
     m_q: 'Aynı kalite, en küçük dosya', m_q_t: 'AI, JPEG ile aynı kaliteye en küçük dosyayla ulaşır',
     m_s: 'Aynı boyut, en iyi kalite', m_s_t: 'AI, JPEG ile aynı dosya boyutunda en iyi kaliteyi verir',
     auto_note: 'Fotoğraf yüklüyken kaliteyi ya da modu değiştirdiğin an yeniden üretilir.',
-    v_orig: 'Orijinal ↔ AI', v_map: 'AI\'nın kararları', drag_note: 'Ayırıcıyı sürükle · 2× fotoğrafı 2 parçaya, 4× 4 parçaya böler: yakından bakmak istediğin parçayı seç',
+    v_orig: 'Orijinal ↔ AI', v_map: 'AI\'nın kararları', drag_note: 'Ayırıcıyı sürükle · Ctrl + tekerlek, iki parmak ya da çift tık: yakınlaştır · sürükle: kaydır · tekrar çift tık: sığdır · Boşluk tuşu basılıyken: orijinal',
+    z_fit: 'Sığdır', dec_note: 'Ctrl + tekerlek, iki parmak ya da çift tık: yakınlaştır · sürükle: kaydır · tekrar çift tık: sığdır',
     aiq_file: 'AIQ dosyası', hist_h: 'Bu oturumdaki sonuçlar',
     samples_t: 'Elinde fotoğraf yok mu? Bunlardan birini dene:',
     cmp_with: 'Karşılaştır:',
@@ -187,6 +191,7 @@
     document.querySelectorAll('[data-i18n]').forEach(e => { const k = e.dataset.i18n; e.innerHTML = lang === 'tr' && TR[k] != null ? TR[k] : EN[k]; });
     document.querySelectorAll('[data-i18n-title]').forEach(e => { const k = e.dataset.i18nTitle; e.title = lang === 'tr' && TR[k] != null ? TR[k] : ENT[k]; });
     document.querySelectorAll('#presets button').forEach(b => b.querySelector('.pq').textContent = pctS(b.dataset.q));
+    document.querySelectorAll('#zoom .zp').forEach(b => b.textContent = pctS(100 * b.dataset.z));
     $('#lang').textContent = lang === 'tr' ? 'EN' : 'TR';
     $('#lang').title = lang === 'tr' ? 'Switch to English' : 'Türkçeye geç';
     $('#level').setAttribute('aria-label', L('Quality percent', 'Kalite yüzdesi'));
@@ -198,7 +203,7 @@
   else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
   $('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('aiqTheme', t); };
 
-  let lastFile = null, res = null, view = 'jpeg', zoom = 1, split = 50, dragging = false;
+  let lastFile = null, res = null, view = 'jpeg', split = 50, peek = false, shownSeq = -1;
   const history = [];
   const seg = (sel, attr, cb) => document.querySelectorAll(sel + ' button').forEach(b => b.onclick = () => { document.querySelectorAll(sel + ' button').forEach(x => x.setAttribute('aria-pressed', x === b)); cb(b.dataset[attr]); });
   let mode = 'same_quality';
@@ -221,10 +226,8 @@
   level.oninput = () => { setQ(level.value); clearTimeout(slideTimer); slideTimer = setTimeout(run, 300); };
   document.querySelectorAll('#presets button').forEach(b => b.onclick = () => { setQ(b.dataset.q); run(); });
   seg('#view', 'v', v => { view = v; show(); });
-  // zoom = split into parts: 2× -> left/right, 4× -> four quarters; the chosen part fills the viewer
-  let part = null, picking = false;
-  seg('#zoom', 'z', z => { zoom = +z; part = null; picking = zoom > 1; layout(); });
-  $('#lang').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; localStorage.setItem('aiqLang', lang); applyStatic(); if (res) render(false); else layout(); };
+  seg('#zoom', 'z', z => cmp.setPx(z === 'fit' ? null : +z));
+  $('#lang').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; localStorage.setItem('aiqLang', lang); applyStatic(); if (res) render(false); };
   applyStatic();
 
   const drop = $('#drop'), file = $('#file');
@@ -287,8 +290,8 @@
     const seq = fileSeq, f = lastFile, q = $('#level').value, m = mode, rc = refc;
     const ms = m === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite');
     const rname = (document.querySelector(`#refsel button[data-r="${rc}"]`) || {}).textContent || 'JPEG';
-    busy(true, L(`Compressing (quality ${pctS(q)}, ${ms}: ${rname} + AI search)… large photos can take 10–30 seconds ·`,
-                 `Sıkıştırılıyor (kalite ${pctS(q)}, ${ms}: ${rname} + AI arıyor)… büyük fotoğraflarda 10–30 saniye sürebilir ·`));
+    busy(true, L(`Compressing (quality ${pctS(q)}, ${ms}, compared with ${rname})…`,
+                 `Sıkıştırılıyor (kalite ${pctS(q)}, ${ms}, ${rname} ile karşılaştırılıyor)…`));
     try {
       const r = await fetch(`/api/compress?q=${q}&mode=${m}&ref=${encodeURIComponent(rc)}`, { method: 'POST', body: f });
       const j = await r.json();
@@ -297,7 +300,12 @@
         const out = { ...j, name: f.name };
         history.unshift(out);
         // show it only if the user still has this setting selected
-        if (key() === `${q}|${m}|${rc}`) { res = out; render(true); }
+        if (key() === `${q}|${m}|${rc}`) {
+          res = out;
+          // a new photo starts at "fit"; a new setting for the same photo keeps the zoomed-in spot
+          const fresh = shownSeq !== seq; shownSeq = seq;
+          render(fresh, fresh);
+        }
       }
     } catch (e) { $('#err').textContent = L('Error: ', 'Hata: ') + e.message; }
     finally {
@@ -313,15 +321,18 @@
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || r.statusText);
       $('#decoded').style.display = 'block';
-      $('#decInfo').textContent = `${f.name} · ${j.w}×${j.h} · ${KB(j.bytes)} · ` + L(`opened in ${num(j.ms)} ms`, `${num(j.ms)} ms'de açıldı`);
+      $('#decInfo').textContent = `${f.name} · ${j.w}×${j.h} · ${KB(j.bytes)} · ${num(j.bytes * 8 / (j.w * j.h), 2)} ${L('bits/pixel', 'bit/piksel')} · ` + L(`opened in ${num(j.ms)} ms`, `${num(j.ms)} ms'de açıldı`) + ' · ' + L('Ctrl + wheel, two fingers or double-click: zoom · drag: move · double-click again: fit', TR.dec_note);
+      dsize = [j.w, j.h];
+      $('#dviewer').style.aspectRatio = `${j.w} / ${j.h}`;
       $('#decImg').src = `/r/${j.id}/decoded.png`;
+      dec.fit();
       $('#decDl').innerHTML = `<a class="btn" href="/r/${j.id}/decoded.png?download">${L('Download as PNG', 'PNG olarak indir')}</a>`;
       $('#decoded').scrollIntoView({ behavior: 'smooth' });
     } catch (e) { $('#err').textContent = L('Error: ', 'Hata: ') + e.message; }
     finally { busy(false); }
   }
 
-  function render(scroll) {
+  function render(scroll, fit) {
     const j = res, J = j.jpeg, A = j.ai;
     const saving = (1 - A.bytes / J.bytes) * 100;
     const dS = A.ssim - J.ssim, dP = A.psnr - J.psnr;
@@ -348,12 +359,17 @@
       <a class="btn" href="/r/${j.id}/ai.aiq?download">${L('Download the AIQ file', 'AIQ dosyasını indir')} (${KB(A.bytes)})</a>
       <a class="btn" href="/r/${j.id}/${j.ref ? j.ref.file : 'reference.jpg'}?download">${L(`Download the ${rn(j)}`, `${rn(j)} dosyasını indir`)} (${KB(J.bytes)})</a>
       <a class="btn" href="/r/${j.id}/ai.png?download">${L('Download the AI result as PNG', 'AI sonucunu PNG olarak indir')}</a>
-      <span class="note">${L(`Total time ${num(j.total_ms / 1000, 1)} s (${j.ai.search_steps} tries to find the best AI setting)`, `Toplam süre ${num(j.total_ms / 1000, 1)} s (AI için ${j.ai.search_steps} deneme ile en iyi ayar arandı)`)}</span>`;
+      <span class="note">${L(`Total time ${num(j.total_ms / 1000, 1)} s · `, `Toplam süre ${num(j.total_ms / 1000, 1)} s · `)}${j.ai.one_shot
+        ? (j.ai.search_steps === 1 ? L('the AI setting was estimated on a small sample of the photo and the photo compressed once', 'AI ayarı fotoğrafın küçük bir örneğinden tahmin edildi, fotoğraf tek seferde sıkıştırıldı')
+                                   : L(`estimated on a sample of the photo, compressed ${j.ai.search_steps} times to reach the quality`, `ayar fotoğrafın bir örneğinden tahmin edildi, kaliteye ulaşmak için ${j.ai.search_steps} kez sıkıştırıldı`))
+        : L(`${j.ai.search_steps} tries to find the best AI setting`, `AI için ${j.ai.search_steps} deneme ile en iyi ayar arandı`)}</span>`;
     const shades = ['#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#2a78d6', '#1c5cab', '#104281', '#0d366b'];
     $('#mapLegend').innerHTML = `<div class="ramp">${j.strengths.map((s, i) => `<div style="background:${shades[i]};color:${i < 3 ? '#0b0b0b' : '#fff'}">×${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}</div>
       <p class="note">${L('Light = gentle compression (detail kept), dark = strong compression (bits saved where the eye will not notice). The number below is the share of blocks that got that strength.',
                           'Açık renk = hafif sıkıştırma (ayrıntı korunur), koyu = güçlü sıkıştırma (göz fark etmeyeceği için bit tasarrufu). Altındaki sayı, blokların yüzde kaçında o gücün seçildiği.')}</p>`;
-    show(); layout(); renderHistory();
+    $('#viewer').style.aspectRatio = `${j.w} / ${j.h}`;
+    show(); renderHistory();
+    if (fit) cmp.fit(); else cmp.apply();
     if (scroll) $('#result').scrollIntoView({ behavior: 'smooth' });
   }
 
@@ -365,6 +381,8 @@
       orig: [[`/r/${id}/original.png`, `${L('Original', 'Orijinal')} · ${KB(res.upload_bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
       map: [[`/r/${id}/ai.png`, 'AI'], [`/r/${id}/map.png`, L('Strength chosen by the AI', 'AI\'nın seçtiği güç')]],
     }[view];
+    // hold Space: the AI side shows the original
+    if (peek && view !== 'map') pairs[1] = [`/r/${id}/original.png`, `${L('Original', 'Orijinal')} · ${KB(res.upload_bytes)}`];
     $('#imgA').src = pairs[0][0]; $('#imgB').src = pairs[1][0];
     $('#tagA').textContent = pairs[0][1]; $('#tagB').textContent = pairs[1][1];
     $('#mapLegend').style.display = view === 'map' ? 'block' : 'none';
@@ -372,38 +390,108 @@
     setSplit(split);
   }
   function setSplit(p) { split = Math.max(0, Math.min(100, p)); $('#topLayer').style.clipPath = `inset(0 0 0 ${split}%)`; $('#vbar').style.left = split + '%'; $('#vknob').style.left = split + '%'; }
-  const partNames = () => zoom === 2 ? [L('Left', 'Sol'), L('Right', 'Sağ')]
-    : [L('Top left', 'Sol üst'), L('Top right', 'Sağ üst'), L('Bottom left', 'Sol alt'), L('Bottom right', 'Sağ alt')];
-  function layout() {
-    if (!res) return;
-    const cols = zoom === 1 ? 1 : 2, rows = zoom === 4 ? 2 : 1;
-    const zoomed = zoom > 1 && !picking && part != null;
-    const c = zoomed ? part % cols : 0, r = zoomed ? Math.floor(part / cols) : 0;
-    const v = $('#viewer'), grid = $('#grid'), bar = $('#parts');
-    v.style.aspectRatio = zoomed ? `${res.w / cols} / ${res.h / rows}` : `${res.w} / ${res.h}`;
-    for (const im of [$('#imgA'), $('#imgB')]) Object.assign(im.style, zoomed
-      ? { position: 'absolute', width: cols * 100 + '%', height: rows * 100 + '%', left: -c * 100 + '%', top: -r * 100 + '%', objectFit: 'fill', maxWidth: 'none' }
-      : { position: '', width: '100%', height: '100%', left: '', top: '', objectFit: 'contain', maxWidth: '' });
-    v.classList.toggle('zoomed', zoomed);
-    const names = partNames();
-    if (picking) {
-      Object.assign(grid.style, { display: 'grid', gridTemplateColumns: `repeat(${cols},1fr)`, gridTemplateRows: `repeat(${rows},1fr)` });
-      grid.innerHTML = names.map((n, i) => `<button data-p="${i}">${n}</button>`).join('');
-      grid.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); part = +b.dataset.p; picking = false; layout(); });
-    } else { grid.style.display = 'none'; grid.innerHTML = ''; }
-    $('#pickNote').textContent = picking ? L('Pick the part you want to look at up close', 'Yakından bakmak istediğin parçayı seç')
-      : zoomed ? L(`${names[part]} part, ${zoom === 2 ? '2' : '4'}×`, `${names[part]} parça, ${zoom === 2 ? '2' : '4'}×`) : '';
-    if (zoomed) {
-      bar.style.display = 'inline-flex';
-      bar.innerHTML = names.map((n, i) => `<button data-p="${i}" aria-pressed="${i === part}">${n}</button>`).join('');
-      bar.querySelectorAll('button').forEach(b => b.onclick = () => { part = +b.dataset.p; layout(); });
-    } else bar.style.display = 'none';
+  // Zoom and pan (like the desktop app): mouse wheel / pinch zooms around the pointer, drag
+  // moves the zoomed photo, double-click / double-tap toggles fit and close-up. Both layers of
+  // the compare view get the same transform, so the divider compares the same pixels.
+  function makeZoom(el, imgs, size, divider) {
+    const st = { s: 1, tx: 0, ty: 0 };
+    const tag = el.querySelector('.ztag');
+    const ptrs = new Map();
+    let mode = null, last = null, pinch = null, down = null, lastTap = 0;
+    const W = () => el.clientWidth, H = () => el.clientHeight;
+    const imgPx = () => size()[0] || 1;                       // image width in pixels
+    const maxS = () => Math.max(1, 16 * imgPx() / W());       // up to 16 screen px per image px
+    const pos = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    function apply() {
+      st.s = Math.min(Math.max(st.s, 1), maxS());
+      st.tx = Math.min(0, Math.max(W() - W() * st.s, st.tx));
+      st.ty = Math.min(0, Math.max(H() - H() * st.s, st.ty));
+      for (const im of imgs()) im.style.transform = st.s > 1.0001 ? `translate(${st.tx}px,${st.ty}px) scale(${st.s})` : '';
+      const px = st.s * W() / imgPx();                          // screen px per image px
+      el.classList.toggle('zoomed', px > 1.05);
+      el.classList.toggle('zin', st.s > 1.0001);
+      if (tag) tag.textContent = st.s > 1.0001 ? pctS(100 * px) : '';
+      if (el.id === 'viewer') document.querySelectorAll('#zoom button').forEach(b => b.setAttribute('aria-pressed',
+        b.dataset.z === 'fit' ? st.s <= 1.0001 : Math.abs(px / b.dataset.z - 1) < 0.02));
+    }
+    function zoomAt(f, x, y) {
+      const s2 = Math.min(Math.max(st.s * f, 1), maxS()), k = s2 / st.s;
+      st.tx = x - (x - st.tx) * k; st.ty = y - (y - st.ty) * k; st.s = s2; apply();
+    }
+    // px: screen pixels per image pixel (1 = 100%), null: fit; around the centre (or a point)
+    function setPx(px, x = W() / 2, y = H() / 2) { const s2 = px == null ? 1 : px * imgPx() / W(); zoomAt(s2 / st.s, x, y); }
+    function fit() { st.s = 1; st.tx = st.ty = 0; apply(); }
+    // the page around must still scroll: at "fit" a plain wheel scrolls the page and
+    // Ctrl/⌘ + wheel (or a trackpad pinch) zooms; once zoomed in, the wheel zooms
+    el.addEventListener('wheel', e => {
+      if (!imgs()[0].getAttribute('src')) return;
+      if (st.s <= 1.0001 && !e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const [x, y] = pos(e), k = e.deltaMode === 1 ? 0.05 : 0.0015;
+      zoomAt(Math.exp(-e.deltaY * k), x, y);
+    }, { passive: false });
+    el.addEventListener('pointerdown', e => {
+      el.setPointerCapture(e.pointerId);
+      const p = pos(e); ptrs.set(e.pointerId, p);
+      if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; mode = 'pinch'; pinch = { d: dist(a, b), m: mid(a, b) }; return; }
+      if (ptrs.size > 2) return;
+      down = p; last = p;
+      // not zoomed: dragging moves the divider (as before); zoomed: near the divider moves it, elsewhere pans
+      mode = divider && (st.s <= 1.0001 || divider.near(p[0])) ? 'split' : st.s > 1.0001 ? 'pan' : null;
+      el.classList.toggle('panning', mode === 'pan');
+    });
+    el.addEventListener('pointermove', e => {
+      if (!ptrs.has(e.pointerId)) return;
+      const p = pos(e); ptrs.set(e.pointerId, p);
+      if (mode === 'pinch' && ptrs.size >= 2) {
+        const [a, b] = [...ptrs.values()], d = dist(a, b), m = mid(a, b);
+        st.tx += m[0] - pinch.m[0]; st.ty += m[1] - pinch.m[1];
+        zoomAt(d / Math.max(pinch.d, 1), m[0], m[1]);
+        pinch = { d, m };
+      } else if (mode === 'split') { if (dist(p, down) > 3) divider.move(p[0]); }   // a tap does not move it (double-tap zooms)
+      else if (mode === 'pan') { st.tx += p[0] - last[0]; st.ty += p[1] - last[1]; last = p; apply(); }
+    });
+    const up = e => {
+      if (!ptrs.has(e.pointerId)) return;
+      const p = ptrs.get(e.pointerId); ptrs.delete(e.pointerId);
+      if (ptrs.size === 1 && mode === 'pinch') { mode = st.s > 1.0001 ? 'pan' : null; last = [...ptrs.values()][0]; return; }
+      if (ptrs.size) return;
+      // a quick second tap / click in the same place: fit, or zoom in to 100% (at least 2×) there
+      if (mode !== 'pinch' && down && dist(p, down) < 8) {
+        const now = Date.now();
+        if (now - lastTap < 350) { if (st.s > 1.0001) fit(); else setPx(Math.max(1, 2 * W() / imgPx()), p[0], p[1]); lastTap = 0; }
+        else lastTap = now;
+      }
+      mode = null; el.classList.remove('panning');
+    };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    addEventListener('resize', apply);
+    return { apply, fit, setPx };
   }
   const viewer = $('#viewer');
-  viewer.addEventListener('pointerdown', e => { if (picking) return; dragging = true; viewer.setPointerCapture(e.pointerId); mv(e); });
-  viewer.addEventListener('pointerup', () => dragging = false);
-  viewer.addEventListener('pointermove', mv);
-  function mv(e) { if (!dragging) return; const r = viewer.getBoundingClientRect(); setSplit((e.clientX - r.left) / r.width * 100); }
+  const cmp = makeZoom(viewer, () => [$('#imgA'), $('#imgB')], () => res ? [res.w, res.h] : [1, 1], {
+    near: x => Math.abs(x - split / 100 * viewer.clientWidth) < 22,
+    move: x => setSplit(x / viewer.clientWidth * 100),
+  });
+  let dsize = [1, 1];
+  const dec = makeZoom($('#dviewer'), () => [$('#decImg')], () => dsize, null);
+
+  // hold Space: compare with the original in place of the AI result (like the desktop app)
+  const typing = () => { const a = document.activeElement; return a && (a.isContentEditable || (a.tagName === 'INPUT' && a.type !== 'range')); };
+  addEventListener('keydown', e => {
+    if (e.code !== 'Space' || !res || typing()) return;
+    e.preventDefault();
+    if (!e.repeat && !peek) { peek = true; show(); }
+  });
+  addEventListener('keyup', e => {
+    if (e.code !== 'Space' || typing()) return;
+    e.preventDefault();
+    if (peek) { peek = false; if (res) show(); }
+  });
+  addEventListener('blur', () => { if (peek) { peek = false; if (res) show(); } });
 
   function renderHistory() {
     $('#histBox').style.display = history.length ? 'block' : 'none';
