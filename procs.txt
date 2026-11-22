@@ -1,0 +1,1 @@
+runner            4663   0.0  0.6 435589984  90192   ??  S     3:07PM   0:00.17 /Applications/AIQ.app/Contents/Resources/aiq /Users/runner/work/aiq-image-compression/aiq-image-compression/examples/kodim23/aiq.aiq
