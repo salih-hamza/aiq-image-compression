@@ -36,8 +36,10 @@ instead searches on a 1/8 sample of the photo (64×64 tiles on a lattice) and th
 whole photo once (small photos: a 1/4 sample). Against the exact search, never below the
 JPEG's quality: 14 CLIC photos (2 MP) at four qualities 1.3 full encodes on average,
 **2.9× faster**, files 1.1% larger; 24 Kodak photos (0.4 MP) 1.2 encodes, 2.2× faster,
-files 0.9% larger. The browser version (`aiq serve`) works the same way in "same quality"
-mode and has the same viewer: Ctrl + wheel / pinch / double-click to zoom, drag to move,
+files 0.9% larger. The browser version (`aiq serve`) works the same way, also in its "same
+size" mode (largest AIQ quality whose file fits in the JPEG's size, estimated on the sample:
+1.05 encodes, 2.4× faster, always within the size, one quality step lower than the exact
+search in a third of the cases), and has the same viewer: Ctrl + wheel / pinch / double-click to zoom, drag to move,
 hold Space for the original.
 
 ![Results website](docs/screenshot_site.png)

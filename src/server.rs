@@ -230,7 +230,9 @@ pub fn run(cfg: Config) -> Result<(), String> {
                         Some((k, pjq, paq)) if k == key => Some((paq as i32 + jq as i32 - pjq as i32).clamp(1, 100) as u8),
                         _ => None,
                     };
-                    let (json, job, aq) = compress(&body, jq, &mode, &refc, &strat, &cfg, next_id, guess)?;
+                    // exact=1: the full search instead of the one-shot estimate (for comparisons)
+                    let exact = q.get("exact").is_some_and(|v| v == "1");
+                    let (json, job, aq) = compress(&body, jq, &mode, &refc, &strat, &cfg, next_id, guess, exact)?;
                     last_answer = Some((key, jq, aq));
                     jobs.push((next_id, job));
                     if jobs.len() > KEEP_JOBS {
@@ -396,6 +398,7 @@ fn compress(
     cfg: &Config,
     id: u64,
     guess: Option<u8>,
+    exact: bool,
 ) -> Result<(String, Job, u8), String> {
     let codec = reference_codecs().into_iter().find(|c| c.0 == refc).ok_or(format!("unknown reference codec '{refc}'"))?;
     let t_all = Instant::now();
@@ -407,11 +410,19 @@ fn compress(
     let mp = (img.width() * img.height()) as f64 / 1e6;
     let same_size = mode == "same_size";
 
-    // reference (JPEG by default), the original's half of SSIM (reused by every try) and,
-    // in "same quality" mode, the AIQ quality estimated on a sample of the photo
+    // reference (JPEG by default), the original's half of SSIM (reused by every try) and
+    // the AIQ quality estimated on a sample of the photo (for either mode)
     let ((refo, sref), q_probe) = rayon::join(
         || rayon::join(|| encode_reference(codec.0, &img, jq), || color::SsimRef::new(&color::rgb_to_ycc(&img).y)),
-        || if same_size { Ok(None) } else { probe_q(&img, codec.0, jq, cfg, strat) },
+        || {
+            if exact {
+                Ok(None)
+            } else if same_size {
+                probe_q_size(&img, codec.0, jq, cfg, strat)
+            } else {
+                probe_q(&img, codec.0, jq, cfg, strat)
+            }
+        },
     );
     let RefOut { file: jb, decoded: jdec, ms: jpeg_ms } = refo?;
     if jdec.dimensions() != img.dimensions() {
@@ -421,16 +432,22 @@ fn compress(
     let jpsnr = color::psnr(color::rgb_mse(&img, &jdec));
     let t_ref = t_all.elapsed().as_secs_f64() * 1000.0 - t_load;
 
-    // AI. same_quality = smallest q that reaches the reference's SSIM: one encode at the
-    // estimate (see one_shot), or the exact search for photos too small to sample.
-    // same_size = largest q that still fits in the reference's size (search).
+    // AI. same_quality = smallest q that reaches the reference's SSIM, same_size = largest q
+    // that still fits in the reference's size: one encode at the estimate (see one_shot,
+    // one_shot_size), or the exact search for photos too small to sample.
     let enc = |q: u8| encode_app(&img, q, cfg, strat);
     let q_probe = q_probe?;
     let one_shot_used = q_probe.is_some();
     let (aq, ai, assim, ai_ms, steps) = match q_probe {
         Some(qp) => {
             let t = Instant::now();
-            let (q, e, s, n) = one_shot(&img, &sref, jssim, qp, cfg, strat);
+            let (q, e, s, n) = if same_size {
+                let (q, e, n) = one_shot_size(&img, jb.len(), qp, cfg, strat);
+                let s = sref.ssim(&e.planes[0]);
+                (q, e, s, n)
+            } else {
+                one_shot(&img, &sref, jssim, qp, cfg, strat)
+            };
             (q, e, s, t.elapsed().as_secs_f64() * 1000.0 / n as f64, n)
         }
         None => {
@@ -637,6 +654,41 @@ fn one_shot(img: &RgbImage, sref: &color::SsimRef, target: f64, q0: u8, cfg: &Co
     (q, e, s, n)
 }
 
+/// "Same size" in one go: the whole photo encoded at `q0` (from [`probe_q_size`]), one step
+/// lower at a time only while the file is larger than `max_bytes`. Returns quality, file
+/// and the number of full encodes.
+fn one_shot_size(img: &RgbImage, max_bytes: usize, q0: u8, cfg: &Config, strat: &Strategy) -> (u8, Encoded, usize) {
+    let mut q = q0;
+    let mut e = encode_app(img, q, cfg, strat);
+    let mut n = 1;
+    while q > 1 && e.bytes.len() > max_bytes {
+        q -= 1;
+        e = encode_app(img, q, cfg, strat);
+        n += 1;
+    }
+    (q, e, n)
+}
+
+/// Where [`one_shot_size`] starts: the largest AIQ quality whose file is no larger than the
+/// reference codec's at quality `jq`, both measured on the same sample of the photo.
+pub fn probe_q_size(img: &RgbImage, refc: &str, jq: u8, cfg: &Config, strat: &Strategy) -> Result<Option<u8>, String> {
+    let Some((m, _)) = mosaic(img) else { return Ok(None) };
+    let rb = encode_reference(refc, &m, jq)?.file.len();
+    let (found, _) = search_q(true, Some(typical_q(jq)), |q| (encode_app(&m, q, cfg, strat).bytes.len() <= rb, ()));
+    Ok(Some(found.map_or(1, |(q, _)| q)))
+}
+
+/// Typical AIQ quality matching a JPEG at quality `jq` (median over the 64 test photos,
+/// CLIC + Kodak): where the sample searches start, so they usually end after one round.
+fn typical_q(jq: u8) -> u8 {
+    const JQ: [f32; 19] = [10., 15., 20., 25., 30., 35., 40., 45., 50., 55., 60., 65., 70., 75., 80., 85., 90., 95., 100.];
+    const AQ: [f32; 19] = [28., 43., 55., 63., 69., 72., 75., 77., 78., 80., 81., 82., 84., 86., 88., 90., 93., 96., 100.];
+    let x = (jq as f32).clamp(10.0, 100.0);
+    let i = JQ.iter().rposition(|&v| v <= x).unwrap_or(0).min(JQ.len() - 2);
+    let t = (x - JQ[i]) / (JQ[i + 1] - JQ[i]);
+    (AQ[i] + t * (AQ[i + 1] - AQ[i])).round().clamp(1.0, 100.0) as u8
+}
+
 /// Where [`one_shot`] starts: the AIQ quality that matches reference codec `refc` at
 /// quality `jq`, found on a sample of the photo ([`mosaic`], against the reference codec on
 /// the same sample); costs about a third of one full encode. With a 1/8 sample the found
@@ -648,7 +700,7 @@ pub fn probe_q(img: &RgbImage, refc: &str, jq: u8, cfg: &Config, strat: &Strateg
     let Some((m, step)) = mosaic(img) else { return Ok(None) };
     let (r, mref) = rayon::join(|| encode_reference(refc, &m, jq), || color::SsimRef::new(&color::rgb_to_ycc(&m).y));
     let js = mref.ssim(&color::rgb_to_ycc(&r?.decoded).y);
-    let qp = search_ssim(&m, &mref, js, None, cfg, strat).0;
+    let qp = search_ssim(&m, &mref, js, Some(typical_q(jq)), cfg, strat).0;
     Ok(Some(if step == 8 && qp <= 92 { qp.saturating_sub(1).max(1) } else { qp }))
 }
 

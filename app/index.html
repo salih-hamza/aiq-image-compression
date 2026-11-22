@@ -384,7 +384,9 @@
       <a class="btn" href="/r/${j.id}/ai.png?download">${L('Download the AI result as PNG', 'AI sonucunu PNG olarak indir')}</a>
       <span class="note">${L(`Total time ${num(j.total_ms / 1000, 1)} s · `, `Toplam süre ${num(j.total_ms / 1000, 1)} s · `)}${j.ai.one_shot
         ? (j.ai.search_steps === 1 ? L('the AI setting was estimated on a small sample of the photo and the photo compressed once', 'AI ayarı fotoğrafın küçük bir örneğinden tahmin edildi, fotoğraf tek seferde sıkıştırıldı')
-                                   : L(`estimated on a sample of the photo, compressed ${j.ai.search_steps} times to reach the quality`, `ayar fotoğrafın bir örneğinden tahmin edildi, kaliteye ulaşmak için ${j.ai.search_steps} kez sıkıştırıldı`))
+                                   : j.mode === 'same_size'
+                                     ? L(`estimated on a sample of the photo, compressed ${j.ai.search_steps} times to fit the size`, `ayar fotoğrafın bir örneğinden tahmin edildi, boyuta sığmak için ${j.ai.search_steps} kez sıkıştırıldı`)
+                                     : L(`estimated on a sample of the photo, compressed ${j.ai.search_steps} times to reach the quality`, `ayar fotoğrafın bir örneğinden tahmin edildi, kaliteye ulaşmak için ${j.ai.search_steps} kez sıkıştırıldı`))
         : L(`${j.ai.search_steps} tries to find the best AI setting`, `AI için ${j.ai.search_steps} deneme ile en iyi ayar arandı`)}</span>`;
     const shades = ['#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#2a78d6', '#1c5cab', '#104281', '#0d366b'];
     $('#mapLegend').innerHTML = `<div class="ramp">${j.strengths.map((s, i) => `<div style="background:${shades[i]};color:${i < 3 ? '#0b0b0b' : '#fff'}">×${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}</div>
