@@ -32,15 +32,15 @@ See [`docs/HOW_TO_USE.txt`](docs/HOW_TO_USE.txt) (English + Turkish).
 
 **One encode instead of ten.** Matching a JPEG's quality needs the right AIQ quality setting
 for each photo. The exact way is a search (about 10 encodes of the whole photo); the app
-instead searches on a 1/8 sample of the photo (64×64 tiles on a lattice) and then encodes the
-whole photo once (small photos: a 1/4 sample). Against the exact search, never below the
-JPEG's quality: 14 CLIC photos (2 MP) at four qualities 1.3 full encodes on average,
-**2.9× faster**, files 1.1% larger; 24 Kodak photos (0.4 MP) 1.2 encodes, 2.2× faster,
-files 0.9% larger. The browser version (`aiq serve`) works the same way, also in its "same
-size" mode (largest AIQ quality whose file fits in the JPEG's size, estimated on the sample:
-1.05 encodes, 2.4× faster, always within the size, one quality step lower than the exact
-search in a third of the cases), and has the same viewer: Ctrl + wheel / pinch / double-click to zoom, drag to move,
-hold Space for the original.
+instead searches on a sample of the photo (about 160 tiles of 64×64 on a lattice, 0.65 MP,
+whatever the photo's size) and then encodes the whole photo once. Against the exact search
+(CLIC 2 MP, Kodak 0.4 MP, CLIC enlarged to 8 MP; 176 cases), never below the JPEG's
+quality: 1.13 full encodes on average, files ~1.3% larger. On 2 CPU cores a 12 MP photo
+takes about 3 s instead of 14 s, a 24 MP photo about 6 s instead of 50 s (server time; the
+SSIM measurements and the colour conversion were also made faster, with the same results). The browser version (`aiq serve`) works the same way, also
+in its "same size" mode (largest AIQ quality whose file fits in the JPEG's size, estimated
+on the sample; never over the size), and has the same viewer: Ctrl + wheel / pinch /
+double-click to zoom, drag to move, hold Space for the original.
 
 ![Results website](docs/screenshot_site.png)
 

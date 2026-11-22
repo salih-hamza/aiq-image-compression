@@ -87,7 +87,15 @@ fn aiq_running(port: u16) -> bool {
 }
 
 struct Job {
-    files: HashMap<&'static str, (Vec<u8>, &'static str)>, // name -> (bytes, content type)
+    files: HashMap<&'static str, (Stored, &'static str)>, // name -> (content, content type)
+}
+
+/// A result file: ready bytes, or a picture made into a PNG only when the browser asks for
+/// it (the original, the decision map and some references are often never looked at, and a
+/// 12 MP PNG takes about half a second to make).
+enum Stored {
+    Bytes(Vec<u8>),
+    Png(RgbImage),
 }
 
 /// Sequential blue ramp (light = gentle compression, dark = strong), 8 steps.
@@ -246,17 +254,15 @@ pub fn run(cfg: Config) -> Result<(), String> {
                     let t = Instant::now();
                     let img = decode_image(&body)?;
                     let ms = t.elapsed().as_secs_f64() * 1000.0;
-                    let png = png_bytes(&img)?;
+                    let (w, h) = img.dimensions();
                     let mut files = HashMap::new();
-                    files.insert("decoded.png", (png, "image/png"));
+                    files.insert("decoded.png", (Stored::Png(img), "image/png"));
                     jobs.push((next_id, Job { files }));
                     if jobs.len() > KEEP_JOBS {
                         jobs.remove(0);
                     }
                     let json = format!(
-                        "{{\"id\":{next_id},\"w\":{},\"h\":{},\"bytes\":{},\"ms\":{ms:.1}}}",
-                        img.width(),
-                        img.height(),
+                        "{{\"id\":{next_id},\"w\":{w},\"h\":{h},\"bytes\":{},\"ms\":{ms:.1}}}",
                         body.len()
                     );
                     next_id += 1;
@@ -267,8 +273,12 @@ pub fn run(cfg: Config) -> Result<(), String> {
                     let mut it = p[3..].splitn(2, '/');
                     let id: u64 = it.next().and_then(|v| v.parse().ok()).ok_or("bad id")?;
                     let name = it.next().ok_or("bad name")?;
-                    let job = jobs.iter().find(|(i, _)| *i == id).map(|(_, j)| j).ok_or("result expired, compress again")?;
-                    let (bytes, ct) = job.files.get(name).ok_or("no such file")?;
+                    let job = jobs.iter_mut().find(|(i, _)| *i == id).map(|(_, j)| j).ok_or("result expired, compress again")?;
+                    let (stored, ct) = job.files.get_mut(name).ok_or("no such file")?;
+                    if let Stored::Png(img) = stored {
+                        *stored = Stored::Bytes(png_bytes(img)?);
+                    }
+                    let Stored::Bytes(bytes) = stored else { unreachable!() };
                     let mut r = Response::from_data(bytes.clone())
                         .with_header(Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap());
                     if q_has(&url, "download") {
@@ -413,7 +423,7 @@ fn compress(
     // reference (JPEG by default), the original's half of SSIM (reused by every try) and
     // the AIQ quality estimated on a sample of the photo (for either mode)
     let ((refo, sref), q_probe) = rayon::join(
-        || rayon::join(|| encode_reference(codec.0, &img, jq), || color::SsimRef::new(&color::rgb_to_ycc(&img).y)),
+        || rayon::join(|| encode_reference(codec.0, &img, jq), || color::SsimRef::new(&color::rgb_to_y(&img))),
         || {
             if exact {
                 Ok(None)
@@ -428,7 +438,7 @@ fn compress(
     if jdec.dimensions() != img.dimensions() {
         return Err("reference codec returned a different image size".into());
     }
-    let jssim = sref.ssim(&color::rgb_to_ycc(&jdec).y);
+    let jssim = sref.ssim(&color::rgb_to_y(&jdec));
     let jpsnr = color::psnr(color::rgb_mse(&img, &jdec));
     let t_ref = t_all.elapsed().as_secs_f64() * 1000.0 - t_load;
 
@@ -484,15 +494,8 @@ fn compress(
     let arg = ai.to_rgb();
     // safety check (the file must decode to exactly what we show) and the previews, in parallel
     let (_, ref_name, ref_file, ref_mime, ref_view) = codec;
-    let ((check, ai_png), (orig_png, (map_png, ref_png))) = rayon::join(
-        || (decode_image(&ai.bytes), png_bytes(&arg)),
-        || {
-            rayon::join(
-                || png_bytes(&img),
-                || rayon::join(|| png_bytes(&mode_map(&img, &ai)), || (ref_view != ref_file).then(|| png_bytes(&jdec))),
-            )
-        },
-    );
+    // (the other previews are made when the browser asks for them, see Stored)
+    let ((check, ai_png), map) = rayon::join(|| rayon::join(|| decode_image(&ai.bytes), || png_bytes(&arg)), || mode_map(&img, &ai));
     if check?.as_raw() != arg.as_raw() {
         return Err("internal error: decode mismatch".into());
     }
@@ -505,16 +508,24 @@ fn compress(
     let tot: u64 = hist.iter().sum::<u64>().max(1);
     let share: Vec<String> = hist[..cfg.set.n()].iter().map(|&c| format!("{:.1}", 100.0 * c as f64 / tot as f64)).collect();
 
-    let mut files: HashMap<&'static str, (Vec<u8>, &'static str)> = HashMap::new();
-    files.insert("original.png", (orig_png?, "image/png"));
-    if let Some(p) = ref_png {
+    let (w0, h0) = img.dimensions();
+    let mut files: HashMap<&'static str, (Stored, &'static str)> = HashMap::new();
+    // the original as uploaded when the browser shows that format itself (no PNG to make;
+    // browsers turn photos upright by their EXIF orientation, like decode_upright)
+    let original = match image::guess_format(body) {
+        Ok(image::ImageFormat::Jpeg) => (Stored::Bytes(body.to_vec()), "image/jpeg"),
+        Ok(image::ImageFormat::Png) => (Stored::Bytes(body.to_vec()), "image/png"),
+        _ => (Stored::Png(img), "image/png"),
+    };
+    files.insert("original.png", original);
+    if ref_view != ref_file {
         // the browser cannot show this format: also keep a PNG of the decoded reference
-        files.insert(ref_view, (p?, "image/png"));
+        files.insert(ref_view, (Stored::Png(jdec), "image/png"));
     }
-    files.insert(ref_file, (jb.clone(), ref_mime));
-    files.insert("ai.png", (ai_png?, "image/png"));
-    files.insert("ai.aiq", (ai.bytes.clone(), "application/octet-stream"));
-    files.insert("map.png", (map_png?, "image/png"));
+    files.insert(ref_file, (Stored::Bytes(jb.clone()), ref_mime));
+    files.insert("ai.png", (Stored::Bytes(ai_png?), "image/png"));
+    files.insert("ai.aiq", (Stored::Bytes(ai.bytes.clone()), "application/octet-stream"));
+    files.insert("map.png", (Stored::Png(map), "image/png"));
     let strengths: Vec<String> = cfg.set.modes.iter().map(|m| format!("{}", m.scale)).collect();
     let t_finish = t_all.elapsed().as_secs_f64() * 1000.0 - t_load - t_ref - t_search;
 
@@ -534,8 +545,8 @@ fn compress(
         t_search = t_search,
         t_finish = t_finish,
         id = id,
-        w = img.width(),
-        h = img.height(),
+        w = w0,
+        h = h0,
         mp = mp,
         ub = body.len(),
         mode = if same_size { "same_size" } else { "same_quality" },
@@ -594,11 +605,11 @@ pub fn match_jpeg(img: &RgbImage, jq: u8, cfg: &Config, strat: &Strategy, guess:
     }
     // full-size JPEG and SSIM reference, and (in parallel) the quality found on the sample
     let ((refo, sref), q_probe) = rayon::join(
-        || rayon::join(|| encode_reference("jpeg", img, jq), || color::SsimRef::new(&color::rgb_to_ycc(img).y)),
+        || rayon::join(|| encode_reference("jpeg", img, jq), || color::SsimRef::new(&color::rgb_to_y(img))),
         || if fast { probe_q(img, "jpeg", jq, cfg, strat) } else { Ok(None) },
     );
     let (refo, q_probe) = (refo?, q_probe?);
-    let jssim = sref.ssim(&color::rgb_to_ycc(&refo.decoded).y);
+    let jssim = sref.ssim(&color::rgb_to_y(&refo.decoded));
     let jpeg_psnr = color::psnr(color::rgb_mse(img, &refo.decoded));
     let (q, e, full_encodes) = match q_probe {
         Some(qp) => {
@@ -672,7 +683,7 @@ fn one_shot_size(img: &RgbImage, max_bytes: usize, q0: u8, cfg: &Config, strat: 
 /// Where [`one_shot_size`] starts: the largest AIQ quality whose file is no larger than the
 /// reference codec's at quality `jq`, both measured on the same sample of the photo.
 pub fn probe_q_size(img: &RgbImage, refc: &str, jq: u8, cfg: &Config, strat: &Strategy) -> Result<Option<u8>, String> {
-    let Some((m, _)) = mosaic(img) else { return Ok(None) };
+    let Some(m) = mosaic(img) else { return Ok(None) };
     let rb = encode_reference(refc, &m, jq)?.file.len();
     let (found, _) = search_q(true, Some(typical_q(jq)), |q| (encode_app(&m, q, cfg, strat).bytes.len() <= rb, ()));
     Ok(Some(found.map_or(1, |(q, _)| q)))
@@ -691,32 +702,30 @@ fn typical_q(jq: u8) -> u8 {
 
 /// Where [`one_shot`] starts: the AIQ quality that matches reference codec `refc` at
 /// quality `jq`, found on a sample of the photo ([`mosaic`], against the reference codec on
-/// the same sample); costs about a third of one full encode. With a 1/8 sample the found
-/// quality is right or one step too high in most cases, so it starts one step lower (unless
-/// very high); a 1/4 sample (small photos) is unbiased. Measured against the exact search,
-/// never below the reference's SSIM: CLIC (2 MP) 1.3 full encodes on average, files 1.1%
-/// larger, 2.9x faster; Kodak (0.4 MP) files 0.1% larger. None if the photo is too small.
+/// the same sample, searching from [`typical_q`]). Measured against the exact search on the
+/// whole photo (CLIC 2 MP, Kodak 0.4 MP, CLIC enlarged to 8 MP; 176 cases): the same
+/// quality in 74%, one or more steps too high in 21%, too low in 5% (one_shot then steps
+/// up): 1.13 full encodes on average, files ~1.3% larger, never below the reference.
+/// None if the photo is too small to sample.
 pub fn probe_q(img: &RgbImage, refc: &str, jq: u8, cfg: &Config, strat: &Strategy) -> Result<Option<u8>, String> {
-    let Some((m, step)) = mosaic(img) else { return Ok(None) };
-    let (r, mref) = rayon::join(|| encode_reference(refc, &m, jq), || color::SsimRef::new(&color::rgb_to_ycc(&m).y));
-    let js = mref.ssim(&color::rgb_to_ycc(&r?.decoded).y);
-    let qp = search_ssim(&m, &mref, js, Some(typical_q(jq)), cfg, strat).0;
-    Ok(Some(if step == 8 && qp <= 92 { qp.saturating_sub(1).max(1) } else { qp }))
+    let Some(m) = mosaic(img) else { return Ok(None) };
+    let (r, mref) = rayon::join(|| encode_reference(refc, &m, jq), || color::SsimRef::new(&color::rgb_to_y(&m)));
+    let js = mref.ssim(&color::rgb_to_y(&r?.decoded));
+    Ok(Some(search_ssim(&m, &mref, js, Some(typical_q(jq)), cfg, strat).0))
 }
 
-/// A sample of the photo for quick quality probes: about 1/8 (small photos: 1/4) of its 64x64 tiles, picked on
-/// a diagonal lattice (so every region and row/column position is represented) and packed
-/// into a roughly square image; also returns the sampling step (8 or 4). None if the photo
-/// is too small for sampling to pay off.
-pub fn mosaic(img: &RgbImage) -> Option<(RgbImage, u32)> {
+/// A sample of the photo for quick quality probes: about 160 of its 64x64 tiles (0.65 MP,
+/// at least every 4th tile), picked on a diagonal lattice (so every region and row/column
+/// position is represented) and packed into a roughly square image. None if the photo is
+/// too small for sampling to pay off (under ~24 tiles).
+pub fn mosaic(img: &RgbImage) -> Option<RgbImage> {
     const T: u32 = 64;
     let (tw, th) = (img.width() / T, img.height() / T);
     let pick = |step: u32| -> Vec<(u32, u32)> { (0..th).flat_map(|ty| (0..tw).map(move |tx| (tx, ty))).filter(|(tx, ty)| (tx + 3 * ty) % step == 0).collect() };
-    // 1/8 of the tiles; smaller photos (under ~1.5 MP): 1/4, so the sample stays big enough
-    let (mut picks, mut step) = (pick(8), 8);
-    if picks.len() < 24 {
-        (picks, step) = (pick(4), 4);
-    }
+    // about 160 tiles (0.65 MP) whatever the photo's size, so the probe costs the same for a
+    // 2 MP and a 48 MP photo; at least every 4th tile (small photos)
+    let step = ((tw * th) as f64 / 160.0).ceil().max(4.0) as u32;
+    let picks = pick(step);
     if picks.len() < 24 {
         return None;
     }
@@ -733,5 +742,5 @@ pub fn mosaic(img: &RgbImage) -> Option<(RgbImage, u32)> {
             }
         }
     }
-    Some((out, step))
+    Some(out)
 }

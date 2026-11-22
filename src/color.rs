@@ -52,16 +52,34 @@ pub fn rgb_to_ycc(img: &RgbImage) -> Ycc {
 }
 
 fn down2(p: &Plane) -> Plane {
+    use rayon::prelude::*;
     let (w, h) = ((p.w + 1) / 2, (p.h + 1) / 2);
     let mut o = Plane::new(w, h);
-    for y in 0..h {
-        for x in 0..w {
+    // rows in parallel (2026-11-22; same arithmetic)
+    o.d[..w * h].par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, v) in row.iter_mut().enumerate() {
             let (sx, sy) = (2 * x, 2 * y);
-            o.d[y * w + x] =
-                0.25 * (p.at(sx, sy) + p.at(sx + 1, sy) + p.at(sx, sy + 1) + p.at(sx + 1, sy + 1));
+            *v = 0.25 * (p.at(sx, sy) + p.at(sx + 1, sy) + p.at(sx, sy + 1) + p.at(sx + 1, sy + 1));
         }
-    }
+    });
     o
+}
+
+/// Just the luma plane of [`rgb_to_ycc`] (same numbers), for quality measurements that
+/// only look at luma (SSIM): a third of the work.
+pub fn rgb_to_y(img: &RgbImage) -> Plane {
+    use rayon::prelude::*;
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let mut y = Plane::new(w, h);
+    let raw = img.as_raw();
+    y.d[..w * h].par_chunks_mut(w).enumerate().for_each(|(py, yr)| {
+        let src = &raw[py * w * 3..(py + 1) * w * 3];
+        for (i, p) in src.chunks_exact(3).enumerate() {
+            let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
+            yr[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+        }
+    });
+    y
 }
 
 /// Bilinear 2x upsampling (centre-aligned), sampled at full-res pixel (x, y).
@@ -169,26 +187,47 @@ fn ssim_kernel() -> [f32; 11] {
 fn ssim_blur(m: &[f32], w: usize, h: usize, g: &[f32; 11]) -> Vec<f32> {
     use rayon::prelude::*;
     let n = w * h;
+    // 2026-11-22: written so the compiler can vectorise it (no clamping inside the rows,
+    // whole rows added at a time in the vertical pass); every output is still the sum of
+    // g[0]*.. + g[1]*.. + .. + g[10]*.. in that order, so the numbers are exactly the same
     let mut t = vec![0f32; n];
     t.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        for x in 0..w {
+        let src = &m[y * w..(y + 1) * w];
+        let tap = |x: usize| {
+            let mut acc = 0.0;
+            for (k, gk) in g.iter().enumerate() {
+                let xx = (x as isize + k as isize - 5).clamp(0, w as isize - 1) as usize;
+                acc += gk * src[xx];
+            }
+            acc
+        };
+        if w <= 10 {
+            for (x, v) in row.iter_mut().enumerate() {
+                *v = tap(x);
+            }
+            return;
+        }
+        for x in (0..5).chain(w - 5..w) {
+            row[x] = tap(x);
+        }
+        for x in 5..w - 5 {
+            let s = &src[x - 5..x + 6];
             let mut acc = 0.0;
             for k in 0..11 {
-                let xx = (x as isize + k as isize - 5).clamp(0, w as isize - 1) as usize;
-                acc += g[k] * m[y * w + xx];
+                acc += g[k] * s[k];
             }
             row[x] = acc;
         }
     });
     let mut o = vec![0f32; n];
     o.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        for x in 0..w {
-            let mut acc = 0.0;
-            for k in 0..11 {
-                let yy = (y as isize + k as isize - 5).clamp(0, h as isize - 1) as usize;
-                acc += g[k] * t[yy * w + x];
+        row.fill(0.0);
+        for (k, gk) in g.iter().enumerate() {
+            let yy = (y as isize + k as isize - 5).clamp(0, h as isize - 1) as usize;
+            let src = &t[yy * w..(yy + 1) * w];
+            for (v, s) in row.iter_mut().zip(src) {
+                *v += gk * s;
             }
-            row[x] = acc;
         }
     });
     o
@@ -224,16 +263,15 @@ impl SsimRef {
         let mut bm = vec![0f32; n];
         let mut bb = vec![0f32; n];
         let mut ab = vec![0f32; n];
-        for y in 0..h {
+        bm.par_chunks_mut(w).zip(bb.par_chunks_mut(w)).zip(ab.par_chunks_mut(w)).enumerate().for_each(|(y, ((bmr, bbr), abr))| {
             for x in 0..w {
-                let i = y * w + x;
-                let a = self.a[i];
+                let a = self.a[y * w + x];
                 let b = rec.d[y * rec.w + x].clamp(0.0, 255.0);
-                bm[i] = b;
-                bb[i] = b * b;
-                ab[i] = a * b;
+                bmr[x] = b;
+                bbr[x] = b * b;
+                abr[x] = a * b;
             }
-        }
+        });
         let g = &self.g;
         let maps = [bm, bb, ab];
         let blurred: Vec<Vec<f32>> = maps.par_iter().map(|m| ssim_blur(m, w, h, g)).collect();
