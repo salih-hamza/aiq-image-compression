@@ -231,7 +231,12 @@ impl App {
                     self.view = ViewState::default();
                     self.show_orig = false;
                     set_title(ctx, &self.doc);
-                    self.compress(ctx);
+                    // compressed only when the "Sıkıştır" button is pressed
+                    // (AIQ_COMPRESS_ON_OPEN=1: right away, for the automated UI tests)
+                    self.status = "Kaliteyi seç ve Sıkıştır'a bas".into();
+                    if std::env::var_os("AIQ_COMPRESS_ON_OPEN").is_some() {
+                        self.compress(ctx);
+                    }
                 }
                 Msg::Encoded { job, level, m, secs } => {
                     if job != self.job {
@@ -321,7 +326,7 @@ impl App {
             if ui.button("🗁  Aç…").on_hover_text("Bir .aiq dosyası ya da fotoğraf (PNG, JPG) aç").clicked() {
                 self.open_dialog(ctx);
             }
-            let mut recompress = false;
+            let mut compress = false;
             let mut save_aiq = false;
             let mut save_png = false;
             match &self.doc {
@@ -333,10 +338,25 @@ impl App {
                 Doc::Photo(p) => {
                     ui.separator();
                     ui.label("Kalite");
-                    let r = ui
-                        .add(egui::Slider::new(&mut self.level, 10..=100))
+                    ui.add(egui::Slider::new(&mut self.level, 10..=100))
                         .on_hover_text("JPEG kalitesi gibi: AIQ, bu kalitedeki bir JPEG kadar iyi görünen en küçük dosyayı üretir");
-                    recompress = r.drag_stopped() || (r.changed() && !r.dragged());
+                    // the button: compress at the chosen quality (again after a change)
+                    let done = p.result.as_ref().is_some_and(|r| r.level == self.level);
+                    let label = if self.busy > 0 {
+                        "Sıkıştırılıyor…"
+                    } else if done {
+                        "Sıkıştırıldı ✔"
+                    } else if p.result.is_some() {
+                        "Yeniden sıkıştır"
+                    } else {
+                        "Sıkıştır"
+                    };
+                    let ready = !done && self.busy == 0;
+                    let mut b = egui::Button::new(egui::RichText::new(label).strong()).min_size(egui::vec2(120.0, 0.0));
+                    if ready {
+                        b = b.fill(ui.visuals().selection.bg_fill);
+                    }
+                    compress = ui.add_enabled(ready, b).on_hover_text("Enter").clicked() || (ready && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                     ui.separator();
                     let ready = p.result.is_some();
                     save_aiq = ui.add_enabled(ready, egui::Button::new("💾  .aiq kaydet…")).clicked();
@@ -350,7 +370,7 @@ impl App {
                 ui.separator();
                 ui.spinner();
             }
-            if recompress {
+            if compress {
                 self.compress(ctx);
             }
             if save_aiq {

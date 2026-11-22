@@ -77,6 +77,7 @@ jobs:
           Stop-Process -Name aiq -Force -ErrorAction SilentlyContinue
           Start-Sleep 2
           Start-Process -Wait "$env:LOCALAPPDATA\Programs\AIQ\aiq.exe" -ArgumentList 'decode','examples\kodim15\aiq.aiq','photo.png'
+          $env:AIQ_COMPRESS_ON_OPEN = "1"
           Start-Process "$env:LOCALAPPDATA\Programs\AIQ\aiq.exe" -ArgumentList (Resolve-Path photo.png)
           Start-Sleep 20
           Shot "windows-compress"
@@ -141,7 +142,7 @@ jobs:
           pkill -f "AIQ.app/Contents/Resources/aiq" || true
           ./aiq decode examples/kodim15/aiq.aiq /tmp/photo.png
           sips -Z 2400 /tmp/photo.png --out /tmp/photo-big.png >/dev/null
-          open -a /Applications/AIQ.app /tmp/photo-big.png
+          open --env AIQ_COMPRESS_ON_OPEN=1 -a /Applications/AIQ.app /tmp/photo-big.png
           sleep 25
           screencapture -x shots/macos-compress.png || true
           pkill -f "AIQ.app/Contents/Resources/aiq" || true
@@ -198,7 +199,9 @@ jobs:
           sleep 10; import -window root shots/linux-view-glow.png; kill $P || true
           ./target/release/aiq decode examples/kodim15/aiq.aiq /tmp/photo.png
           convert /tmp/photo.png -resize 2400x /tmp/photo-big.png
-          ./target/release/aiq /tmp/photo-big.png > shots/compress.log 2>&1 & P=$!
+          ./target/release/aiq /tmp/photo-big.png > shots/button.log 2>&1 & P=$!
+          sleep 8; import -window root shots/linux-before-compress.png; kill $P || true
+          AIQ_COMPRESS_ON_OPEN=1 ./target/release/aiq /tmp/photo-big.png > shots/compress.log 2>&1 & P=$!
           sleep 30; import -window root shots/linux-compress.png; kill $P || true
       - name: Upload screenshots
         if: always() && github.ref == 'refs/heads/masaustu'

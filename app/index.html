@@ -57,6 +57,12 @@
   .spin { width:18px; height:18px; border:3px solid var(--line); border-top-color:var(--acc); border-radius:50%; animation:r 1s linear infinite; }
   @keyframes r { to { transform:rotate(360deg); } }
   .err { color:var(--bad); margin-top:12px; }
+  .gorow { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+  #go { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:650; font-size:16px; padding:10px 26px; }
+  #go:disabled { background:var(--surface); border-color:var(--line); color:var(--muted); cursor:default; }
+  .picked { display:flex; align-items:center; gap:10px; min-width:0; }
+  .picked img { width:56px; height:40px; object-fit:cover; border-radius:6px; display:none; }
+  .picked img[src] { display:block; }
   table { border-collapse:collapse; width:100%; font-size:14px; }
   th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); }
   td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
@@ -116,7 +122,10 @@
     <div class="row">
       <div class="seg" id="mode"><button aria-pressed="true" data-m="same_quality" data-i18n="m_q" data-i18n-title="m_q_t" title="AIQ reaches the JPEG's quality with the smallest file">Same quality, smallest file</button><button data-m="same_size" data-i18n="m_s" data-i18n-title="m_s_t" title="AIQ gives the best quality at the JPEG's file size">Same size, best quality</button></div>
       <span id="refbox" style="display:none;align-items:center;gap:8px"><span class="note" data-i18n="cmp_with">Compare with:</span><span class="seg" id="refsel"></span></span>
-      <span class="note" data-i18n="auto_note">While a photo is loaded, changing the quality or the mode re-runs it immediately.</span>
+    </div>
+    <div class="gorow">
+      <button id="go" disabled data-i18n="go">Compress</button>
+      <div class="picked"><img id="pickedImg" alt=""><span class="note" id="picked"></span></div>
     </div>
     <div class="busy" id="busy"><div class="spin"></div><span id="busyText"></span></div>
     <div class="err" id="err"></div>
@@ -169,7 +178,7 @@
     scale_lo: '%10 · küçük dosya, görünür bozulma', scale_hi: '%100 · en büyük dosya',
     m_q: 'Aynı kalite, en küçük dosya', m_q_t: 'AI, JPEG ile aynı kaliteye en küçük dosyayla ulaşır',
     m_s: 'Aynı boyut, en iyi kalite', m_s_t: 'AI, JPEG ile aynı dosya boyutunda en iyi kaliteyi verir',
-    auto_note: 'Fotoğraf yüklüyken kaliteyi ya da modu değiştirdiğin an yeniden üretilir.',
+    go: 'Sıkıştır',
     v_orig: 'Orijinal ↔ AI', v_map: 'AI\'nın kararları', drag_note: 'Ayırıcıyı sürükle · Ctrl + tekerlek, iki parmak ya da çift tık: yakınlaştır · sürükle: kaydır · tekrar çift tık: sığdır · Boşluk tuşu basılıyken: orijinal',
     z_fit: 'Sığdır', dec_note: 'Ctrl + tekerlek, iki parmak ya da çift tık: yakınlaştır · sürükle: kaydır · tekrar çift tık: sığdır',
     aiq_file: 'AIQ dosyası', hist_h: 'Bu oturumdaki sonuçlar',
@@ -207,7 +216,7 @@
   const history = [];
   const seg = (sel, attr, cb) => document.querySelectorAll(sel + ' button').forEach(b => b.onclick = () => { document.querySelectorAll(sel + ' button').forEach(x => x.setAttribute('aria-pressed', x === b)); cb(b.dataset[attr]); });
   let mode = 'same_quality';
-  seg('#mode', 'm', m => { mode = m; run(); });
+  seg('#mode', 'm', m => { mode = m; updateGo(); });
 
   // quality: slider + presets, shown as a percentage
   const level = $('#level');
@@ -223,11 +232,11 @@
   }
   // live: regenerate shortly after the slider stops moving (not on every pixel)
   let slideTimer = null;
-  level.oninput = () => { setQ(level.value); clearTimeout(slideTimer); slideTimer = setTimeout(run, 300); };
-  document.querySelectorAll('#presets button').forEach(b => b.onclick = () => { setQ(b.dataset.q); run(); });
+  level.oninput = () => { setQ(level.value); updateGo(); };
+  document.querySelectorAll('#presets button').forEach(b => b.onclick = () => { setQ(b.dataset.q); updateGo(); });
   seg('#view', 'v', v => { view = v; show(); });
   seg('#zoom', 'z', z => cmp.setPx(z === 'fit' ? null : +z));
-  $('#lang').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; localStorage.setItem('aiqLang', lang); applyStatic(); if (res) render(false); };
+  $('#lang').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; localStorage.setItem('aiqLang', lang); applyStatic(); updateGo(); if (res) render(false); };
   applyStatic();
 
   const drop = $('#drop'), file = $('#file');
@@ -261,7 +270,7 @@
 
   // A dropped photo is kept; any change of quality or mode re-runs it right away with the
   // current setting (no cache). If a run is in progress, the latest setting runs next.
-  let running = false, again = false, fileSeq = 0;
+  let running = false, fileSeq = 0;
   // reference codec to compare against; the server lists what this build offers (JPEG at least)
   let refc = 'jpeg';
   const key = () => `${$('#level').value}|${mode}|${refc}`;
@@ -272,7 +281,7 @@
     $('#refsel').innerHTML = list.map(c => `<button data-r="${c.id}" aria-pressed="${c.id === refc}">${c.name}</button>`).join('');
     document.querySelectorAll('#refsel button').forEach(b => b.onclick = () => {
       document.querySelectorAll('#refsel button').forEach(x => x.setAttribute('aria-pressed', x === b));
-      refc = b.dataset.r; run();
+      refc = b.dataset.r; updateGo();
     });
   }).catch(() => {});
 
@@ -280,13 +289,31 @@
     if (f.name.toLowerCase().endsWith('.aiq')) return openAiq(f);
     if (!document.querySelector(`#sthumbs button[data-n="${CSS.escape(f.name)}"]`)) markSample(null);
     lastFile = f; fileSeq++;
-    run();
+    // nothing is compressed until the button is pressed; the last photo's result goes away
+    res = null; $('#result').style.display = 'none'; $('#err').textContent = '';
+    const im = $('#pickedImg');
+    if (im.src.startsWith('blob:')) URL.revokeObjectURL(im.src);
+    im.src = URL.createObjectURL(f);
+    updateGo();
   }
+
+  // The "Compress" button: enabled when a photo is chosen and its current settings have not
+  // been compressed yet; after a change of quality / mode it offers to compress again.
+  function updateGo() {
+    const go = $('#go'), shown = res && shownSeq === fileSeq, same = shown && res.key === key();
+    go.disabled = !lastFile || running || same;
+    go.textContent = running ? L('Compressing…', 'Sıkıştırılıyor…') : same ? L('Compressed ✓', 'Sıkıştırıldı ✓')
+      : shown ? L('Compress again', 'Yeniden sıkıştır') : L('Compress', 'Sıkıştır');
+    $('#picked').textContent = lastFile ? `${lastFile.name} · ${KB(lastFile.size)}` + (shown && !same ? L(' · settings changed', ' · ayarlar değişti') : '')
+      : L('Choose a photo first (drop it above or click a sample).', 'Önce bir fotoğraf seç (yukarı sürükle ya da bir örneğe tıkla).');
+  }
+  $('#go').onclick = run;
+  addEventListener('keydown', e => { if (e.key === 'Enter' && !$('#go').disabled && document.activeElement.tagName !== 'BUTTON' && document.activeElement.tagName !== 'A') { e.preventDefault(); run(); } });
 
   async function run() {
     if (!lastFile) return;
-    if (running) { again = true; return; }       // run the latest setting when the current one ends
-    running = true;
+    if (running) return;
+    running = true; updateGo();
     const seq = fileSeq, f = lastFile, q = $('#level').value, m = mode, rc = refc;
     const ms = m === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite');
     const rname = (document.querySelector(`#refsel button[data-r="${rc}"]`) || {}).textContent || 'JPEG';
@@ -296,21 +323,17 @@
       const r = await fetch(`/api/compress?q=${q}&mode=${m}&ref=${encodeURIComponent(rc)}`, { method: 'POST', body: f });
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+      const out = { ...j, name: f.name, key: `${q}|${m}|${rc}` };
+      history.unshift(out);
       if (seq === fileSeq) {
-        const out = { ...j, name: f.name };
-        history.unshift(out);
-        // show it only if the user still has this setting selected
-        if (key() === `${q}|${m}|${rc}`) {
-          res = out;
-          // a new photo starts at "fit"; a new setting for the same photo keeps the zoomed-in spot
-          const fresh = shownSeq !== seq; shownSeq = seq;
-          render(fresh, fresh);
-        }
-      }
+        res = out;
+        // a new photo starts at "fit"; a new setting for the same photo keeps the zoomed-in spot
+        const fresh = shownSeq !== seq; shownSeq = seq;
+        render(fresh, fresh);
+      } else renderHistory();
     } catch (e) { $('#err').textContent = L('Error: ', 'Hata: ') + e.message; }
     finally {
-      busy(false); running = false;
-      if (again) { again = false; run(); }
+      busy(false); running = false; updateGo();
     }
   }
 
@@ -499,6 +522,7 @@
       history.map(h => `<tr><td>${h.name}</td><td>${pctS(h.jpeg.q)}</td><td>${h.mode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite')}</td><td>${rn(h)}</td><td class="n">${KB(h.jpeg.bytes)}</td><td class="n">${KB(h.ai.bytes)}</td><td class="n">${pctS((1 - h.ai.bytes / h.jpeg.bytes) * 100)}</td><td class="n">${num(h.jpeg.ssim, 4)} / ${num(h.ai.ssim, 4)}</td></tr>`).join('') + '</table>';
   }
   setSplit(50);
+  updateGo();
 })();
 </script>
 </body>
