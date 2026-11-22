@@ -1,0 +1,1 @@
+"C:\Users\runneradmin\AppData\Local\Programs\AIQ\aiq.exe" "%1"

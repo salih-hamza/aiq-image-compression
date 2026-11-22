@@ -1,0 +1,13 @@
+
+    Directory: C:\Users\runneradmin\AppData\Local\Programs\AIQ
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+d----          11/22/2026  3:13 PM                examples
+-a---          11/22/2026  3:13 PM       20093440 aiq.exe
+-a---          11/22/2026  3:05 PM           2964 HOW_TO_USE.txt
+-a---          11/22/2026  3:05 PM           1093 LICENSE
+-a---          11/22/2026  3:05 PM          21183 README.md
+-a---          11/22/2026  3:13 PM           8282 unins000.dat
+-a---          11/22/2026  3:13 PM        4412674 unins000.exe
+
