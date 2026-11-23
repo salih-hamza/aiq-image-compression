@@ -54,6 +54,8 @@ dosya**). 22 kalite noktası; karşılaştırma `libjxl 0.13.0` (`cjxl -e 7`) ve
 | Kodak (24 foto) | JPEG | −29,2 % | −39,9 % | −30,0 % | −51,2 % |
 | Tecnick 1200×1200 (40 foto, eğitimde hiç kullanılmadı) | JPEG XL | **−12,9 %** | **−24,3 %** | **−8,7 %** | **−4,9 %** |
 | Tecnick 1200×1200 (40 foto) | JPEG | −48,1 % | −60,3 % | −43,5 % | −60,8 % |
+| CLIC 2020 valid (100 foto, 11 kalite) | JPEG XL | **−1,9 %** | **−9,8 %** | **−3,7 %** | **−12,6 %** |
+| CLIC 2020 valid (100 foto) | JPEG | −34,3 % | −44,8 % | −34,6 % | −55,4 % |
 
 Bir önceki modelle (`aiq_v4`) Kodak'ta JPEG XL'a göre `+18,0 / +6,9 / +3,2 / −13,7 %` idi:
 asıl iyileşme algısal öğretmenden ve renk düzlemine konmuş bir seçim sınırının
