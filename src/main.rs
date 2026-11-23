@@ -1150,7 +1150,7 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
     let (w, h) = (img.width(), img.height());
     let bw = (w as usize + 7) / 8;
     // fine (blue) -> coarse (purple); one colour per table, up to MAX_MODES = 8
-    let pal = [[40u8, 110, 255], [40, 190, 230], [40, 200, 80], [160, 215, 40], [250, 210, 30], [250, 140, 30], [235, 50, 40], [170, 40, 160]];
+    let pal = server::RAMP;
     let mut map = RgbImage::new(w, h);
     for y in 0..h {
         for x in 0..w {

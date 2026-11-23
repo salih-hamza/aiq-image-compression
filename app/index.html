@@ -47,7 +47,9 @@
   .viewer .grid button:hover { background:#2a78d666; border:2px solid #fff; }
   .partbar { display:none; }
   .ramp { display:flex; gap:2px; margin-top:10px; }
-  .ramp div { flex:1; font-size:11px; text-align:center; padding:4px 0; border-radius:4px; }
+  .ramp { align-items:center; }
+  .ramp div { flex:1; font-size:11px; font-weight:700; color:#fff; text-align:center; padding:4px 0; border-radius:3px; }
+  .ramp .end { flex:none; font-size:12px; color:var(--ink-2); padding:0 6px; }
   .busy { display:none; align-items:center; gap:10px; color:var(--ink-2); margin-top:14px; }
   .busy.on { display:flex; }
   .spin { width:18px; height:18px; border:3px solid var(--line); border-top-color:var(--acc); border-radius:50%; animation:r 1s linear infinite; }
@@ -462,10 +464,11 @@
             `⏱ = fotoğrafın tamamını bu bilgisayarda bir kez sıkıştırma süresi. Ayar, küçük örnek parçalarda ${j.ai.probes} denemeyle bulundu (fotoğrafın %${num(100 * j.ai.probe_share)}'i, yani her biri tam sıkıştırmanın o kadarı); sonra fotoğraf ${j.ai.full_encodes > 1 ? 'iki kez (örnek biraz yanılmıştı, bir düzeltme)' : 'bir kez'} sıkıştırıldı. Toplam ${num(j.total_ms / 1000, 1)} sn; ${rn(j)} dosyasının kendisi ve önizlemeler dahil.${j.speed === 'fast' ? ' Hızlı mod: düzeltme yapılmaz, kalite ' + rn(j) + '\'in biraz altında kalabilir.' : ''}`)
         : L(`⏱ = time to compress once on this computer (measured while the other tries ran at the same time, so ≈ an upper bound). For a small (or very narrow) photo the app simply tries settings on the whole photo: ${j.ai.search_steps} here, to match the ${rn(j)} ${j.speed === 'fast' ? 'approximately (fast mode)' : 'exactly'}; total ${num(j.total_ms / 1000, 1)} s.`,
             `⏱ = bu bilgisayarda bir kez sıkıştırma süresi (diğer denemelerle aynı anda ölçüldü, yani ≈ en fazla bu kadar). Küçük (ya da çok dar) bir fotoğrafta uygulama ayarları doğrudan fotoğrafın tamamında dener: burada ${j.ai.search_steps} ayar, ${rn(j)} dosyasına ${j.speed === 'fast' ? 'yaklaşık (hızlı mod)' : 'tam'} denk gelmek için; toplam ${num(j.total_ms / 1000, 1)} sn.`)}</span></span></span>`;
-    const shades = ['#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#2a78d6', '#1c5cab', '#104281', '#0d366b'];
-    $('#mapLegend').innerHTML = `<div class="ramp">${j.strengths.map((s, i) => `<div style="background:${shades[i]};color:${i < 3 ? '#0b0b0b' : '#fff'}">×${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}</div>
-      <p class="note">${L('Light = gentle compression (detail kept), dark = strong compression (bits saved where the eye will not notice). The number below is the share of blocks that got that strength.',
-                          'Açık renk = hafif sıkıştırma (ayrıntı korunur), koyu = güçlü sıkıştırma (göz fark etmeyeceği için bit tasarrufu). Altındaki sayı, blokların yüzde kaçında o gücün seçildiği.')}</p>`;
+    // fine (blue) -> coarse (purple); same colours as server.rs RAMP
+    const shades = ['#286eff', '#28bee6', '#28c850', '#a0d728', '#fad21e', '#fa8c1e', '#eb3228', '#aa28a0'];
+    $('#mapLegend').innerHTML = `<div class="ramp"><span class="end">${L('fine', 'ince')}</span>${j.strengths.map((s, i) => `<div style="background:${shades[i]}">${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}<span class="end">${L('coarse', 'kaba')}</span></div>
+      <p class="note">${L('Blue = fine quantization (detail kept), purple = coarse quantization (bits saved where the eye will not notice). The number below is the share of blocks that got that strength.',
+                          'Mavi = ince niceleme (ayrıntı korunur), mor = kaba niceleme (göz fark etmeyeceği için bit tasarrufu). Altındaki sayı, blokların yüzde kaçında o gücün seçildiği.')}</p>`;
     show(); layout(); renderHistory(); placeTips();
     if (scroll) $('#result').scrollIntoView({ behavior: 'smooth' });
   }

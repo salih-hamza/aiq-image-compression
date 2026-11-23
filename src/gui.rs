@@ -22,11 +22,8 @@ const DEFAULT_LEVEL: u8 = 85;
 const PRESETS: [(u8, &str); 4] = [(70, "Web"), (85, "Telefon fotoğrafı"), (90, "Yüksek"), (95, "Neredeyse kayıpsız")];
 /// Extra magnification steps over "fit" (− / + buttons)
 const MAGS: [f32; 9] = [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0];
-/// Colours of the 8 strengths in the decision map (light = gentle, dark = strong), as server::RAMP
-const SHADES: [[u8; 3]; 8] = [
-    [0xcd, 0xe2, 0xfb], [0x9e, 0xc5, 0xf4], [0x6d, 0xa7, 0xec], [0x39, 0x87, 0xe5],
-    [0x2a, 0x78, 0xd6], [0x1c, 0x5c, 0xab], [0x10, 0x42, 0x81], [0x0d, 0x36, 0x6b],
-];
+/// Colours of the 8 strengths in the decision map, fine (blue) -> coarse (purple)
+const SHADES: [[u8; 3]; 8] = server::RAMP;
 const GOOD: egui::Color32 = egui::Color32::from_rgb(60, 180, 75);
 const BAD: egui::Color32 = egui::Color32::from_rgb(230, 90, 80);
 
@@ -902,17 +899,19 @@ impl App {
         let Doc::Photo(p) = &self.doc else { return };
         let Some(r) = &p.result else { return };
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.weak("ince ");
             for (i, m) in self.engine.cfg.set.modes.iter().enumerate().take(8) {
                 let c = SHADES[i];
                 let bg = egui::Color32::from_rgb(c[0], c[1], c[2]);
-                let fg = if i < 3 { egui::Color32::from_gray(15) } else { egui::Color32::WHITE };
                 let share = r.c.share.get(i).copied().unwrap_or(0.0);
-                egui::Frame::new().fill(bg).corner_radius(4.0).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
-                    ui.label(egui::RichText::new(format!("×{:.1}  %{share:.1}", m.scale)).color(fg).size(12.0));
+                egui::Frame::new().fill(bg).corner_radius(3.0).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
+                    ui.label(egui::RichText::new(format!("{:.1}  %{share:.1}", m.scale)).color(egui::Color32::WHITE).strong().size(12.0));
                 });
             }
+            ui.weak(" kaba");
         });
-        ui.weak("Açık renk = hafif sıkıştırma (ayrıntı korunur), koyu = güçlü sıkıştırma (göz fark etmeyeceği için bit tasarrufu). Sayı, blokların yüzde kaçında o gücün seçildiği.");
+        ui.weak("Mavi = ince niceleme (ayrıntı korunur), mor = kaba niceleme (göz fark etmeyeceği için bit tasarrufu). Sayı, blokların yüzde kaçında o gücün seçildiği.");
     }
 
     fn history_table(&self, ui: &mut egui::Ui) {
