@@ -136,12 +136,12 @@
     <h1><span class="en">How AIQ works, what came before it, and where it stands against JPEG and JPEG XL</span><span class="tr">AIQ nasıl çalışıyor, ondan önce neler vardı, JPEG ve JPEG XL karşısında nerede duruyor?</span></h1>
     <p class="lead"><span class="en">AIQ is a classic block-based image codec in which a very small neural network makes one decision per block: how hard to compress it. Everything else is ordinary, well-understood signal processing. This page explains the whole chain, places it among existing codecs, and compares it honestly with JPEG XL, the strongest widely known image format today.</span><span class="tr">AIQ, klasik bloklara dayalı bir görüntü kodeği. İçinde çok küçük bir yapay sinir ağı var ve her blok için tek bir karar veriyor: o bloğu ne kadar sıkıştıracağını. Geri kalan her şey sıradan, iyi bilinen sinyal işleme. Bu sayfa tüm zinciri anlatıyor, AIQ'yu mevcut kodekler arasına yerleştiriyor ve bugün en iyi bilinen yaygın format olan JPEG XL ile dürüstçe karşılaştırıyor.</span></p>
     <div class="tiles">
-      <div class="tile t-jpeg"><div class="k"><span class="en">vs JPEG, measured by SSIM</span><span class="tr">JPEG'e göre, SSIM ile</span></div><div class="v">−45 %</div><div class="d"><span class="en">smaller files at the same quality (CLIC, 102 large photos; PSNR −42 %)</span><span class="tr">aynı kalitede daha küçük dosya (CLIC, 102 büyük fotoğraf; PSNR'da −42 %)</span></div></div>
-      <div class="tile t-jxl"><div class="k"><span class="en">vs JPEG XL, measured by SSIM</span><span class="tr">JPEG XL'e göre, SSIM ile</span></div><div class="v">−11 %</div><div class="d"><span class="en">smaller files at the same quality (Kodak, all levels)</span><span class="tr">aynı kalitede daha küçük dosya (Kodak, tüm seviyeler)</span></div></div>
-      <div class="tile t-jxl"><div class="k"><span class="en">vs JPEG XL, measured by PSNR</span><span class="tr">JPEG XL'e göre, PSNR ile</span></div><div class="v">≈ 0 %</div><div class="d"><span class="en">a draw (+0.7 %): AIQ ahead at low quality, JPEG XL 3–4 % ahead above it</span><span class="tr">berabere (+0,7 %): düşük kalitede AIQ, üstünde JPEG XL %3–4 önde</span></div></div>
-      <div class="tile t-ai"><div class="k"><span class="en">Size of the neural network</span><span class="tr">Yapay sinir ağının boyutu</span></div><div class="v"><span class="en">7,912</span><span class="tr">7.912</span></div><div class="d"><span class="en">parameters; used only while compressing, never when opening</span><span class="tr">parametre; sadece sıkıştırırken çalışır, dosya açılırken hiç çalışmaz</span></div></div>
+      <div class="tile t-jpeg"><div class="k"><span class="en">vs JPEG · SSIMULACRA2 (4K)</span><span class="tr">JPEG'e göre · SSIMULACRA2 (4K)</span></div><div class="v">−51 %</div><div class="d"><span class="en">smaller files at equal perceptual quality (Kodak −48 %; JPEG XL −45 % on 4K)</span><span class="tr">aynı algısal kalitede daha küçük dosya (Kodak −48 %; 4K'da JPEG XL −45 %)</span></div></div>
+      <div class="tile t-jxl"><div class="k"><span class="en">vs JPEG XL · SSIMULACRA2 (Kodak)</span><span class="tr">JPEG XL'e göre · SSIMULACRA2 (Kodak)</span></div><div class="v">−9.7 %</div><div class="d"><span class="en">AIQ v0.8 overall BD-rate smaller (on 6× 4K: −0.1 %, dead tie)</span><span class="tr">AIQ v0.8 genel BD-rate olarak küçük (6× 4K'da −0,1 %, başa baş)</span></div></div>
+      <div class="tile t-jxl"><div class="k"><span class="en">vs JPEG XL · PSNR-RGB (4K)</span><span class="tr">JPEG XL'e göre · PSNR-RGB (4K)</span></div><div class="v">−0.4 %</div><div class="d"><span class="en">dead tie on 4K (flat v3: −19.1 %); on Kodak default +12.6 % / flat v3 −14.5 %</span><span class="tr">4K'da başa baş (düz tablo v3: −19,1 %); Kodak'ta varsayılan +12,6 % / v3 −14,5 %</span></div></div>
+      <div class="tile t-ai"><div class="k"><span class="en">Size of the neural network</span><span class="tr">Yapay sinir ağının boyutu</span></div><div class="v"><span class="en">19,912</span><span class="tr">19.912</span></div><div class="d"><span class="en">parameters (aiq_v4; v3 fallback 7,912); encoder-only, never used when opening</span><span class="tr">parametre (aiq_v4; v3 yedeği 7.912); sadece sıkıştırırken çalışır, açarken yok</span></div></div>
     </div>
-    <p class="note" style="margin-top:10px"><span class="en">JPEG XL = official libjxl 0.13 (cjxl, default effort 7). Both measured on the same 24 Kodak photos and the same 22 quality points; numbers are read from the mean curves at equal quality. Details and caveats in "JPEG XL" below.</span><span class="tr">JPEG XL = resmî libjxl 0.13 (cjxl, varsayılan efor 7). İkisi de aynı 24 Kodak fotoğrafında ve aynı 22 kalite noktasında ölçüldü; sayılar aynı kalitede ortalama eğrilerden okundu. Ayrıntılar ve uyarılar aşağıda "JPEG XL" bölümünde.</span></p>
+    <p class="note" style="margin-top:10px"><span class="en">AIQ v0.8 (AIQ6, strip=256, verified bit-exact) vs official libjxl 0.13.0 (cjxl -e 7) on Kodak (24 photos, 22 quality points) and 6 real-world 4K CC0 camera photos (8 quality points), measured photo-by-photo with SSIMULACRA2, SSIM and PSNR-RGB. Full interactive curves are also on the <a href="index.html#jxl">Results</a> page.</span><span class="tr">AIQ v0.8 (AIQ6, strip=256, bit-birebir doğrulamalı) ile resmî libjxl 0.13.0 (cjxl -e 7); Kodak (24 fotoğraf, 22 kalite noktası) ve 6 adet gerçek 4K CC0 kamera fotoğrafında (8 kalite noktası) fotoğraf fotoğraf SSIMULACRA2, SSIM ve PSNR-RGB ile ölçüldü. Etkileşimli eğriler <a href="index.html#jxl">Sonuçlar</a> sayfasında da yer alıyor.</span></p>
   </section>
 
   <!-- ======================================================== system -->
@@ -273,12 +273,17 @@
 
   <!-- ======================================================== JPEG XL -->
   <section id="jxl" class="band h-jxl">
-    <h2><span class="en">AIQ against JPEG XL</span><span class="tr">AIQ ile JPEG XL karşılaştırması</span></h2>
-    <p class="sub"><span class="en">How much smaller (or larger) AIQ's file is than JPEG XL's at the same quality, for each quality level. The quality levels are the ranges JPEG reaches at q10–40 (low), q45–75 (web), q78–90 (phone) and q91–97 (near-lossless). Hover a bar for details.</span><span class="tr">Her kalite seviyesinde, aynı kalitede AIQ dosyasının JPEG XL dosyasından ne kadar küçük (ya da büyük) olduğu. Kalite seviyeleri, JPEG'in q10–40 (düşük), q45–75 (web), q78–90 (telefon) ve q91–97 (kayıpsıza yakın) ile ulaştığı aralıklar. Ayrıntı için çubuğun üstüne gel.</span></p>
+    <h2><span class="en">AIQ v0.8 against JPEG XL</span><span class="tr">AIQ v0.8 ile JPEG XL karşılaştırması</span></h2>
+    <p class="sub"><span class="en">How much smaller (or larger) AIQ v0.8's file is than JPEG XL's (<code>libjxl 0.13.0</code>, <code>cjxl -e 7</code>) at the same quality, measured photo-by-photo across <b>SSIMULACRA2</b> (JPEG XL's own perceptual metric), <b>SSIM</b>, and <b>PSNR-RGB</b>. Hover a bar for details. Full interactive curves and all variants are on the <a href="index.html#jxl">Results</a> page.</span><span class="tr">Her kalite seviyesinde, aynı kalitede AIQ v0.8 dosyasının JPEG XL'den (<code>libjxl 0.13.0</code>, <code>cjxl -e 7</code>) ne kadar küçük (ya da büyük) olduğu; fotoğraf fotoğraf <b>SSIMULACRA2</b> (JPEG XL'in kendi algısal ölçütü), <b>SSIM</b> ve <b>PSNR-RGB</b> ile ölçüldü. Ayrıntı için çubuğun üstüne gel. Etkileşimli eğriler ve tüm modlar <a href="index.html#jxl">Sonuçlar</a> sayfasında.</span></p>
+    <div class="row" style="display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px">
+      <span class="seg" id="xset"><button data-v="kodak" aria-pressed="true">Kodak (24)</button><button data-v="s4k">4K (6)</button></span>
+      <span class="seg" id="xmod"><button data-v="v4_420" aria-pressed="true"><span class="en">v0.8 default (aiq_v4)</span><span class="tr">v0.8 varsayılan (aiq_v4)</span></button><button data-v="v3_420"><span class="en">v0.8 flat (--model v3)</span><span class="tr">v0.8 düz tablo (--model v3)</span></button><button data-v="v4_444"><span class="en">v0.8 Full colour (4:4:4)</span><span class="tr">v0.8 Tam renk (4:4:4)</span></button></span>
+    </div>
     <div class="legend"><span><i style="background:var(--c-ai)"></i><span class="en">AIQ file smaller</span><span class="tr">AIQ dosyası daha küçük</span></span><span><i style="background:var(--c-jxl)"></i><span class="en">JPEG XL file smaller</span><span class="tr">JPEG XL dosyası daha küçük</span></span></div>
+    <div class="card" style="margin-bottom:12px"><h3><span class="en">Equal SSIMULACRA2 (modern human-vision metric, JPEG XL's own turf)</span><span class="tr">Eşit SSIMULACRA2 (modern insan gözü ölçütü, JPEG XL'in kendi sahası)</span></h3><div id="cS2" style="margin-top:10px"></div></div>
     <div class="grid2">
-      <div class="card"><h3><span class="en">Equal SSIM (structure, closer to the eye)</span><span class="tr">Eşit SSIM (yapı, göze daha yakın)</span></h3><div id="cSsim" style="margin-top:10px"></div></div>
-      <div class="card"><h3><span class="en">Equal PSNR (plain pixel error)</span><span class="tr">Eşit PSNR (düz piksel hatası)</span></h3><div id="cPsnr" style="margin-top:10px"></div></div>
+      <div class="card"><h3><span class="en">Equal SSIM (structure)</span><span class="tr">Eşit SSIM (yapı)</span></h3><div id="cSsim" style="margin-top:10px"></div></div>
+      <div class="card"><h3><span class="en">Equal PSNR-RGB (pixel error)</span><span class="tr">Eşit PSNR-RGB (piksel hatası)</span></h3><div id="cPsnr" style="margin-top:10px"></div></div>
     </div>
     <details style="margin-top:10px"><summary class="note"><span class="en">Table view, with both codecs against JPEG</span><span class="tr">Tablo görünümü, iki kodeğin JPEG'e göre değerleriyle</span></summary>
       <div class="card tw" style="margin-top:8px" id="jxlTable"></div>
@@ -286,45 +291,46 @@
 
     <h3 style="margin:26px 0 8px"><span class="en">Reading the result</span><span class="tr">Sonucu okumak</span></h3>
     <div class="pm">
-      <div class="card"><b class="yes"><span class="en">Where AIQ is ahead</span><span class="tr">AIQ'nun önde olduğu yerler</span></b><ul>
-        <li><span class="en">By SSIM at every quality level: 9–16 % smaller files, most at low quality.</span><span class="tr">SSIM'e göre her kalite seviyesinde: %9–16 daha küçük dosya, en çok düşük kalitede.</span></li>
-        <li><span class="en">By PSNR at low quality (about 4 % smaller).</span><span class="tr">PSNR'a göre düşük kalitede (yaklaşık %4 daha küçük).</span></li>
-        <li><span class="en">Simple decoder with no AI; per-block decisions learned instead of hand-tuned.</span><span class="tr">Yapay zekâsız, basit kod çözücü; blok başına kararlar elle ayarlanmak yerine öğrenilmiş.</span></li>
+      <div class="card"><b class="yes"><span class="en">Where AIQ v0.8 is ahead</span><span class="tr">AIQ v0.8'in önde olduğu yerler</span></b><ul>
+        <li><span class="en">By SSIMULACRA2 overall on Kodak: <b>−9.7 % smaller</b> than JPEG XL (<b>−47.8 %</b> vs JPEG); on 6× 4K camera photos: <b>dead tie (−0.1 %)</b>.</span><span class="tr">SSIMULACRA2'de Kodak genelinde JPEG XL'den <b>%9,7 daha küçük</b> (JPEG'e göre <b>−%47,8</b>); 6 adet 4K fotoğrafta <b>birebir başa baş (−%0,1)</b>.</span></li>
+        <li><span class="en">At low and web qualities (q10–75): AIQ v0.8 leads on SSIMULACRA2 (−20.3 % low, −1.5 % web on Kodak).</span><span class="tr">Düşük ve web kalitelerinde (q10–75): AIQ v0.8 SSIMULACRA2'de önde (Kodak'ta düşükte −%20,3, web'de −%1,5).</span></li>
+        <li><span class="en">With flat tables (<code>--model v3</code>): beats JPEG XL on PSNR-RGB (−14.5 % Kodak, −19.1 % 4K) and SSIM (−10.4 % Kodak), proving PSNR-HVS trades flat-metric score for ~24–30 pts of SSIMULACRA2.</span><span class="tr">Düz tablolarla (<code>--model v3</code>): PSNR-RGB'de (Kodak −%14,5, 4K −%19,1) ve SSIM'de (Kodak −%10,4) JPEG XL'i geçiyor; PSNR-HVS'nin ~24–30 puan SSIMULACRA2 karşılığında ham piksel skorundan feragat ettiği netleşiyor.</span></li>
+        <li><span class="en">Simple AI-free decoder with parallel 256-row strips (4K avg: 218 ms/MP encode, 50 ms/MP decode).</span><span class="tr">Yapay zekâsız, paralel 256 satırlık şeritli basit kod çözücü (4K ort: 218 ms/MP kodlama, 50 ms/MP açma).</span></li>
       </ul></div>
       <div class="card"><b class="no"><span class="en">Where JPEG XL is ahead</span><span class="tr">JPEG XL'in önde olduğu yerler</span></b><ul>
-        <li><span class="en">By PSNR from web quality upwards: JPEG XL files are 3–4 % smaller.</span><span class="tr">PSNR'a göre web kalitesinden yukarıda: JPEG XL dosyaları %3–4 daha küçük.</span></li>
+        <li><span class="en">High quality (Phone q78–90 &amp; Near-lossless q91–97): JPEG XL files are 14–32 % smaller on SSIMULACRA2 on Kodak (+10.2 % on 4K q75–92).</span><span class="tr">Yüksek kalite (Telefon q78–90 ve Kayıpsıza yakın q91–97): JPEG XL dosyaları Kodak'ta SSIMULACRA2'de %14–32 daha küçük (4K q75–92'de +%10,2).</span></li>
         <li><span class="en">Features: lossless mode, transparency, HDR and wide colour, animation, progressive loading, lossless repacking of JPEGs.</span><span class="tr">Özellikler: kayıpsız mod, saydamlık, HDR ve geniş renk, animasyon, kademeli yükleme, JPEG'leri kayıpsız yeniden paketleme.</span></li>
         <li><span class="en">It is an ISO standard with real software support. Only the AIQ app can open .aiq files.</span><span class="tr">ISO standardı ve gerçek yazılım desteği var. .aiq dosyalarını ise sadece AIQ uygulaması açabiliyor.</span></li>
-        <li><span class="en">A richer toolbox: block sizes up to 256×256 including rectangles, and a perceptual colour space.</span><span class="tr">Daha zengin araç kutusu: dikdörtgenler dahil 256×256'ya kadar blok boyutları ve algıya dayalı renk uzayı.</span></li>
+        <li><span class="en">A richer toolbox: block sizes up to 256×256 including rectangles, and a perceptual XYB colour space that beats 4:4:4 chroma overhead.</span><span class="tr">Daha zengin araç kutusu: dikdörtgenler dahil 256×256'ya kadar blok boyutları ve 4:4:4 ek boyutunu gerektirmeyen algısal XYB renk uzayı.</span></li>
       </ul></div>
     </div>
 
     <h3 style="margin:26px 0 8px"><span class="en">Side by side</span><span class="tr">Yan yana</span></h3>
     <div class="card tw"><table>
-      <tr><th></th><th>AIQ v0.6</th><th>JPEG XL</th></tr>
+      <tr><th></th><th>AIQ v0.8</th><th>JPEG XL</th></tr>
       <tr><td><span class="en">Transform</span><span class="tr">Dönüşüm</span></td><td><span class="en">DCT, square 8×8 / 16×16 / 32×32</span><span class="tr">DCT, kare 8×8 / 16×16 / 32×32</span></td><td><span class="en">DCT and related, 2×2 … 256×256, also rectangular</span><span class="tr">DCT ve benzerleri, 2×2 … 256×256, dikdörtgen de</span></td></tr>
-      <tr><td><span class="en">Per-block strength</span><span class="tr">Blok başına güç</span></td><td><span class="en">8 strengths, chosen by a learned network (imitates an exhaustive search)</span><span class="tr">8 güç, öğrenilmiş bir ağ seçiyor (kapsamlı bir aramayı taklit ediyor)</span></td><td><span class="en">continuous quantization field, chosen by hand-designed heuristics (with perceptual checks at higher efforts)</span><span class="tr">sürekli bir kuantalama alanı, elle tasarlanmış kurallarla seçiliyor (yüksek eforda algısal kontrollerle)</span></td></tr>
-      <tr><td><span class="en">Colour</span><span class="tr">Renk</span></td><td>YCbCr 4:2:0</td><td><span class="en">XYB (perceptual)</span><span class="tr">XYB (algıya dayalı)</span></td></tr>
-      <tr><td><span class="en">Entropy coding</span><span class="tr">Bit paketleme</span></td><td><span class="en">adaptive binary range coder with contexts</span><span class="tr">bağlamlı, uyarlanır ikili aralık kodlayıcı</span></td><td><span class="en">ANS with context modelling</span><span class="tr">bağlam modellemeli ANS</span></td></tr>
-      <tr><td><span class="en">Decoder filters</span><span class="tr">Kod çözücü filtreleri</span></td><td><span class="en">edge-preserving filter + block-edge filter</span><span class="tr">kenar koruyan filtre + blok kenarı filtresi</span></td><td>Gaborish + <span class="en">edge-preserving filter</span><span class="tr">kenar koruyan filtre</span></td></tr>
-      <tr><td><span class="en">Tuned for</span><span class="tr">Neye göre ayarlı</span></td><td>SSIM</td><td><span class="en">perceptual metrics (Butteraugli family) and viewing tests</span><span class="tr">algısal ölçütler (Butteraugli ailesi) ve izleme testleri</span></td></tr>
+      <tr><td><span class="en">Per-block strength</span><span class="tr">Blok başına güç</span></td><td><span class="en">8 PSNR-HVS strengths (or flat with <code>--model v3</code>), chosen by a 19,912-param network</span><span class="tr">8 PSNR-HVS gücü (ya da <code>--model v3</code> ile düz), 19.912 parametrelik ağ seçiyor</span></td><td><span class="en">continuous quantization field, chosen by hand-designed heuristics (with perceptual checks at higher efforts)</span><span class="tr">sürekli bir kuantalama alanı, elle tasarlanmış kurallarla seçiliyor (yüksek eforda algısal kontrollerle)</span></td></tr>
+      <tr><td><span class="en">Colour</span><span class="tr">Renk</span></td><td>YCbCr 4:2:0 / 4:4:4 + ICC→sRGB</td><td><span class="en">XYB (perceptual)</span><span class="tr">XYB (algıya dayalı)</span></td></tr>
+      <tr><td><span class="en">Entropy coding</span><span class="tr">Bit paketleme</span></td><td><span class="en">adaptive binary range coder with neighbour contexts, sign prediction &amp; 256-row parallel strips (AIQ6)</span><span class="tr">komşu bağlamlı, işaret tahminli ve 256 satırlık paralel şeritli uyarlanır ikili aralık kodlayıcı (AIQ6)</span></td><td><span class="en">ANS with context modelling</span><span class="tr">bağlam modellemeli ANS</span></td></tr>
+      <tr><td><span class="en">Decoder filters</span><span class="tr">Kod çözücü filtreleri</span></td><td><span class="en">edge-preserving filter + long-ramp deblocking + gradient restoration</span><span class="tr">kenar koruyan filtre + uzun eğimli blok giderme + eğim onarımı</span></td><td>Gaborish + <span class="en">edge-preserving filter</span><span class="tr">kenar koruyan filtre</span></td></tr>
+      <tr><td><span class="en">Tuned for</span><span class="tr">Neye göre ayarlı</span></td><td><span class="en">SSIM + PSNR-HVS tables (selected by Butteraugli)</span><span class="tr">SSIM + PSNR-HVS tabloları (Butteraugli ile seçildi)</span></td><td><span class="en">perceptual metrics (Butteraugli / SSIMULACRA2 family) and viewing tests</span><span class="tr">algısal ölçütler (Butteraugli / SSIMULACRA2 ailesi) ve izleme testleri</span></td></tr>
       <tr><td><span class="en">Lossless, alpha, HDR, animation</span><span class="tr">Kayıpsız, saydamlık, HDR, animasyon</span></td><td><span class="en">no</span><span class="tr">yok</span></td><td><span class="en">yes</span><span class="tr">var</span></td></tr>
-      <tr><td><span class="en">Status</span><span class="tr">Durum</span></td><td><span class="en">experimental, own format</span><span class="tr">deneysel, kendi formatı</span></td><td><span class="en">ISO/IEC 18181 standard (2022)</span><span class="tr">ISO/IEC 18181 standardı (2022)</span></td></tr>
+      <tr><td><span class="en">Status</span><span class="tr">Durum</span></td><td><span class="en">experimental, own format (.aiq)</span><span class="tr">deneysel, kendi formatı (.aiq)</span></td><td><span class="en">ISO/IEC 18181 standard (2022)</span><span class="tr">ISO/IEC 18181 standardı (2022)</span></td></tr>
     </table></div>
-    <p class="note" style="margin-top:10px" id="speedNote"><span class="en">Speed in the same Kodak measurement: both take roughly 0.4–0.6 s per megapixel to compress (for JPEG XL this includes starting the cjxl program).</span><span class="tr">Aynı Kodak ölçümünde hız: ikisi de sıkıştırmak için megapiksel başına kabaca 0,4–0,6 sn harcıyor (JPEG XL'de cjxl programının açılışı da buna dahil).</span></p>
+    <p class="note" style="margin-top:10px" id="speedNote"><span class="en">Speed (8 shared CPU threads): on Kodak 24, AIQ v0.8 (4:2:0) averages 420 / 92 ms/MP (encode / decode) vs JPEG XL 423 / 164 ms/MP; on 6× 4K photos AIQ scales to 218 / 50 ms/MP vs JPEG XL 334 / 87 ms/MP (JPEG XL includes starting cjxl/djxl and PNG I/O).</span><span class="tr">Hız (8 paylaşmalı işlemci çekirdeği): Kodak 24'te AIQ v0.8 (4:2:0) ort. 420 / 92 ms/MP (kodlama / açma), JPEG XL 423 / 164 ms/MP; 6 adet 4K fotoğrafta AIQ 218 / 50 ms/MP'ye hızlanıyor, JPEG XL 334 / 87 ms/MP (JPEG XL'de cjxl/djxl süreç açılışı ve PNG G/Ç dahil).</span></p>
   </section>
 
   <!-- ======================================================== limits -->
   <section id="sinir">
     <h2><span class="en">How far to trust this</span><span class="tr">Bu sonuca ne kadar güvenmeli?</span></h2>
     <ul class="sub" style="max-width:880px">
-      <li><span class="en"><b>SSIM is AIQ's home metric.</b> The teacher optimises SSIM, so SSIM favours AIQ. JPEG XL is tuned for other perceptual metrics, which were not measured here. On the more neutral PSNR the two are level. Fair summary: <b>AIQ plays in the same league as JPEG XL; it is not proven to be better.</b></span><span class="tr"><b>SSIM, AIQ'nun kendi sahası.</b> Öğretmen SSIM'e göre en iyiyi seçiyor, bu yüzden SSIM AIQ'yu kayırıyor. JPEG XL başka algısal ölçütlere göre ayarlı ve onlar burada ölçülmedi. Daha tarafsız olan PSNR'da ikisi başa baş. Adil özet: <b>AIQ, JPEG XL ile aynı ligde oynuyor; ondan daha iyi olduğu kanıtlanmış değil.</b></span></li>
-      <li><span class="en"><b>Only Kodak.</b> 24 small photos (768×512), and AIQ's settings were chosen while looking at Kodak, so AIQ's side is optimistic. Large phone-camera photos (CLIC) have not been measured against JPEG XL yet.</span><span class="tr"><b>Sadece Kodak.</b> 24 küçük fotoğraf (768×512). AIQ'nun ayarları da Kodak'a bakılarak seçildi, yani AIQ tarafı iyimser. Büyük telefon fotoğraflarında (CLIC) JPEG XL ile kıyas henüz yapılmadı.</span></li>
-      <li><span class="en"><b>Mean curves.</b> These numbers compare the average size–quality curves of the 24 photos. The results page computes AIQ against JPEG photo by photo (BD-rate), so its numbers are slightly different (for example −38 % instead of −34 % by SSIM).</span><span class="tr"><b>Ortalama eğriler.</b> Bu sayılar 24 fotoğrafın ortalama boyut–kalite eğrilerini karşılaştırıyor. Sonuç sayfası AIQ'yu JPEG'e karşı fotoğraf fotoğraf hesaplıyor (BD-rate), bu yüzden oradaki sayılar biraz farklı (örneğin SSIM'de −34 % yerine −38 %).</span></li>
+      <li><span class="en"><b>Three metrics, including JPEG XL's own home turf (SSIMULACRA2).</b> Earlier v0.6 reports only checked SSIM and PSNR. Adding SSIMULACRA2 shows the real split: AIQ v0.8 matches or edges out JPEG XL overall on low/web bitrates, while JPEG XL wins clearly at high qualities (q78–97). Fair summary: <b>AIQ v0.8 plays in the same league as JPEG XL at low–medium bitrates; JPEG XL remains stronger at high quality.</b></span><span class="tr"><b>JPEG XL'in kendi sahası (SSIMULACRA2) dahil üç ölçüt.</b> Eski v0.6 raporunda sadece SSIM ve PSNR vardı. SSIMULACRA2 eklenince gerçek tablo ortaya çıktı: AIQ v0.8 düşük ve web bit hızlarında JPEG XL ile başa baş ya da biraz önde; yüksek kalitede (q78–97) ise JPEG XL açıkça daha iyi. Adil özet: <b>AIQ v0.8 düşük–orta kalitede JPEG XL ile aynı ligde; yüksek kalitede JPEG XL daha güçlü.</b></span></li>
+      <li><span class="en"><b>Dataset size.</b> Kodak (24 small photos, 768×512) was used during development, and the 4K set is 6 CC0 camera photos. The 102-photo CLIC set has not yet been measured against JPEG XL, and Tecnick remains untouched (one-time final test).</span><span class="tr"><b>Veri seti boyutu.</b> Kodak (24 küçük fotoğraf, 768×512) geliştirme sırasında kullanıldı, 4K seti ise 6 CC0 kamera fotoğrafından oluşuyor. 102 fotoğraflık CLIC seti henüz JPEG XL ile ölçülmedi; Tecnick son test setine ise dokunulmadı.</span></li>
+      <li><span class="en"><b>Photo-by-photo BD-rate &amp; low-band overlap.</b> Unlike earlier mean-curve estimates, these numbers compute exact per-photo BD-rate and band deltas. In Kodak q10–40, JPEG XL stayed above JPEG q10 on 18 of 24 photos by SSIMULACRA2, so that single cell averages the 6 overlapping photos.</span><span class="tr"><b>Fotoğraf fotoğraf BD-rate ve düşük bant örtüşmesi.</b> Önceki ortalama eğri tahmininin aksine bu sayılar fotoğraf fotoğraf kesin BD-rate ve bant farkı ile hesaplandı. Kodak q10–40 bandında JPEG XL, SSIMULACRA2'de 24 fotoğrafın 18'inde JPEG q10'un üzerinde kaldığı için o hücre örtüşen 6 fotoğrafın ortalamasıdır.</span></li>
       <li><span class="en"><b>No eye test against JPEG XL yet.</b> Earlier blind tests compared AIQ with JPEG only.</span><span class="tr"><b>JPEG XL'e karşı henüz göz testi yok.</b> Önceki kör testler AIQ'yu sadece JPEG ile karşılaştırdı.</span></li>
-      <li><span class="en"><b>JPEG XL was run at its default effort (7).</b> Higher efforts make it a little better and slower.</span><span class="tr"><b>JPEG XL varsayılan eforda (7) çalıştırıldı.</b> Daha yüksek efor onu biraz iyileştirir ve yavaşlatır.</span></li>
+      <li><span class="en"><b>JPEG XL was run at its default effort (7).</b> Higher efforts (8–9) make it a little better and slower.</span><span class="tr"><b>JPEG XL varsayılan eforda (7) çalıştırıldı.</b> Daha yüksek efor (8–9) onu biraz iyileştirir ve yavaşlatır.</span></li>
     </ul>
-    <div class="card" style="max-width:880px"><h3><span class="en">What would settle it</span><span class="tr">Kesin cevabı ne verir?</span></h3><p><span class="en">(1) The same comparison on the 102 large CLIC photos; (2) a short blind eye test of AIQ against JPEG XL (10–12 trials); (3) a perceptual metric that neither side was tuned for (for example SSIMULACRA 2).</span><span class="tr">(1) Aynı karşılaştırmayı 102 büyük CLIC fotoğrafında yapmak; (2) AIQ ile JPEG XL arasında kısa bir kör göz testi (10–12 deneme); (3) iki tarafın da göre ayarlanmadığı algısal bir ölçüt (örneğin SSIMULACRA 2).</span></p></div>
+    <div class="card" style="max-width:880px"><h3><span class="en">What would settle it further</span><span class="tr">Sonucu daha da kesinleştirecek adımlar</span></h3><p><span class="en">(1) Running the same 3-metric comparison on all 102 CLIC validation photos; (2) a blind human eye test of AIQ v0.8 against JPEG XL (10–12 pairs at q45, q75, q85).</span><span class="tr">(1) Aynı 3 ölçütlü karşılaştırmayı 102 CLIC doğrulama fotoğrafının tamamında yapmak; (2) AIQ v0.8 ile JPEG XL arasında kör insan gözü testi (q45, q75, q85'te 10–12 çift).</span></p></div>
   </section>
 
   <section id="kaynak">
@@ -339,51 +345,75 @@
       <li>Z. Lu et al., "A Rate Control Scheme for HEVC Intra Coding Using Convolution Neural Network", DCC 2020.</li>
       <li>J. Ballé, V. Laparra, E. P. Simoncelli, "End-to-end Optimized Image Compression", ICLR 2017. <a href="https://arxiv.org/abs/1611.01704">arxiv.org/abs/1611.01704</a></li>
       <li>ISO/IEC 10918-3 (ITU-T T.84), JPEG extensions incl. variable quantization, 1995 (described in US patent 6,314,208). <a href="https://patents.google.com/patent/US6314208">patents.google.com</a></li>
-      <li><span class="en">AIQ measurements: </span><span class="tr">AIQ ölçümleri: </span><code>work\v06_kodak.json</code>, <code>work\v04_jxl_kodak.json</code> (Kodak 24, 22 q, 2026-11-13).</li>
+      <li><span class="en">AIQ v0.8 measurements: </span><span class="tr">AIQ v0.8 ölçümleri: </span><code>docs/data/v08_jxl_kodak.json</code>, <code>docs/data/v08_jxl_4k.json</code> (Kodak 24 + 6× 4K, 2026-11-23, bit-exact verified).</li>
     </ol>
   </section>
 </main>
-<footer class="wrap"><span class="en">AIQ · local page (JPEG XL comparison stays on this computer)</span><span class="tr">AIQ · yerel sayfa (JPEG XL karşılaştırması bu bilgisayarda kalıyor)</span></footer>
+<footer class="wrap"><span class="en">AIQ v0.8 · how it works, prior work &amp; JPEG XL benchmark</span><span class="tr">AIQ v0.8 · çalışma mantığı, önceki çalışmalar ve JPEG XL karşılaştırması</span></footer>
 <div class="tip" id="tip"></div>
 
+<script src="jxl.js"></script>
 <script>
 (() => {
   const $ = s => document.querySelector(s);
-  // measured: Kodak 24, mean curves at equal quality; negative = AIQ file smaller
-  const BANDS = [['low', 'Low', 'Düşük'], ['web', 'Web', 'Web'], ['phone', 'Phone', 'Telefon'], ['nl', 'Near-lossless', 'Kayıpsıza yakın'], ['all', 'All levels', 'Tüm seviyeler']];
-  const D = {
-    ssim: { vsJxl: [-15.5, -10.5, -8.9, -10.6, -11.4], aiqJpeg: [-27.4, -32.2, -36.3, -38.5, -34.2], jxlJpeg: [-14.1, -24.3, -30.0, -31.2, -25.7] },
-    psnr: { vsJxl: [-4.4, 4.0, 2.8, 3.0, 0.7], aiqJpeg: [-25.3, -26.4, -28.7, -30.3, -27.4], jxlJpeg: [-21.9, -29.2, -30.7, -32.3, -28.0] },
-  };
+  const JX = window.JXL_V08;
+  let xSet = 'kodak', xMod = 'v4_420';
   let lang = (localStorage.getItem('aiqLang') || ((navigator.language || '').toLowerCase().startsWith('tr') ? 'tr' : 'en')) === 'tr' ? 'tr' : 'en';
   const L = (en, tr) => lang === 'tr' ? tr : en;
   const num = (x, d = 1) => Number(x).toLocaleString(lang === 'tr' ? 'tr-TR' : 'en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
-  const sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '') + num(Math.abs(v)) + ' %';
+  const sgn = v => v == null ? 'n/a' : (v > 0 ? '+' : v < 0 ? '−' : '') + num(Math.abs(v)) + ' %';
   const tip = $('#tip');
-  const MAX = 20; // shared scale ±20 %
+  const MAX = 45; // shared scale ±45 %
+
+  const bandsFor = s => s === 'kodak'
+    ? [['10-40', 'Low', 'Düşük'], ['45-75', 'Web', 'Web'], ['78-90', 'Phone', 'Telefon'], ['91-97', 'Near-lossless', 'Kayıpsıza yakın'], ['all', 'Overall', 'Genel']]
+    : [['15-45', 'Low', 'Düşük'], ['45-75', 'Web', 'Web'], ['75-92', 'Phone', 'Telefon'], ['all', 'Overall', 'Genel']];
+
+  function jxRow(key, bk) {
+    const ds = JX.sets[xSet];
+    if (bk === 'all') {
+      return {
+        v: ds.bd_vs_jxl[xMod][key],
+        a: ds.bd_vs_jpeg[xMod][key],
+        x: ds.bd_vs_jpeg.jxl[key],
+        n: key === 's2' ? ds.bd_vs_jxl[xMod].n_s2 : ds.bd_vs_jxl[xMod].n
+      };
+    }
+    const j = ds.bands_vs_jxl[bk][xMod], aj = ds.bands_vs_jpeg[bk][xMod], xj = ds.bands_vs_jpeg[bk].jxl;
+    return { v: j ? j[key] : null, a: aj ? aj[key] : null, x: xj ? xj[key] : null, n: j ? j['n_' + key] : 0 };
+  }
 
   function chart(sel, key) {
-    const d = D[key], box = $(sel);
+    if (!JX) return;
+    const box = $(sel), bList = bandsFor(xSet);
     let h = '<div class="dv">';
-    BANDS.forEach((b, i) => {
-      const v = d.vsJxl[i], w = Math.min(Math.abs(v), MAX) / MAX * 50;
-      const side = v < 0 ? 'l' : 'r';
-      const pos = v < 0 ? `right:50%;width:${w}%` : `left:50%;width:${w}%`;
-      const lab = v < 0 ? `right:calc(50% + ${w}% + 6px)` : `left:calc(50% + ${w}% + 6px)`;
-      h += `<div class="bn${i === 4 ? ' all' : ''}">${L(b[1], b[2])}</div><div class="tr0"><div class="mid"></div>` +
-        `<div class="bar ${side}" style="${pos};margin-${v < 0 ? 'right' : 'left'}:1px"></div><div class="val" style="${lab}">${sgn(v)}</div>` +
-        `<div class="hit" data-k="${key}" data-i="${i}"></div></div>`;
+    bList.forEach((b, i) => {
+      const r = jxRow(key, b[0]), v = r.v;
+      h += `<div class="bn${b[0] === 'all' ? ' all' : ''}">${L(b[1], b[2])}</div><div class="tr0"><div class="mid"></div>`;
+      if (v != null) {
+        const w = Math.min(Math.abs(v), MAX) / MAX * 36;
+        const side = v < 0 ? 'l' : 'r';
+        const pos = v < 0 ? `right:50%;width:${w}%` : `left:50%;width:${w}%`;
+        const lab = v < 0 ? `right:calc(50% + ${w}% + 6px)` : `left:calc(50% + ${w}% + 6px)`;
+        h += `<div class="bar ${side}" style="${pos};margin-${v < 0 ? 'right' : 'left'}:1px"></div><div class="val" style="${lab}">${sgn(v)}</div>`;
+      } else {
+        h += `<div class="val" style="left:calc(50% + 6px);color:var(--muted)">n/a</div>`;
+      }
+      h += `<div class="hit" data-k="${key}" data-b="${b[0]}" data-i="${i}"></div></div>`;
     });
-    h += '</div><div class="axisl"><div></div><div><span>' + L('AIQ 20 % smaller', 'AIQ %20 küçük') + '</span><span>0</span><span>' + L('JPEG XL 20 % smaller', 'JPEG XL %20 küçük') + '</span></div></div>';
+    h += '</div><div class="axisl"><div></div><div><span>' + L('AIQ −45%', 'AIQ −%45') + '</span><span>0</span><span>' + L('JXL −45%', 'JXL −%45') + '</span></div></div>';
     box.innerHTML = h;
   }
   function table() {
-    const m = [['ssim', 'SSIM'], ['psnr', 'PSNR']];
+    if (!JX) return;
+    const m = [['s2', 'SSIMULACRA2'], ['ssim', 'SSIM'], ['psnr', 'PSNR-RGB']];
+    const bList = bandsFor(xSet);
     let h = `<table><tr><th>${L('Quality level', 'Kalite seviyesi')}</th><th>${L('Metric', 'Ölçüt')}</th><th class="n">${L('AIQ vs JPEG XL', 'AIQ, JPEG XL\'e göre')}</th><th class="n">${L('AIQ vs JPEG', 'AIQ, JPEG\'e göre')}</th><th class="n">${L('JPEG XL vs JPEG', 'JPEG XL, JPEG\'e göre')}</th></tr>`;
-    BANDS.forEach((b, i) => m.forEach(([k, n]) => {
-      h += `<tr${i === 4 ? ' style="font-weight:600"' : ''}><td>${L(b[1], b[2])}</td><td>${n}</td><td class="n">${sgn(D[k].vsJxl[i])}</td><td class="n">${sgn(D[k].aiqJpeg[i])}</td><td class="n">${sgn(D[k].jxlJpeg[i])}</td></tr>`;
+    bList.forEach(b => m.forEach(([k, n]) => {
+      const r = jxRow(k, b[0]);
+      h += `<tr${b[0] === 'all' ? ' style="font-weight:600"' : ''}><td>${L(b[1], b[2])}</td><td>${n}</td><td class="n">${sgn(r.v)}</td><td class="n">${sgn(r.a)}</td><td class="n">${sgn(r.x)}</td></tr>`;
     }));
-    $('#jxlTable').innerHTML = h + `</table><p class="note" style="margin:8px 0 0">${L('File-size change at equal quality; negative = the first codec makes smaller files.', 'Aynı kalitede dosya boyutu farkı; eksi = ilk kodek daha küçük dosya yapıyor.')}</p>`;
+    $('#jxlTable').innerHTML = h + `</table><p class="note" style="margin:8px 0 0">${L('Photo-by-photo file-size change at equal quality; negative = first codec makes smaller files.', 'Fotoğraf fotoğraf aynı kalitede dosya boyutu farkı; eksi = ilk kodek daha küçük dosya yapar.')}</p>`;
   }
   // ---- AIQ vs JPEG, step by step (BD-rate vs JPEG, work\v06_clic.log / v06_kodak.log)
   // steps: 1 our coder with JPEG's table · 2 + 16/32 blocks + filters · 3 + flat table · 4 + AI (= AIQ v0.6)
@@ -452,13 +482,25 @@
       tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
       return;
     }
-    const k = t.dataset.k, i = +t.dataset.i, d = D[k], v = d.vsJxl[i];
-    const who = v < 0 ? L(`AIQ's file is ${num(-v)} % smaller than JPEG XL's`, `AIQ dosyası JPEG XL'inkinden %${num(-v)} küçük`)
-                      : L(`JPEG XL's file is smaller; AIQ's is ${num(v)} % larger`, `JPEG XL dosyası daha küçük; AIQ'nunki %${num(v)} büyük`);
-    tip.innerHTML = `<b>${L(BANDS[i][1], BANDS[i][2])} · ${k.toUpperCase()}</b>${who}<br><span class="note">${L('vs JPEG', 'JPEG\'e göre')}: AIQ ${sgn(d.aiqJpeg[i])} · JPEG XL ${sgn(d.jxlJpeg[i])}</span>`;
+    const k = t.dataset.k, b = t.dataset.b, i = +t.dataset.i, bList = bandsFor(xSet);
+    const r = jxRow(k, b), v = r.v;
+    const who = v == null ? L('No full quality overlap in this band', 'Bu bantta tam kalite örtüşmesi yok')
+      : v < 0 ? L(`AIQ's file is ${num(-v)} % smaller than JPEG XL's`, `AIQ dosyası JPEG XL'inkinden %${num(-v)} küçük`)
+              : L(`JPEG XL's file is smaller; AIQ's is ${num(v)} % larger`, `JPEG XL dosyası daha küçük; AIQ'nunki %${num(v)} büyük`);
+    const mLbl = k === 's2' ? 'SSIMULACRA2' : k.toUpperCase();
+    tip.innerHTML = `<b>${L(bList[i][1], bList[i][2])} · ${mLbl}</b>${who}<br><span class="note">${L('vs JPEG', 'JPEG\'e göre')}: AIQ ${sgn(r.a)} · JPEG XL ${sgn(r.x)} (${r.n} ${L('photos', 'fotoğraf')})</span>`;
     tip.style.display = 'block';
     const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
     tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+  });
+
+  document.querySelectorAll('#xset button').forEach(b => b.onclick = () => {
+    xSet = b.dataset.v; document.querySelectorAll('#xset button').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+    chart('#cS2', 's2'); chart('#cSsim', 'ssim'); chart('#cPsnr', 'psnr'); table();
+  });
+  document.querySelectorAll('#xmod button').forEach(b => b.onclick = () => {
+    xMod = b.dataset.v; document.querySelectorAll('#xmod button').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+    chart('#cS2', 's2'); chart('#cSsim', 'ssim'); chart('#cPsnr', 'psnr'); table();
   });
 
   addEventListener('scroll', () => { tip.style.display = 'none'; }, { passive: true });
@@ -469,7 +511,7 @@
     document.title = L('AIQ · How it works, prior work, JPEG XL', 'AIQ · Nasıl çalışır, önceki çalışmalar, JPEG XL');
     $('#lang').textContent = lang === 'tr' ? 'EN' : 'TR';
     $('#lang').title = lang === 'tr' ? 'Switch to English' : 'Türkçeye geç';
-    chart('#cSsim', 'ssim'); chart('#cPsnr', 'psnr'); table();
+    chart('#cS2', 's2'); chart('#cSsim', 'ssim'); chart('#cPsnr', 'psnr'); table();
     water('#wSsim', 'ssim'); water('#wPsnr', 'psnr'); jpegTable();
   }
   // inside the app the page lives under /results/: the app is "/" and the button is the way back

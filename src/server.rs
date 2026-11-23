@@ -27,6 +27,7 @@ const SITE: &[(&str, &[u8], &str)] = &[
     ("fonts/serif-latin-ext.woff2", include_bytes!("../docs/archive/site/fonts/serif-latin-ext.woff2"), "font/woff2"),
     ("results.js", include_bytes!("../docs/archive/site/results.js"), "application/javascript; charset=utf-8"),
     ("v05.js", include_bytes!("../docs/archive/site/v05.js"), "application/javascript; charset=utf-8"),
+    ("jxl.js", include_bytes!("../docs/archive/site/jxl.js"), "application/javascript; charset=utf-8"),
     ("final.js", include_bytes!("../docs/archive/site/final.js"), "application/javascript; charset=utf-8"),
     ("pics/pics.js", include_bytes!("../docs/archive/site/pics/pics.js"), "application/javascript; charset=utf-8"),
     ("pics/kodim03_orig.png", include_bytes!("../docs/archive/site/pics/kodim03_orig.png"), "image/png"),

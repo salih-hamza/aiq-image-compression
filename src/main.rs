@@ -330,35 +330,54 @@ fn list_images(dir: &str, limit: usize) -> Result<Vec<std::path::PathBuf>, Strin
     Ok(v)
 }
 
-/// LOCAL ONLY: JPEG XL round trip with the official libjxl tools (cjxl -q q, effort 7).
-/// Tools folder from AIQ_JXL_BIN. Returns (file bytes, decoded image, encode seconds).
-fn jxl_roundtrip(src: &std::path::Path, q: u8) -> Result<(usize, image::RgbImage, f64), String> {
-    use std::hash::{Hash, Hasher};
+/// JPEG XL round trip with the official libjxl tools (cjxl -q q, effort 7).
+/// Tools folder from AIQ_JXL_BIN. Always encodes `ref_png` so JPEG inputs are compressed lossily
+/// from identical RGB pixels rather than losslessly transcoded.
+/// Returns (file bytes, decoded image, encode seconds, decode seconds).
+fn jxl_roundtrip(ref_png: &std::path::Path, tag: u64, q: u8, threads: usize) -> Result<(usize, image::RgbImage, f64, f64), String> {
     use std::process::Stdio;
     let bin = std::env::var("AIQ_JXL_BIN").map_err(|_| "set AIQ_JXL_BIN to the folder with cjxl/djxl")?;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut h);
-    let stem = std::env::temp_dir().join(format!("aiqjxl_{}_{:x}_{q}", std::process::id(), h.finish()));
+    let stem = std::env::temp_dir().join(format!("aiqjxl_{}_{:x}_{q}", std::process::id(), tag));
     let (jxl, png) = (stem.with_extension("jxl"), stem.with_extension("png"));
+    let th = threads.to_string();
     let t = Instant::now();
     let st = server::quiet(format!("{bin}/cjxl"))
-        .arg(src).arg(&jxl).args(["-q", &q.to_string(), "-e", "7", "--num_threads", "1"])
+        .arg(ref_png).arg(&jxl).args(["-q", &q.to_string(), "-e", "7", "--num_threads", &th])
         .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("cjxl: {e}"))?;
-    let secs = t.elapsed().as_secs_f64();
+    let enc_secs = t.elapsed().as_secs_f64();
     if !st.success() {
-        return Err(format!("cjxl failed on {}", src.display()));
+        return Err(format!("cjxl failed on {}", ref_png.display()));
     }
+    let td = Instant::now();
     let st = server::quiet(format!("{bin}/djxl"))
-        .arg(&jxl).arg(&png).args(["--num_threads", "1"])
+        .arg(&jxl).arg(&png).args(["--num_threads", &th])
         .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("djxl: {e}"))?;
+    let dec_secs = td.elapsed().as_secs_f64();
     if !st.success() {
-        return Err(format!("djxl failed on {}", src.display()));
+        let _ = std::fs::remove_file(&jxl);
+        return Err(format!("djxl failed on {}", ref_png.display()));
     }
     let n = std::fs::metadata(&jxl).map_err(|e| e.to_string())?.len() as usize;
     let dec = load_rgb(&png)?;
     let _ = std::fs::remove_file(&jxl);
     let _ = std::fs::remove_file(&png);
-    Ok((n, dec, secs))
+    Ok((n, dec, enc_secs, dec_secs))
+}
+
+/// Computes SSIMULACRA2 (higher = better, up to 100) using `ssimulacra2` from AIQ_JXL_BIN.
+fn ssimulacra2_score(ref_png: &std::path::Path, dist: &image::RgbImage, tag: u64, si: usize, q: u8) -> Result<f64, String> {
+    let bin = std::env::var("AIQ_JXL_BIN").map_err(|_| "set AIQ_JXL_BIN for --ssimulacra2")?;
+    let tmp = std::env::temp_dir().join(format!("aiqs2_{}_{:x}_{si}_{q}.png", std::process::id(), tag));
+    dist.save(&tmp).map_err(|e| e.to_string())?;
+    let out = server::quiet(format!("{bin}/ssimulacra2"))
+        .arg(ref_png).arg(&tmp).output().map_err(|e| format!("ssimulacra2: {e}"))?;
+    let _ = std::fs::remove_file(&tmp);
+    if !out.status.success() {
+        return Err(format!("ssimulacra2 failed on {}", ref_png.display()));
+    }
+    let s = String::from_utf8_lossy(&out.stdout);
+    s.trim().lines().last().unwrap_or("").trim().parse::<f64>()
+        .map_err(|_| format!("bad ssimulacra2 output: {}", s.trim()))
 }
 
 /// Standard JPEG at libjpeg quality q (Annex K tables), 4:2:0, optimised Huffman tables.
@@ -509,16 +528,22 @@ struct Point {
     /// luma SSIM on a dB scale: -10 log10(1 - SSIM)
     ssim_db: f64,
     ssim: f64,
+    /// SSIMULACRA2 score (NaN when --ssimulacra2 is off)
+    s2: f64,
     secs: f64,
+    dec_secs: f64,
     hist: [u64; quant::MAX_MODES],
 }
 
 fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
+    use std::hash::{Hash, Hasher};
     let qs = qlist(o)?;
     let met = metric(o)?;
     let k: f32 = kval(o, met)?;
     let limit: usize = get(o, "limit", usize::MAX)?;
+    let strip: usize = get(o, "strip", 0)?;
     let verify = o.contains_key("verify");
+    let use_s2 = o.contains_key("ssimulacra2");
     let names: Vec<String> = o
         .get("modes")
         .map(String::as_str)
@@ -528,7 +553,7 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
         .collect();
     let default_set = table_set(o)?;
     // "jpeg" = a real baseline JPEG file (libjpeg quality scale, 4:2:0, optimised Huffman)
-    // "jxl"  = JPEG XL via the official libjxl cjxl/djxl tools (LOCAL ONLY, not in the public repo)
+    // "jxl"  = JPEG XL via the official libjxl cjxl/djxl tools
     let is_jpeg: Vec<bool> = names.iter().map(|s| s == "jpeg" || s == "jxl").collect();
     let is_jxl: Vec<bool> = names.iter().map(|s| s == "jxl").collect();
     // suffixes per method: "~db" = deblocking filter, "~16" = 16x16 big blocks
@@ -541,17 +566,20 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
     let meds: Vec<bool> = names.iter().map(|s| has(s, "med") || o.contains_key("dcmed")).collect();
     // "~epf" = edge-preserving filter in the decoder
     let epfs: Vec<bool> = names.iter().map(|s| has(s, "epf") || o.contains_key("epf")).collect();
-    // "~gr" = gradient restoration in the decoder (AIQ5)
+    // "~gr" = gradient restoration in the decoder (AIQ5/AIQ6)
     let grads: Vec<bool> = names.iter().map(|s| has(s, "gr") || o.contains_key("grad")).collect();
-    // "~dcf" = finer DC steps for big blocks (AIQ5)
+    // "~dcf" = finer DC steps for big blocks (AIQ5/AIQ6)
     let dcfs: Vec<bool> = names.iter().map(|s| has(s, "dcf") || o.contains_key("dcfine")).collect();
+    // "~444" = full chroma 4:4:4 (AIQ6)
+    let full_chromas: Vec<bool> = names.iter().map(|s| has(s, "444") || o.contains_key("444")).collect();
     let strats: Vec<(Strategy, quant::TableSet)> = names
         .iter()
         .map(|s| s.split('~').next().unwrap_or(s))
         .map(|s| if s == "jpeg" || s == "jxl" { Ok((Strategy::Fixed(0), default_set.clone())) } else { parse_strategy_set(s, &default_set) })
         .collect::<Result<_, _>>()?;
     let files = list_images(dir, limit)?;
-    println!("bench: {} images, q = {:?}, k = {k}, metric = {met:?}, modes = {:?}", files.len(), qs, names);
+    let need_ref_png = use_s2 || is_jxl.iter().any(|&x| x);
+    println!("bench: {} images, q = {:?}, k = {k}, metric = {met:?}, strip = {strip}, ssimulacra2 = {use_s2}, modes = {:?}", files.len(), qs, names);
 
     // results[image][strategy][q]
     let results: Vec<Result<Vec<Vec<Point>>, String>> = files
@@ -560,24 +588,42 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
             let img = load_rgb(f)?;
             let orig = color::rgb_to_ycc(&img);
             let orig_y = &orig.y;
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            f.hash(&mut h);
+            let tag = h.finish();
+            // Ensure an RGB PNG reference exists for cjxl and ssimulacra2
+            let is_png = f.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("png")).unwrap_or(false);
+            let tmp_ref = if need_ref_png && !is_png {
+                let p = std::env::temp_dir().join(format!("aiqref_{}_{:x}.png", std::process::id(), tag));
+                img.save(&p).map_err(|e| e.to_string())?;
+                Some(p)
+            } else {
+                None
+            };
+            let ref_png = tmp_ref.as_deref().unwrap_or(f.as_path());
             let mut per_s = Vec::new();
             for (si, (st, set)) in strats.iter().enumerate() {
                 let mut per_q = Vec::new();
                 if is_jpeg[si] {
                     for &q in &qs {
-                        let (nbytes, dec, secs) = if is_jxl[si] {
-                            jxl_roundtrip(f, q)?
+                        let (nbytes, dec, secs, dec_secs) = if is_jxl[si] {
+                            jxl_roundtrip(ref_png, tag, q, 1)?
                         } else {
                             let t = Instant::now();
                             let bytes = jpeg_encode(&img, q)?;
                             let secs = t.elapsed().as_secs_f64();
-                            (bytes.len(), jpeg_decode(&bytes)?, secs)
+                            let td = Instant::now();
+                            let dec = jpeg_decode(&bytes)?;
+                            let dec_secs = td.elapsed().as_secs_f64();
+                            (bytes.len(), dec, secs, dec_secs)
                         };
                         if dec.dimensions() != img.dimensions() {
+                            if let Some(p) = &tmp_ref { let _ = std::fs::remove_file(p); }
                             return Err(format!("{}: decoded size differs", f.display()));
                         }
                         let dy = color::rgb_to_ycc(&dec);
                         let ssim = color::ssim(orig_y, &dy.y);
+                        let s2 = if use_s2 { ssimulacra2_score(ref_png, &dec, tag, si, q)? } else { f64::NAN };
                         let (my, mb, mr) = (
                             color::plane_mse(orig_y, &dy.y),
                             color::plane_mse(&orig.cb, &dy.cb),
@@ -590,7 +636,9 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
                             psnr_rgb: color::psnr(color::rgb_mse(&img, &dec)),
                             ssim_db: color::ssim_db(ssim),
                             ssim,
+                            s2,
                             secs,
+                            dec_secs,
                             hist: [0; quant::MAX_MODES],
                         });
                     }
@@ -613,20 +661,22 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
                         epf: epfs[si],
                         grad: grads[si],
                         dcfine: dcfs[si],
-                        full_chroma: false,
-                        strip: 0,
+                        full_chroma: full_chromas[si],
+                        strip,
                     };
                     let t = Instant::now();
                     let enc = encode_image(&img, &prm);
                     let secs = t.elapsed().as_secs_f64();
                     let rec = enc.to_rgb();
-                    if verify {
-                        let dec = decode_image(&enc.bytes)?;
-                        if dec.as_raw() != rec.as_raw() {
-                            return Err(format!("decode mismatch: {} q{q} {}", f.display(), st.name()));
-                        }
+                    let td = Instant::now();
+                    let dec = decode_image(&enc.bytes)?;
+                    let dec_secs = td.elapsed().as_secs_f64();
+                    if verify && dec.as_raw() != rec.as_raw() {
+                        if let Some(p) = &tmp_ref { let _ = std::fs::remove_file(p); }
+                        return Err(format!("decode mismatch: {} q{q} {}", f.display(), st.name()));
                     }
                     let ssim = color::ssim(orig_y, &enc.planes[0]);
+                    let s2 = if use_s2 { ssimulacra2_score(ref_png, &rec, tag, si, q)? } else { f64::NAN };
                     per_q.push(Point {
                         bits: enc.bytes.len() as f64 * 8.0,
                         pixels: (enc.w * enc.h) as f64,
@@ -634,12 +684,15 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
                         psnr_rgb: color::psnr(color::rgb_mse(&img, &rec)),
                         ssim_db: color::ssim_db(ssim),
                         ssim,
+                        s2,
                         secs,
+                        dec_secs,
                         hist: enc.mode_hist[0],
                     });
                 }
                 per_s.push(per_q);
             }
+            if let Some(p) = &tmp_ref { let _ = std::fs::remove_file(p); }
             Ok(per_s)
         })
         .collect();
@@ -670,14 +723,14 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
     }
     let names: Vec<String> = names.iter().enumerate().map(|(i, s)| label(i, s)).collect();
     println!(
-        "\n{:<20} {:>4} {:>8} {:>9} {:>9} {:>8} {:>8}  luma modes %",
-        "mode", "q", "bpp", "PSNR-YUV", "PSNR-RGB", "SSIM", "ms/MP"
+        "\n{:<28} {:>4} {:>8} {:>9} {:>9} {:>8} {:>7} {:>8} {:>8}  luma modes %",
+        "mode", "q", "bpp", "PSNR-YUV", "PSNR-RGB", "SSIM", "SSIM2", "enc/MP", "dec/MP"
     );
     let show_table = qs.len() <= 8 || o.contains_key("table");
     for (si, name) in names.iter().enumerate().filter(|_| show_table) {
         let nm = strats[si].1.n();
         for (qi, q) in qs.iter().enumerate() {
-            let (mut bpp, mut py, mut pr, mut ps, mut ms) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            let (mut bpp, mut py, mut pr, mut ps, mut ps2, mut ms, mut dms) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
             let mut hist = [0u64; quant::MAX_MODES];
             for r in &results {
                 let p = &r[si][qi];
@@ -685,107 +738,153 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
                 py += p.psnr_yuv / n;
                 pr += p.psnr_rgb / n;
                 ps += p.ssim / n;
+                if use_s2 { ps2 += p.s2 / n; }
                 ms += p.secs * 1000.0 / (p.pixels / 1e6) / n;
+                dms += p.dec_secs * 1000.0 / (p.pixels / 1e6) / n;
                 for m in 0..quant::MAX_MODES {
                     hist[m] += p.hist[m];
                 }
             }
             let tot: u64 = hist.iter().sum::<u64>().max(1);
             let hp: Vec<String> = hist[..nm].iter().map(|&c| format!("{:>3}", 100 * c / tot)).collect();
+            let s2s = if use_s2 { format!("{ps2:>7.2}") } else { "      -".into() };
             println!(
-                "{:<20} {:>4} {:>8.4} {:>9.3} {:>9.3} {:>8.4} {:>8.1}  {}",
-                name,
-                q,
-                bpp,
-                py,
-                pr,
-                ps,
-                ms,
-                hp.join(" ")
+                "{:<28} {:>4} {:>8.4} {:>9.3} {:>9.3} {:>8.4} {} {:>8.1} {:>8.1}  {}",
+                name, q, bpp, py, pr, ps, s2s, ms, dms, hp.join(" ")
             );
         }
     }
 
-    println!("\nBD-rate vs {} (negative = smaller files at the same quality):", names[0]);
-    for (si, name) in names.iter().enumerate().skip(1) {
-        let (mut by, mut br, mut bs, mut cnt) = (0.0, 0.0, 0.0, 0.0);
-        for r in &results {
-            // 0 = PSNR-YUV, 1 = PSNR-RGB, 2 = SSIM-dB
-            let curve = |s: usize, which: u8| -> Vec<(f64, f64)> {
-                r[s].iter()
-                    .map(|p| {
-                        let qv = match which {
-                            0 => p.psnr_yuv,
-                            1 => p.psnr_rgb,
-                            _ => p.ssim_db,
-                        };
-                        (p.bits / p.pixels, qv)
-                    })
-                    .collect()
-            };
-            if let (Some(a), Some(b), Some(c)) = (
-                metrics::bd_rate(&curve(0, 0), &curve(si, 0)),
-                metrics::bd_rate(&curve(0, 1), &curve(si, 1)),
-                metrics::bd_rate(&curve(0, 2), &curve(si, 2)),
-            ) {
-                by += a;
-                br += b;
-                bs += c;
-                cnt += 1.0;
+    let jxl_idx = is_jxl.iter().position(|&x| x);
+    let print_bd = |anchor_i: usize| -> String {
+        println!("\nBD-rate vs {} (negative = smaller files at the same quality):", names[anchor_i]);
+        let mut jb = String::new();
+        for (si, name) in names.iter().enumerate() {
+            if si == anchor_i { continue; }
+            let (mut by, mut br, mut bs, mut bs2) = (0.0, 0.0, 0.0, 0.0);
+            let (mut cnt, mut cnt_s2) = (0.0, 0.0);
+            for r in &results {
+                // 0 = PSNR-YUV, 1 = PSNR-RGB, 2 = SSIM-dB, 3 = SSIMULACRA2
+                let curve = |s: usize, which: u8| -> Vec<(f64, f64)> {
+                    r[s].iter()
+                        .map(|p| {
+                            let qv = match which {
+                                0 => p.psnr_yuv,
+                                1 => p.psnr_rgb,
+                                2 => p.ssim_db,
+                                _ => p.s2,
+                            };
+                            (p.bits / p.pixels, qv)
+                        })
+                        .collect()
+                };
+                if let (Some(a), Some(b), Some(c)) = (
+                    metrics::bd_rate(&curve(anchor_i, 0), &curve(si, 0)),
+                    metrics::bd_rate(&curve(anchor_i, 1), &curve(si, 1)),
+                    metrics::bd_rate(&curve(anchor_i, 2), &curve(si, 2)),
+                ) {
+                    by += a;
+                    br += b;
+                    bs += c;
+                    cnt += 1.0;
+                }
+                if use_s2 {
+                    if let Some(d) = metrics::bd_rate(&curve(anchor_i, 3), &curve(si, 3)) {
+                        bs2 += d;
+                        cnt_s2 += 1.0;
+                    }
+                }
+            }
+            if cnt > 0.0 {
+                let s2_str = if use_s2 && cnt_s2 > 0.0 {
+                    format!("   SSIM2 {:+7.2}% ({} img)", bs2 / cnt_s2, cnt_s2)
+                } else {
+                    String::new()
+                };
+                println!(
+                    "  {:<28} PSNR-YUV {:+7.2}%   PSNR-RGB {:+7.2}%   SSIM {:+7.2}%{}   ({} images)",
+                    name, by / cnt, br / cnt, bs / cnt, s2_str, cnt
+                );
+                let s2_json = if use_s2 && cnt_s2 > 0.0 { format!("{:.3}", bs2 / cnt_s2) } else { "null".into() };
+                jb.push_str(&format!(
+                    "{{\"anchor\":\"{}\",\"method\":\"{}\",\"psnr_yuv\":{:.3},\"psnr\":{:.3},\"ssim\":{:.3},\"s2\":{s2_json},\"n\":{},\"n_s2\":{}}},",
+                    names[anchor_i].replace('\\', "/"),
+                    name.replace('\\', "/"),
+                    by / cnt, br / cnt, bs / cnt, cnt as usize, cnt_s2 as usize
+                ));
+            } else {
+                println!("  {name}: need >= 4 quality points");
             }
         }
-        if cnt > 0.0 {
-            println!(
-                "  {:<18} PSNR-YUV {:+7.2}%   PSNR-RGB {:+7.2}%   SSIM {:+7.2}%   ({} images)",
-                name,
-                by / cnt,
-                br / cnt,
-                bs / cnt,
-                cnt
-            );
-        } else {
-            println!("  {name}: need >= 4 quality points");
+        jb
+    };
+    let mut json_bd = print_bd(0);
+    if let Some(ji) = jxl_idx {
+        if ji != 0 {
+            json_bd.push_str(&print_bd(ji));
         }
     }
 
     // --json FILE: averaged curves per method (for the results website)
     let mut json_bands = String::new();
+    let mut json_bands_jxl = String::new();
     // --bands "10-40,45-75": quality intervals defined by the anchor (first mode) at those q.
     // Every method's size is read off its own curve at equal quality (no curve fitting).
     if let Some(bands) = o.get("bands") {
-        println!("\nPer band vs {} at equal quality (negative = smaller files):", names[0]);
-        for band in bands.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            let (lo, hi) = band.split_once('-').ok_or(format!("bad band '{band}'"))?;
-            let (lo, hi): (u8, u8) = (lo.parse().map_err(|_| "bad band")?, hi.parse().map_err(|_| "bad band")?);
-            let (ilo, ihi) = match (qs.iter().position(|&q| q == lo), qs.iter().position(|&q| q == hi)) {
-                (Some(a), Some(b)) => (a, b),
-                _ => return Err(format!("band {band}: --q must contain {lo} and {hi}")),
-            };
-            println!("  band q{lo}-q{hi} of {}:", names[0]);
-            for (si, name) in names.iter().enumerate().skip(1) {
-                let (mut ss, mut ps, mut cs, mut cp) = (0.0, 0.0, 0usize, 0usize);
-                for r in &results {
-                    let curve = |s: usize, ssim: bool| -> Vec<(f64, f64)> {
-                        r[s].iter().map(|p| (p.bits / p.pixels, if ssim { p.ssim_db } else { p.psnr_rgb })).collect()
-                    };
-                    let (a_s, a_p) = (curve(0, true), curve(0, false));
-                    if let Some(d) = metrics::band_delta(&a_s, &curve(si, true), a_s[ilo].1, a_s[ihi].1) {
-                        ss += d;
-                        cs += 1;
+        let eval_bands = |anchor_i: usize, band_ref_i: usize, out_json: &mut String| -> Result<(), String> {
+            println!("\nPer band vs {} (quality ranges defined by {}) at equal quality (negative = smaller files):", names[anchor_i], names[band_ref_i]);
+            for band in bands.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                let (lo, hi) = band.split_once('-').ok_or(format!("bad band '{band}'"))?;
+                let (lo, hi): (u8, u8) = (lo.parse().map_err(|_| "bad band")?, hi.parse().map_err(|_| "bad band")?);
+                let (ilo, ihi) = match (qs.iter().position(|&q| q == lo), qs.iter().position(|&q| q == hi)) {
+                    (Some(a), Some(b)) => (a, b),
+                    _ => return Err(format!("band {band}: --q must contain {lo} and {hi}")),
+                };
+                println!("  band q{lo}-q{hi} of {}:", names[band_ref_i]);
+                for (si, name) in names.iter().enumerate() {
+                    if si == anchor_i { continue; }
+                    let (mut ss, mut ps, mut s2s, mut cs, mut cp, mut c2) = (0.0, 0.0, 0.0, 0usize, 0usize, 0usize);
+                    for r in &results {
+                        let curve = |s: usize, which: u8| -> Vec<(f64, f64)> {
+                            r[s].iter().map(|p| (p.bits / p.pixels, match which { 0 => p.ssim_db, 1 => p.psnr_rgb, _ => p.s2 })).collect()
+                        };
+                        let (ref_s, ref_p) = (curve(band_ref_i, 0), curve(band_ref_i, 1));
+                        let (anc_s, anc_p) = (curve(anchor_i, 0), curve(anchor_i, 1));
+                        if let Some(d) = metrics::band_delta(&anc_s, &curve(si, 0), ref_s[ilo].1, ref_s[ihi].1) {
+                            ss += d;
+                            cs += 1;
+                        }
+                        if let Some(d) = metrics::band_delta(&anc_p, &curve(si, 1), ref_p[ilo].1, ref_p[ihi].1) {
+                            ps += d;
+                            cp += 1;
+                        }
+                        if use_s2 {
+                            let ref_2 = curve(band_ref_i, 2);
+                            let anc_2 = curve(anchor_i, 2);
+                            if let Some(d) = metrics::band_delta(&anc_2, &curve(si, 2), ref_2[ilo].1, ref_2[ihi].1) {
+                                s2s += d;
+                                c2 += 1;
+                            }
+                        }
                     }
-                    if let Some(d) = metrics::band_delta(&a_p, &curve(si, false), a_p[ilo].1, a_p[ihi].1) {
-                        ps += d;
-                        cp += 1;
-                    }
+                    let f = |s: f64, c: usize| if c > 0 { format!("{:+7.2}% ({c} img)", s / c as f64) } else { "   n/a".into() };
+                    let s2_out = if use_s2 { format!("   SSIM2 {}", f(s2s, c2)) } else { String::new() };
+                    println!("    {:<28} SSIM {}   PSNR-RGB {}{}", name, f(ss, cs), f(ps, cp), s2_out);
+                    let s2_val = if use_s2 && c2 > 0 { format!("{:.3}", s2s / c2 as f64) } else { "null".into() };
+                    out_json.push_str(&format!(
+                        "{{\"band\":\"{lo}-{hi}\",\"method\":\"{}\",\"ssim\":{:.3},\"psnr\":{:.3},\"s2\":{s2_val},\"n_ssim\":{cs},\"n_psnr\":{cp},\"n_s2\":{c2}}},",
+                        name.replace('\\', "/"),
+                        if cs > 0 { ss / cs as f64 } else { f64::NAN },
+                        if cp > 0 { ps / cp as f64 } else { f64::NAN }
+                    ));
                 }
-                let f = |s: f64, c: usize| if c > 0 { format!("{:+7.2}% ({c} img)", s / c as f64) } else { "   n/a".into() };
-                println!("    {:<22} SSIM {}   PSNR-RGB {}", name, f(ss, cs), f(ps, cp));
-                json_bands.push_str(&format!(
-                    "{{\"band\":\"{lo}-{hi}\",\"method\":\"{}\",\"ssim\":{:.3},\"psnr\":{:.3},\"n_ssim\":{cs},\"n_psnr\":{cp}}},",
-                    name.replace('\\', "/"),
-                    if cs > 0 { ss / cs as f64 } else { f64::NAN },
-                    if cp > 0 { ps / cp as f64 } else { f64::NAN }
-                ));
+            }
+            Ok(())
+        };
+        eval_bands(0, 0, &mut json_bands)?;
+        if let Some(ji) = jxl_idx {
+            if ji != 0 {
+                eval_bands(ji, 0, &mut json_bands_jxl)?;
             }
         }
     }
@@ -796,24 +895,31 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
         for (si, name) in names.iter().enumerate() {
             j.push_str(&format!("{{\"name\":\"{}\",\"points\":[", name.replace('\\', "/")));
             for (qi, q) in qs.iter().enumerate() {
-                let (mut bpp, mut ssim, mut sdb, mut prgb, mut ms) = (0.0, 0.0, 0.0, 0.0, 0.0);
+                let (mut bpp, mut ssim, mut sdb, mut prgb, mut ps2, mut ms, mut dms) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
                 for r in &results {
                     let p = &r[si][qi];
                     bpp += p.bits / p.pixels / n;
                     ssim += p.ssim / n;
                     sdb += p.ssim_db / n;
                     prgb += p.psnr_rgb / n;
+                    if use_s2 { ps2 += p.s2 / n; }
                     ms += p.secs * 1000.0 / (p.pixels / 1e6) / n;
+                    dms += p.dec_secs * 1000.0 / (p.pixels / 1e6) / n;
                 }
+                let s2_j = if use_s2 { format!(",\"s2\":{ps2:.3}") } else { String::new() };
                 j.push_str(&format!(
-                    "{{\"q\":{q},\"bpp\":{bpp:.5},\"ssim\":{ssim:.5},\"ssim_db\":{sdb:.4},\"psnr_rgb\":{prgb:.4},\"ms_per_mp\":{ms:.2}}}{}",
+                    "{{\"q\":{q},\"bpp\":{bpp:.5},\"ssim\":{ssim:.5},\"ssim_db\":{sdb:.4},\"psnr_rgb\":{prgb:.4}{s2_j},\"ms_per_mp\":{ms:.2},\"dec_ms_per_mp\":{dms:.2}}}{}",
                     if qi + 1 < qs.len() { "," } else { "" }
                 ));
             }
             j.push_str(&format!("]}}{}", if si + 1 < names.len() { "," } else { "" }));
         }
+        j.push_str("],\"bd\":[");
+        j.push_str(json_bd.trim_end_matches(','));
         j.push_str("],\"bands\":[");
         j.push_str(json_bands.trim_end_matches(','));
+        j.push_str("],\"bands_vs_jxl\":[");
+        j.push_str(json_bands_jxl.trim_end_matches(','));
         j.push_str("]}\n");
         // NaN is not valid JSON
         std::fs::write(path, j.replace("NaN", "null")).map_err(|e| e.to_string())?;

@@ -87,8 +87,27 @@
   .steps .card h3 { margin: 0 0 4px; font-size: 16px; }
   .steps .card p { margin: 0; color: var(--ink-2); font-size: 14px; }
   .note { font-size: 13px; color: var(--muted); }
+  /* JPEG XL comparison diverging bars & two-column takeaways */
+  .dv { display: grid; grid-template-columns: 165px 1fr; row-gap: 7px; align-items: center; }
+  .dv .bn { font-size: 14px; color: var(--ink-2); }
+  .dv .bn.all { font-weight: 650; color: var(--ink); }
+  .dv .tr0 { position: relative; height: 26px; }
+  .dv .mid { position: absolute; top: -4px; bottom: -4px; left: 50%; width: 1px; background: var(--axis); }
+  .dv .bar { position: absolute; top: 5px; height: 16px; }
+  .dv .bar.l { background: var(--c-ai); border-radius: 4px 0 0 4px; }
+  .dv .bar.r { background: var(--c-jxl); border-radius: 0 4px 4px 0; }
+  .dv .val { position: absolute; top: 3px; font-size: 13px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dv .hit { position: absolute; inset: 0; cursor: default; }
+  .axisl { display: grid; grid-template-columns: 165px 1fr; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .axisl > div:nth-child(2) { display: flex; justify-content: space-between; }
+  .pm { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  .pm ul { margin: 6px 0 0; padding-left: 18px; color: var(--ink-2); font-size: 14px; }
+  .pm li { margin: 4px 0; }
+  .pm .card:first-child { background: color-mix(in srgb, var(--c-ai) 9%, var(--surface)); box-shadow: inset 0 3px 0 var(--c-ai), var(--shadow); }
+  .pm .card:last-child { background: color-mix(in srgb, var(--c-jxl) 9%, var(--surface)); box-shadow: inset 0 3px 0 var(--c-jxl), var(--shadow); }
+  .yes { font-weight: 650; } .no { font-weight: 650; }
   footer { padding: 40px 0 60px; color: var(--muted); font-size: 13px; }
-  @media (max-width: 860px) { .tiles, .steps { grid-template-columns: 1fr 1fr; } .stats { grid-template-columns: 1fr; } }
+  @media (max-width: 860px) { .tiles, .steps { grid-template-columns: 1fr 1fr; } .stats, .pm { grid-template-columns: 1fr; } .dv, .axisl { grid-template-columns: 120px 1fr; } }
 </style>
 <link rel="stylesheet" href="site.css">
 </head>
@@ -129,6 +148,51 @@
       </div>
       <div id="newTable"></div>
       <p class="note" style="margin-top:8px" data-i18n="new_note">File-size change vs JPEG at equal quality (negative = smaller). CLIC 2020 validation: 102 larger photos; Kodak: 24 small photos (768×512). These photos were used during development, so the numbers are optimistic. The final test and the charts below still show v0.3; the one-time Tecnick test is not repeated.</p>
+    </div>
+  </section>
+
+  <section id="jxl" class="band h-jxl">
+    <h2><span class="en">AIQ v0.8 vs JPEG XL</span><span class="tr">AIQ v0.8 ile JPEG XL karşılaştırması</span></h2>
+    <p class="sub"><span class="en">Fresh head-to-head benchmark of current <b>AIQ v0.8</b> (AIQ6, parallel 256-row strips, verified bit-exact) against official <b>JPEG XL</b> (<code>libjxl 0.13.0</code>, <code>cjxl -e 7</code>) and baseline JPEG across three metrics: <b>SSIMULACRA2</b> (modern human-vision metric developed by the JPEG XL authors), <b>SSIM</b>, and <b>PSNR-RGB</b>. Tested on both Kodak (24 photos, 22 quality points) and 6 real-world 4K CC0 camera photos (3840 px, 8 quality points).</span><span class="tr">Güncel <b>AIQ v0.8</b>'in (AIQ6, paralel 256 satırlık şeritler, bit-birebir doğrulamalı) resmî <b>JPEG XL</b> (<code>libjxl 0.13.0</code>, <code>cjxl -e 7</code>) ve standart JPEG ile üç ölçütte birebir kıyaslaması: <b>SSIMULACRA2</b> (JPEG XL yazarlarının geliştirdiği modern insan gözü ölçütü), <b>SSIM</b> ve <b>PSNR-RGB</b>. Hem Kodak (24 fotoğraf, 22 kalite noktası) hem de 6 adet gerçek 4K CC0 kamera fotoğrafında (3840 px, 8 kalite noktası) ölçüldü.</span></p>
+    <div class="tiles" id="jxlTiles" style="margin-top:0"></div>
+    <p class="note" id="jxlTilesNote" style="margin-top:10px"></p>
+
+    <div class="card" style="margin-top:14px">
+      <div class="row">
+        <div class="seg" id="jxlSet"><button aria-pressed="true" data-s="kodak">Kodak (24)</button><button data-s="s4k">4K (6)</button></div>
+        <div class="seg" id="jxlMet"><button aria-pressed="true" data-m="s2">SSIMULACRA2</button><button data-m="ssim">SSIM</button><button data-m="psnr">PSNR-RGB</button></div>
+        <div class="seg" id="jxlMod"><button aria-pressed="true" data-v="v4_420"><span class="en">v0.8 default (aiq_v4 · 4:2:0)</span><span class="tr">v0.8 varsayılan (aiq_v4 · 4:2:0)</span></button><button data-v="v3_420"><span class="en">v0.8 flat (--model v3)</span><span class="tr">v0.8 düz tablo (--model v3)</span></button><button data-v="v4_444"><span class="en">v0.8 Full colour (4:4:4)</span><span class="tr">v0.8 Tam renk (4:4:4)</span></button></div>
+      </div>
+
+      <h3 style="margin:6px 0 6px;font-size:16px"><span class="en">File-size difference vs JPEG XL by quality band (photo-by-photo BD-rate)</span><span class="tr">Kalite bandına göre JPEG XL karşısında dosya boyutu farkı (fotoğraf fotoğraf BD-rate)</span></h3>
+      <div class="keys" style="margin:0 0 10px"><span><i class="key k-ai"></i><span class="en">AIQ file smaller</span><span class="tr">AIQ dosyası daha küçük</span></span><span><i class="key k-jxl"></i><span class="en">JPEG XL file smaller</span><span class="tr">JPEG XL dosyası daha küçük</span></span></div>
+      <div id="jxlDiv"></div>
+
+      <h3 style="margin:22px 0 8px;font-size:16px"><span class="en">File size – quality curves (all 5 codecs)</span><span class="tr">Dosya boyutu – kalite eğrileri (5 kodek birlikte)</span></h3>
+      <div class="legend" id="jxlLegend" style="margin-bottom:8px"></div>
+      <svg id="jxlCurve" viewBox="0 0 1100 430" width="100%" role="img" aria-label="AIQ v0.8 vs JPEG XL rate-quality curve"></svg>
+
+      <details open style="margin-top:14px"><summary><span class="en">Full BD-rate &amp; per-band table (all 3 metrics)</span><span class="tr">Tam BD-rate ve bant tablosu (3 ölçüt birlikte)</span></summary>
+        <div class="tw" id="jxlTable" style="margin-top:8px"></div>
+      </details>
+      <details style="margin-top:10px"><summary><span class="en">Encode &amp; decode speed (Kodak 24 and 4K 6)</span><span class="tr">Kodlama ve açma hızı (Kodak 24 ve 4K 6)</span></summary>
+        <div class="tw" id="jxlSpeed" style="margin-top:8px"></div>
+      </details>
+    </div>
+
+    <div class="pm">
+      <div class="card"><b class="yes"><span class="en">Where AIQ v0.8 shines</span><span class="tr">AIQ v0.8'in öne çıktığı yerler</span></b><ul>
+        <li><span class="en"><b>Perceptual SSIMULACRA2 (JXL's own metric):</b> AIQ v0.8 default (<code>aiq_v4</code> + PSNR-HVS) is <b>−9.7% smaller</b> than JPEG XL overall on Kodak 24 (<b>−47.8%</b> vs JPEG) and achieves a <b>dead tie (−0.1%)</b> on 6× 4K camera photos (<b>−51.1%</b> vs JPEG).</span><span class="tr"><b>Algısal SSIMULACRA2 (JPEG XL'in kendi ölçütü):</b> AIQ v0.8 varsayılan (<code>aiq_v4</code> + PSNR-HVS) Kodak 24'te JPEG XL'den genel olarak <b>%9,7 daha küçük</b> (JPEG'e göre <b>−%47,8</b>), 6 adet 4K fotoğrafta ise <b>birebir başa baş (−%0,1</b>; JPEG'e göre <b>−%51,1</b>).</span></li>
+        <li><span class="en"><b>Low &amp; web bitrates:</b> AIQ v0.8 leads JPEG XL in Low (q10–40: −20.3% SSIM2, −8.2% SSIM, −8.7% PSNR) and edges ahead in Web (q45–75: −1.5% SSIM2 on Kodak; +1.6% on 4K).</span><span class="tr"><b>Düşük ve web bit hızları:</b> AIQ v0.8 düşük kalitede (q10–40: SSIM2'de −%20,3, SSIM'de −%8,2, PSNR'da −%8,7) önde; web bandında (q45–75) Kodak'ta −%1,5 ile önde, 4K'da +%1,6 ile başa baş.</span></li>
+        <li><span class="en"><b>Table-choice trade-off proven:</b> switching from flat tables (<code>--model v3</code>) to PSNR-HVS (<code>aiq_v4</code>) improves SSIMULACRA2 by <b>~24–30 points</b> vs JPEG XL, while <code>--model v3</code> still beats JPEG XL on raw PSNR-RGB (−14.5% Kodak, −19.1% 4K) and SSIM (−10.4% Kodak).</span><span class="tr"><b>Tablo ödünleşimi netleşti:</b> düz tablodan (<code>--model v3</code>) PSNR-HVS'ye (<code>aiq_v4</code>) geçmek SSIMULACRA2'de JPEG XL'e karşı <b>~24–30 puan</b> kazandırıyor; öte yandan <code>--model v3</code> ham PSNR-RGB'de (Kodak −%14,5, 4K −%19,1) ve SSIM'de (Kodak −%10,4) JPEG XL'i geçiyor.</span></li>
+        <li><span class="en"><b>Fast CPU decode &amp; 4K strip scaling:</b> on 4K photos AIQ v0.8 (4:2:0) averages <b>218 ms/MP encode</b> and <b>50 ms/MP decode</b> with zero neural network in the decoder.</span><span class="tr"><b>Hızlı CPU açma ve 4K şerit paralelliği:</b> 4K fotoğraflarda AIQ v0.8 (4:2:0) ortalama <b>218 ms/MP kodlama</b> ve <b>50 ms/MP açma</b> hızında çalışıyor; kod çözücüde hiç yapay sinir ağı yok.</span></li>
+      </ul></div>
+      <div class="card"><b class="no"><span class="en">Where JPEG XL leads &amp; honest limits</span><span class="tr">JPEG XL'in önde olduğu yerler ve dürüst sınırlar</span></b><ul>
+        <li><span class="en"><b>High quality (Phone &amp; Near-lossless):</b> from JPEG q78 upwards, JPEG XL pulls clearly ahead on SSIMULACRA2 (AIQ v0.8 is +13.7% at Phone q78–90 and +32.0% at Near-lossless q91–97 on Kodak; +10.2% on 4K q75–92).</span><span class="tr"><b>Yüksek kalite (Telefon ve Kayıpsıza yakın):</b> JPEG q78 ve üstünde JPEG XL SSIMULACRA2'de belirgin biçimde öne geçiyor (Kodak'ta AIQ v0.8 telefon bandında +%13,7, kayıpsıza yakında +%32,0; 4K q75–92'de +%10,2 daha büyük).</span></li>
+        <li><span class="en"><b>4:4:4 vs XYB:</b> AIQ's Full colour (4:4:4) mode prevents chroma blur on red/blue edges but costs ~20–25% bitrate vs 4:2:0; JPEG XL's perceptual XYB space avoids subsampling artefacts more efficiently.</span><span class="tr"><b>4:4:4 vs XYB:</b> AIQ'nun Tam renk (4:4:4) modu kırmızı/mavi kenarlarda renk bulanmasını önlüyor ama 4:2:0'a göre ~%20–25 ek boyut istiyor; JPEG XL'in algısal XYB renk uzayı bunu daha verimli çözüyor.</span></li>
+        <li><span class="en"><b>Standard &amp; features:</b> JPEG XL (ISO/IEC 18181) supports lossless, alpha, HDR, animation, progressive decode and lossless JPEG transcoding. <code>.aiq</code> is experimental.</span><span class="tr"><b>Standart ve özellikler:</b> JPEG XL (ISO/IEC 18181) kayıpsız mod, saydamlık, HDR, animasyon, kademeli yükleme ve JPEG'leri kayıpsız yeniden paketleme destekliyor. <code>.aiq</code> ise deneysel kendi formatımız.</span></li>
+        <li><span class="en"><b>Test limits:</b> Kodak (24) is a development set and 4K is 6 photos (CLIC 102 is not yet benchmarked against JXL); in low band q10–40 JXL stayed above JPEG q10 on 18/24 images (SSIM2 overlap: 6 imgs); JXL times include <code>cjxl</code>/<code>djxl</code> process launch &amp; PNG I/O; no blind human eye test vs JXL yet.</span><span class="tr"><b>Test sınırları:</b> Kodak (24) geliştirme seti, 4K ise 6 fotoğraftan oluşuyor (CLIC 102 henüz JXL ile ölçülmedi); düşük q10–40 bandında JXL 18/24 fotoğrafta JPEG q10'un üstünde kaldığı için SSIM2 örtüşmesi 6 fotoğraftır; JXL sürelerine <code>cjxl</code>/<code>djxl</code> süreç açılışı ve PNG G/Ç dahil; JXL'e karşı henüz kör göz testi yok.</span></li>
+      </ul></div>
     </div>
   </section>
 
@@ -305,6 +369,7 @@
 
 <script src="results.js"></script>
 <script src="v05.js"></script>
+<script src="jxl.js"></script>
 <script src="pics/pics.js"></script>
 <script src="final.js"></script>
 <script>
@@ -730,7 +795,175 @@
   segBind('#partmetric', 'm', v => { pM = +v; drawParts(); });
   segBind('#parttools', 't', v => { pTools = v; drawParts(); });
 
-  function drawAll() { legend('#legend1', curveMetas()); legend('#legend2', barMetas()); drawTiles(); drawCurve(); drawBars(); drawSpeed(); drawFinal(); drawModelSpeed(); drawV05(); drawParts(); }
+  // ---- AIQ v0.8 vs JPEG XL (window.JXL_V08, see jxl.js)
+  const JX = window.JXL_V08;
+  let jSet = 'kodak', jMet = 's2', jMod = 'v4_420';
+  const JX_META = [
+    { key: 'jpeg', en: 'JPEG (baseline 4:2:0)', tr: 'JPEG (standart 4:2:0)', c: '--c-jpeg', mark: 'circle', w: 1.8, dash: '' },
+    { key: 'jxl', en: 'JPEG XL (cjxl -e 7)', tr: 'JPEG XL (cjxl -e 7)', c: '--c-jxl', mark: 'diamond', w: 2.6, dash: '' },
+    { key: 'v4_420', en: 'AIQ v0.8 (aiq_v4 · 4:2:0)', tr: 'AIQ v0.8 (aiq_v4 · 4:2:0)', c: '--c-ai', mark: 'triangle', w: 2.6, dash: '' },
+    { key: 'v3_420', en: 'AIQ v0.8 flat (--model v3)', tr: 'AIQ v0.8 düz tablo (--model v3)', c: '--c-tools', mark: 'square', w: 2.0, dash: '6,4' },
+    { key: 'v4_444', en: 'AIQ v0.8 Full colour (4:4:4)', tr: 'AIQ v0.8 Tam renk (4:4:4)', c: '--c-oracle', mark: 'circle', w: 1.9, dash: '2,3' },
+  ];
+  const jxShort = m => lang === 'tr' ? m.tr : m.en;
+  const jxBandsOf = s => s === 'kodak'
+    ? [['10-40', L('Low (q10–40)', 'Düşük (q10–40)')], ['45-75', L('Web (q45–75)', 'Web (q45–75)')], ['78-90', L('Phone (q78–90)', 'Telefon (q78–90)')], ['91-97', L('Near-lossless (q91–97)', 'Kayıpsıza yakın (q91–97)')]]
+    : [['15-45', L('Low (q15–45)', 'Düşük (q15–45)')], ['45-75', L('Web (q45–75)', 'Web (q45–75)')], ['75-92', L('Phone (q75–92)', 'Telefon (q75–92)')]];
+  const jxMetPt = m => m === 's2' ? 's2' : m === 'ssim' ? 'ssim_db' : 'psnr_rgb';
+  const jxMetLbl = m => m === 's2' ? L('Quality: SSIMULACRA2 (human vision) ↑', 'Kalite: SSIMULACRA2 (insan gözü) ↑')
+    : m === 'ssim' ? L('Quality: SSIM (dB) ↑', 'Kalite: SSIM (dB) ↑') : L('Quality: PSNR-RGB (dB) ↑', 'Kalite: PSNR-RGB (dB) ↑');
+
+  function drawJxl() {
+    if (!JX) return;
+    const kd = JX.sets.kodak, s4 = JX.sets.s4k;
+    // Headline tiles
+    $('#jxlTiles').innerHTML = `
+      <div class="tile t-jxl"><div class="k">${L('SSIMULACRA2 · Kodak (24)', 'SSIMULACRA2 · Kodak (24)')}</div><div class="v">${sgn(kd.bd_vs_jxl.v4_420.s2)}</div><div class="d">${L('AIQ v0.8 vs JPEG XL · vs JPEG', 'AIQ v0.8, JXL\'e göre · JPEG\'e göre')} ${sgn(kd.bd_vs_jpeg.v4_420.s2)}</div></div>
+      <div class="tile t-jxl"><div class="k">${L('SSIMULACRA2 · 4K (6)', 'SSIMULACRA2 · 4K (6)')}</div><div class="v">${sgn(s4.bd_vs_jxl.v4_420.s2)}</div><div class="d">${L('Dead tie with JXL · vs JPEG', 'JXL ile başa baş · JPEG\'e göre')} ${sgn(s4.bd_vs_jpeg.v4_420.s2)}</div></div>
+      <div class="tile t-ai"><div class="k">${L('PSNR-RGB · 4K (6)', 'PSNR-RGB · 4K (6)')}</div><div class="v">${sgn(s4.bd_vs_jxl.v4_420.psnr)}</div><div class="d">${L('Flat v3 vs JXL:', 'Düz tablo v3, JXL\'e göre:')} ${sgn(s4.bd_vs_jxl.v3_420.psnr)}</div></div>
+      <div class="tile t-tools"><div class="k">${L('4K speed (encode / decode)', '4K hızı (kodlama / açma)')}</div><div class="v">${num(s4.speed.v4_420.enc)} / ${num(s4.speed.v4_420.dec)}</div><div class="d">${L('ms/MP · JXL:', 'ms/MP · JXL:')} ${num(s4.speed.jxl.enc)} / ${num(s4.speed.jxl.dec)} ms/MP</div></div>`;
+    $('#jxlTilesNote').textContent = L(
+      `Measured ${JX.date}: ${JX.aiq_ver} vs ${JX.jxl_ver}. Negative BD-rate = AIQ makes smaller files at equal quality.`,
+      `Ölçüm ${JX.date}: ${JX.aiq_ver} vs ${JX.jxl_ver}. Eksi BD-rate = aynı kalitede AIQ daha küçük dosya üretir.`
+    );
+
+    const ds = JX.sets[jSet];
+    const bList = jxBandsOf(jSet);
+    const MAX = 45;
+    // Diverging band bars
+    let dh = '<div class="dv">';
+    const rows = [
+      ...bList.map(([bk, lbl]) => {
+        const vj = ds.bands_vs_jxl[bk] && ds.bands_vs_jxl[bk][jMod];
+        const aJp = ds.bands_vs_jpeg[bk] && ds.bands_vs_jpeg[bk][jMod];
+        const xJp = ds.bands_vs_jpeg[bk] && ds.bands_vs_jpeg[bk].jxl;
+        return { lbl, v: vj ? vj[jMet] : null, n: vj ? vj['n_' + jMet] : 0, aJp: aJp ? aJp[jMet] : null, xJp: xJp ? xJp[jMet] : null, all: false };
+      }),
+      {
+        lbl: L('Overall (BD-rate)', 'Genel (BD-rate)'),
+        v: ds.bd_vs_jxl[jMod][jMet],
+        n: jMet === 's2' ? ds.bd_vs_jxl[jMod].n_s2 : ds.bd_vs_jxl[jMod].n,
+        aJp: ds.bd_vs_jpeg[jMod][jMet],
+        xJp: ds.bd_vs_jpeg.jxl[jMet],
+        all: true
+      }
+    ];
+    rows.forEach((r, ri) => {
+      dh += `<div class="bn${r.all ? ' all' : ''}">${r.lbl}</div><div class="tr0"><div class="mid"></div>`;
+      if (r.v != null) {
+        const w = Math.min(Math.abs(r.v), MAX) / MAX * 38;
+        const side = r.v < 0 ? 'l' : 'r';
+        const pos = r.v < 0 ? `right:50%;width:${w}%` : `left:50%;width:${w}%`;
+        const lab = r.v < 0 ? `right:calc(50% + ${w}% + 6px)` : `left:calc(50% + ${w}% + 6px)`;
+        dh += `<div class="bar ${side}" style="${pos};margin-${r.v < 0 ? 'right' : 'left'}:1px"></div><div class="val" style="${lab}">${sgn(r.v)}</div>`;
+      } else {
+        dh += `<div class="val" style="left:calc(50% + 8px);color:var(--muted)">n/a</div>`;
+      }
+      dh += `<div class="hit" data-jrow="${ri}"></div></div>`;
+    });
+    dh += `</div><div class="axisl"><div></div><div><span>${L('AIQ 45% smaller', 'AIQ %45 küçük')}</span><span>0</span><span>${L('JPEG XL 45% smaller', 'JPEG XL %45 küçük')}</span></div></div>`;
+    $('#jxlDiv').innerHTML = dh;
+    $('#jxlDiv').querySelectorAll('.hit').forEach(h => {
+      const r = rows[+h.dataset.jrow];
+      h.onmousemove = e => {
+        const who = r.v == null ? L('No full quality overlap in this band', 'Bu bantta tam kalite örtüşmesi yok')
+          : r.v < 0 ? L(`AIQ file is ${pct(-r.v, 1)} smaller than JPEG XL`, `AIQ dosyası JPEG XL'den ${pct(-r.v, 1)} küçük`)
+          : L(`JPEG XL file is smaller; AIQ is ${pct(r.v, 1)} larger`, `JPEG XL dosyası küçük; AIQ ${pct(r.v, 1)} büyük`);
+        tip.innerHTML = `<div class="t">${r.lbl} · ${jMet === 's2' ? 'SSIMULACRA2' : jMet.toUpperCase()}</div><div>${who}</div>` +
+          `<div class="note">${L('vs JPEG', 'JPEG\'e göre')}: AIQ ${sgn(r.aJp)} · JPEG XL ${sgn(r.xJp)} (${r.n} ${L('photos', 'fotoğraf')})</div>`;
+        tip.style.display = 'block';
+        tip.style.left = Math.min(e.clientX + 14, innerWidth - 280) + 'px';
+        tip.style.top = (e.clientY + 14) + 'px';
+      };
+      h.onmouseleave = () => { tip.style.display = 'none'; };
+    });
+
+    // Rate-quality SVG curve (all 5 codecs)
+    $('#jxlLegend').innerHTML = JX_META.map(m => `<span><i style="background:${css(m.c)}${m.dash ? ';height:0;border-top:2.5px dashed ' + css(m.c) : ''}"></i>${jxShort(m)}</span>`).join('');
+    const svg = $('#jxlCurve'); svg.innerHTML = '';
+    const W = 1100, H = 430, Lm = 66, Rr = 195, T = 30, B = 44;
+    const pk = jxMetPt(jMet);
+    const xmax = jSet === 'kodak' ? 4.5 : 2.6;
+    const allPts = JX_META.flatMap(m => ds.methods[m.key].filter(p => p.bpp <= xmax));
+    const ymin = jMet === 's2' ? 0 : Math.floor(Math.min(...allPts.map(p => p[pk])));
+    const ymax = jMet === 's2' ? 100 : Math.ceil(Math.max(...allPts.map(p => p[pk])));
+    const X = v => Lm + (v / xmax) * (W - Lm - Rr);
+    const Y = v => T + (1 - (v - ymin) / (ymax - ymin)) * (H - T - B);
+    const defs = el('defs', {}, svg);
+    const cp = el('clipPath', { id: 'jxlClip' }, defs);
+    el('rect', { x: Lm, y: T, width: W - Lm - Rr, height: H - T - B }, cp);
+    const g = el('g', {}, svg);
+    for (let i = 0; i <= 6; i++) {
+      const v = xmax * i / 6;
+      el('line', { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: css('--grid'), 'stroke-width': 1 }, g);
+      el('text', { x: X(v), y: H - B + 18, 'text-anchor': 'middle' }, g).textContent = num(v, 1);
+    }
+    const ystep = jMet === 's2' ? 20 : ((ymax - ymin) > 14 ? 4 : 2);
+    for (let v = ymin; v <= ymax; v += ystep) {
+      el('line', { x1: Lm, x2: W - Rr, y1: Y(v), y2: Y(v), stroke: css('--grid'), 'stroke-width': 1 }, g);
+      el('text', { x: Lm - 8, y: Y(v) + 4, 'text-anchor': 'end' }, g).textContent = v;
+    }
+    el('line', { x1: Lm, x2: W - Rr, y1: H - B, y2: H - B, stroke: css('--axis') }, g);
+    el('text', { x: (Lm + W - Rr) / 2, y: H - 6, 'text-anchor': 'middle' }, g).textContent = L('File size (bits per pixel) →', 'Dosya boyutu (piksel başına bit) →');
+    el('text', { x: Lm, y: 15 }, g).textContent = jxMetLbl(jMet);
+    const cg = el('g', { 'clip-path': 'url(#jxlClip)' }, g);
+    const interpJ = (pts, x) => { for (let i = 1; i < pts.length; i++) if (pts[i].bpp >= x && pts[i - 1].bpp <= x) { const t = (x - pts[i - 1].bpp) / (pts[i].bpp - pts[i - 1].bpp); return pts[i - 1][pk] + t * (pts[i][pk] - pts[i - 1][pk]); } return null; };
+    const labels = [];
+    for (const m of JX_META) {
+      const pts = [...ds.methods[m.key]].sort((a, b) => a.bpp - b.bpp);
+      const vis = pts.filter(p => p.bpp <= xmax + 1.5);
+      const color = css(m.c);
+      const attrs = { d: vis.map((p, i) => `${i ? 'L' : 'M'}${X(p.bpp).toFixed(1)},${Y(p[pk]).toFixed(1)}`).join(''), fill: 'none', stroke: color, 'stroke-width': m.w, 'stroke-linejoin': 'round' };
+      if (m.dash) attrs['stroke-dasharray'] = m.dash;
+      el('path', attrs, cg);
+      const mg = el('g', {}, cg);
+      vis.forEach((p, i) => { if (p.bpp <= xmax && p[pk] >= ymin && (jSet === 's4k' || i % 3 === 0 || i === vis.length - 1)) marker(mg, m.mark, X(p.bpp), Y(p[pk]), color); });
+      const yEnd = interpJ(pts, xmax) ?? pts[pts.length - 1][pk];
+      labels.push({ y: Math.max(T + 8, Math.min(H - B - 6, Y(yEnd))), color, text: jxShort(m).split(' (')[0] + (m.key === 'v4_444' ? ' 4:4:4' : m.key === 'v3_420' ? ' (v3)' : '') });
+    }
+    labels.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 16) labels[i].y = labels[i - 1].y + 16;
+    for (const lb of labels) {
+      el('circle', { cx: W - Rr + 10, cy: lb.y, r: 3.5, fill: lb.color }, g);
+      el('text', { x: W - Rr + 19, y: lb.y + 4, class: 'lbl' }, g).textContent = lb.text;
+    }
+    const cross = el('line', { y1: T, y2: H - B, stroke: css('--axis'), 'stroke-width': 1, visibility: 'hidden' }, svg);
+    const hit = el('rect', { x: Lm, y: T, width: W - Lm - Rr, height: H - T - B, fill: 'transparent' }, svg);
+    const unit = jMet === 's2' ? '' : ' dB';
+    hit.onmousemove = e => {
+      const r = svg.getBoundingClientRect(), sx = (e.clientX - r.left) / r.width * W;
+      const x = (sx - Lm) / (W - Lm - Rr) * xmax; if (x < 0 || x > xmax) return;
+      cross.setAttribute('x1', sx); cross.setAttribute('x2', sx); cross.setAttribute('visibility', 'visible');
+      tip.innerHTML = `<div class="t">${num(x, 2)} ${L('bits/pixel', 'bit/piksel')}</div>` +
+        JX_META.map(m => { const v = interpJ([...ds.methods[m.key]].sort((a, b) => a.bpp - b.bpp), x); return `<div class="r" style="--c:${css(m.c)}"><span>${jxShort(m)}</span><b>${v == null ? '–' : num(v, jMet === 's2' ? 1 : 2) + unit}</b></div>`; }).join('');
+      tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, innerWidth - 260) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+    };
+    hit.onmouseleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
+
+    // Full BD-rate & band table (all 3 metrics)
+    const modLbl = jxShort(JX_META.find(m => m.key === jMod));
+    const fmtC = v => v == null ? 'n/a' : sgn(v);
+    let th = `<table><tr><th>${L('Band', 'Bant')}</th><th class="n">${modLbl} vs JXL<br><span class="note">SSIM2 / SSIM / PSNR</span></th><th class="n">${modLbl} vs JPEG<br><span class="note">SSIM2 / SSIM / PSNR</span></th><th class="n">JPEG XL vs JPEG<br><span class="note">SSIM2 / SSIM / PSNR</span></th></tr>`;
+    for (const [bk, lbl] of bList) {
+      const a = ds.bands_vs_jxl[bk][jMod], b = ds.bands_vs_jpeg[bk][jMod], c = ds.bands_vs_jpeg[bk].jxl;
+      th += `<tr><td>${lbl}</td><td class="n"><b>${fmtC(a.s2)}</b> / ${fmtC(a.ssim)} / ${fmtC(a.psnr)}</td><td class="n">${fmtC(b.s2)} / ${fmtC(b.ssim)} / ${fmtC(b.psnr)}</td><td class="n">${fmtC(c.s2)} / ${fmtC(c.ssim)} / ${fmtC(c.psnr)}</td></tr>`;
+    }
+    const oa = ds.bd_vs_jxl[jMod], ob = ds.bd_vs_jpeg[jMod], oc = ds.bd_vs_jpeg.jxl;
+    th += `<tr style="font-weight:600"><td>${L('Overall (BD-rate)', 'Genel (BD-rate)')}</td><td class="n">${fmtC(oa.s2)} / ${fmtC(oa.ssim)} / ${fmtC(oa.psnr)}</td><td class="n">${fmtC(ob.s2)} / ${fmtC(ob.ssim)} / ${fmtC(ob.psnr)}</td><td class="n">${fmtC(oc.s2)} / ${fmtC(oc.ssim)} / ${fmtC(oc.psnr)}</td></tr></table>`;
+    th += `<p class="note" style="margin:6px 0 0">${L('Photo-by-photo Bjontegaard BD-rate / equal-quality band delta (negative = smaller file). All AIQ files verified bit-exact.', 'Fotoğraf fotoğraf Bjontegaard BD-rate / eşit kalite bant farkı (eksi = daha küçük dosya). Tüm AIQ dosyaları bit-birebir doğrulandı.')}</p>`;
+    $('#jxlTable').innerHTML = th;
+
+    // Speed table (both datasets)
+    $('#jxlSpeed').innerHTML = `<table>
+      <tr><th>${L('Codec', 'Kodek')}</th><th class="n">${L('Kodak encode', 'Kodak kodlama')}</th><th class="n">${L('Kodak decode', 'Kodak açma')}</th><th class="n">${L('4K encode', '4K kodlama')}</th><th class="n">${L('4K decode', '4K açma')}</th></tr>
+      ${JX_META.map(m => `<tr><td>${jxShort(m)}</td><td class="n">${num(kd.speed[m.key].enc, 1)} ms/MP</td><td class="n">${num(kd.speed[m.key].dec, 1)} ms/MP</td><td class="n">${num(s4.speed[m.key].enc, 1)} ms/MP</td><td class="n">${num(s4.speed[m.key].dec, 1)} ms/MP</td></tr>`).join('')}
+    </table><p class="note" style="margin:6px 0 0">${L('Average across all quality points while 8 CPU threads were shared across images. JPEG XL times include starting the cjxl/djxl CLI processes and PNG I/O.', '8 işlemci iş parçacığı fotoğraflar arasında paylaşılırken tüm kalite noktalarının ortalaması. JPEG XL sürelerine cjxl/djxl program açılışı ve PNG okuma/yazma dahildir.')}</p>`;
+  }
+  segBind('#jxlSet', 's', v => { jSet = v; drawJxl(); });
+  segBind('#jxlMet', 'm', v => { jMet = v; drawJxl(); });
+  segBind('#jxlMod', 'v', v => { jMod = v; drawJxl(); });
+
+  function drawAll() { legend('#legend1', curveMetas()); legend('#legend2', barMetas()); drawTiles(); drawCurve(); drawBars(); drawSpeed(); drawFinal(); drawModelSpeed(); drawV05(); drawParts(); drawJxl(); }
   drawAll(); setSplit(50); showPic();
 })();
 </script>

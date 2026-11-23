@@ -10,6 +10,8 @@ Everything behind the tables in the main README and the results website.
 | `final_tecnick40.json` | **Final clean test**, Tecnick 40 scenes (run once, after all decisions were locked) |
 | `final_tecnick360.json` | Same, all 360 Tecnick files (40 scenes × 9 near-identical variants; same result as the 40) |
 | `examples_kodak_q85.json` | The four example images in `examples/` (JPEG q85 vs AIQ, same quality) |
+| `v08_jxl_kodak.json` | AIQ v0.8 (`aiq_v4` 4:2:0 & 4:4:4, `aiq_v3` flat) vs JPEG XL (`libjxl 0.13.0`, `cjxl -e 7`) and baseline JPEG on Kodak (24 photos, 22 quality points, `--verify`, SSIMULACRA2 + SSIM + PSNR-RGB + encode/decode speed) |
+| `v08_jxl_4k.json` | Same 5-mode AIQ v0.8 vs JPEG XL comparison on the 6 CC0 4K camera sample photos in `samples/` (3840 px, 7.5–10.4 MP, 8 quality points, `--verify`, SSIMULACRA2 + SSIM + PSNR-RGB + speed) |
 
 Notes
 
