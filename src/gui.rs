@@ -226,7 +226,12 @@ impl App {
             psnr: false,
             refc: "jpeg",
             refs,
-            viewk: ViewKind::RefAi,
+            // AIQ_TEST_VIEW=map|orig: start in that view (for the automated UI screenshots)
+            viewk: match std::env::var("AIQ_TEST_VIEW").as_deref() {
+                Ok("map") => ViewKind::Map,
+                Ok("orig") => ViewKind::OrigAi,
+                _ => ViewKind::RefAi,
+            },
             view: ViewState::default(),
             busy: 0,
             job: 0,
