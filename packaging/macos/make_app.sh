@@ -10,6 +10,7 @@ APP="$OUT/AIQ.app"
 rm -rf "$APP"
 osacompile -o "$APP" "$HERE/launcher.applescript"
 install -m 755 "$BIN" "$APP/Contents/Resources/aiq"
+cp -R "$ROOT/samples" "$APP/Contents/Resources/samples"
 cp "$ROOT/assets/aiq.icns" "$APP/Contents/Resources/applet.icns"
 rm -f "$APP/Contents/Resources/Assets.car"
 

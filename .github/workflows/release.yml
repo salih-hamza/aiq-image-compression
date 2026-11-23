@@ -53,7 +53,7 @@ jobs:
         run: |
           mkdir -p dist/aiq-windows-x64
           cp target/release/aiq.exe README.md LICENSE docs/HOW_TO_USE.txt dist/aiq-windows-x64/
-          cp -r examples dist/aiq-windows-x64/
+          cp -r examples samples dist/aiq-windows-x64/
           cd dist && 7z a -bso0 aiq-windows-x64.zip aiq-windows-x64
       - name: UI test (install, open an .aiq by its file type, screenshot)
         if: github.ref == 'refs/heads/masaustu'
@@ -129,7 +129,7 @@ jobs:
         run: |
           mkdir -p dist/aiq-macos
           cp aiq README.md LICENSE docs/HOW_TO_USE.txt dist/aiq-macos/
-          cp -r examples dist/aiq-macos/
+          cp -r examples samples dist/aiq-macos/
           cd dist && zip -qr aiq-macos.zip aiq-macos
       - name: UI test (open an .aiq with Finder's default app, screenshot)
         if: github.ref == 'refs/heads/masaustu'
@@ -180,7 +180,7 @@ jobs:
           mkdir -p dist/aiq-linux-x64
           cp target/release/aiq README.md LICENSE docs/HOW_TO_USE.txt packaging/linux/install.sh dist/aiq-linux-x64/
           cp assets/aiq-256.png dist/aiq-linux-x64/aiq.png
-          cp -r examples dist/aiq-linux-x64/
+          cp -r examples samples dist/aiq-linux-x64/
           tar -C dist -czf dist/aiq-linux-x64.tar.gz aiq-linux-x64
       - name: UI test (virtual screen, screenshots)
         if: github.ref == 'refs/heads/masaustu'

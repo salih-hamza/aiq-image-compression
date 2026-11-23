@@ -7,6 +7,10 @@ BIN="$HOME/.local/bin"
 SHARE="${XDG_DATA_HOME:-$HOME/.local/share}"
 mkdir -p "$BIN" "$SHARE/applications" "$SHARE/mime/packages" "$SHARE/icons/hicolor/256x256/apps"
 install -m 755 "$D/aiq" "$BIN/aiq"
+if [ -d "$D/samples" ]; then
+  mkdir -p "$SHARE/aiq/samples"
+  cp -r "$D/samples/." "$SHARE/aiq/samples/"
+fi
 install -m 644 "$D/aiq.png" "$SHARE/icons/hicolor/256x256/apps/aiq.png"
 cat > "$SHARE/mime/packages/aiq.xml" <<XML
 <?xml version="1.0" encoding="UTF-8"?>

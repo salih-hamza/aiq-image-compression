@@ -46,6 +46,100 @@ const SAMPLES: &[(&str, &[u8])] = &[
     ("kodim22.png", include_bytes!("../app/samples/kodim22.png")),
     ("kodim24.png", include_bytes!("../app/samples/kodim24.png")),
 ];
+/// A sample photo: one of the built-in Kodak ones, or a large one from a samples folder.
+pub struct Sample {
+    pub name: String,
+    /// None = built in (SAMPLES)
+    pub path: Option<std::path::PathBuf>,
+}
+
+impl Sample {
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        match &self.path {
+            Some(p) => std::fs::read(p).map_err(|e| e.to_string()),
+            None => SAMPLES.iter().find(|(n, _)| *n == self.name).map(|(_, b)| b.to_vec()).ok_or_else(|| "not found".to_string()),
+        }
+    }
+}
+
+/// Folders searched for the large sample photos (4K, see samples/README.md): `samples` next
+/// to the program (installers put them there), then the user's app data folder
+/// (%LOCALAPPDATA%\AIQ\samples on Windows, ~/.local/share/aiq/samples elsewhere).
+pub fn sample_dirs() -> Vec<std::path::PathBuf> {
+    let mut v = Vec::new();
+    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+        v.push(d.join("samples"));
+        // macOS app bundle: AIQ.app/Contents/MacOS/aiq -> Contents/Resources/samples
+        v.push(d.join("../Resources/samples"));
+    }
+    if let Ok(l) = std::env::var("LOCALAPPDATA") {
+        v.push(std::path::PathBuf::from(l).join("AIQ").join("samples"));
+    } else if let Ok(x) = std::env::var("XDG_DATA_HOME") {
+        v.push(std::path::PathBuf::from(x).join("aiq").join("samples"));
+    } else if let Ok(h) = std::env::var("HOME") {
+        v.push(std::path::PathBuf::from(h).join(".local/share/aiq/samples"));
+    }
+    v.push(std::path::PathBuf::from("samples"));
+    v
+}
+
+/// The large sample photos (first folder of `sample_dirs` that has any), then the built-in ones.
+pub fn all_samples() -> Vec<Sample> {
+    let mut big: Vec<Sample> = Vec::new();
+    for d in sample_dirs() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+            if matches!(ext.as_str(), "jpg" | "jpeg" | "png") && p.is_file() {
+                if let Some(n) = p.file_name().and_then(|n| n.to_str()) {
+                    big.push(Sample { name: n.to_string(), path: Some(p.clone()) });
+                }
+            }
+        }
+        if !big.is_empty() {
+            break;
+        }
+    }
+    big.sort_by(|a, b| a.name.cmp(&b.name));
+    big.extend(SAMPLES.iter().map(|(n, _)| Sample { name: n.to_string(), path: None }));
+    big
+}
+
+/// A small JPEG preview (112 px high) of a sample, made once and kept.
+pub fn sample_thumb(s: &Sample) -> Result<Vec<u8>, String> {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(t) = cache.lock().unwrap().get(&s.name) {
+        return Ok(t.clone());
+    }
+    let img = image::load_from_memory(&s.bytes()?).map_err(|e| e.to_string())?;
+    let th = img.thumbnail(10_000, 112).to_rgb8();
+    let t = crate::jpeg_encode(&th, 85)?;
+    cache.lock().unwrap().insert(s.name.clone(), t.clone());
+    Ok(t)
+}
+
+/// %XX escapes in a URL path segment (sample file names may contain spaces).
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 const MAX_UPLOAD: usize = 80 << 20; // 80 MB
 /// Results whose previews stay downloadable. Only the one on screen is really needed; every
 /// change of quality/mode is recomputed (a 12-megapixel job holds ~75 MB of previews).
@@ -259,13 +353,21 @@ pub fn run(cfg: Config) -> Result<(), String> {
                     Ok(json_resp(format!("[{}]", list.join(",")), 200))
                 }
                 (Method::Get, "/samples") => {
-                    let list: Vec<String> = SAMPLES.iter().map(|(n, _)| format!("\"{n}\"")).collect();
+                    // the large sample photos (samples folder) first, then the built-in Kodak ones
+                    let list: Vec<String> = all_samples().iter().map(|s| format!("{{\"name\":{:?},\"big\":{}}}", s.name, s.path.is_some())).collect();
                     Ok(json_resp(format!("[{}]", list.join(",")), 200))
                 }
                 (Method::Get, p) if p.starts_with("/samples/") => {
-                    let name = &p["/samples/".len()..];
-                    let (_, bytes) = SAMPLES.iter().find(|(n, _)| *n == name).ok_or("not found")?;
-                    Ok(Response::from_data(bytes.to_vec()).with_header(Header::from_bytes(&b"Content-Type"[..], &b"image/png"[..]).unwrap()))
+                    let name = percent_decode(&p["/samples/".len()..]);
+                    // only names from the list (no paths)
+                    let s = all_samples().into_iter().find(|s| s.name == name).ok_or("not found")?;
+                    if q_has(&url, "thumb") {
+                        let t = sample_thumb(&s)?;
+                        return Ok(Response::from_data(t).with_header(Header::from_bytes(&b"Content-Type"[..], &b"image/jpeg"[..]).unwrap()));
+                    }
+                    let bytes = s.bytes()?;
+                    let ct = if name.to_ascii_lowercase().ends_with(".png") { "image/png" } else { "image/jpeg" };
+                    Ok(Response::from_data(bytes).with_header(Header::from_bytes(&b"Content-Type"[..], ct.as_bytes()).unwrap()))
                 }
                 (Method::Get, "/results") => Ok(Response::from_string("")
                     .with_status_code(301)
@@ -374,7 +476,8 @@ pub fn run(cfg: Config) -> Result<(), String> {
 }
 
 fn q_has(url: &str, key: &str) -> bool {
-    query(url).contains_key(key)
+    url.split_once('?')
+        .is_some_and(|(_, q)| q.split('&').any(|kv| kv.split('=').next() == Some(key)))
 }
 
 fn read_body(req: &mut tiny_http::Request) -> Result<Vec<u8>, String> {

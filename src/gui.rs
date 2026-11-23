@@ -147,6 +147,15 @@ enum Msg {
     Photo { path: PathBuf, file_bytes: u64, img: RgbImage },
     Encoded { job: u64, set: Settings, c: Box<Compared>, map: RgbImage, secs: f64 },
     Failed { job: Option<u64>, err: String },
+    /// previews of the sample photos: (name, large, picture)
+    Thumbs(Vec<(String, bool, RgbImage)>),
+}
+
+/// A sample photo in the gallery.
+struct SampleItem {
+    name: String,
+    big: bool,
+    thumb: Shown,
 }
 
 /// What the viewer compares.
@@ -209,6 +218,7 @@ struct App {
     error: Option<String>,
     /// last save: what was written and how much smaller it is (shown in green)
     saved: Option<String>,
+    samples: Vec<SampleItem>,
     history: Vec<Hist>,
 }
 
@@ -240,10 +250,25 @@ impl App {
             status: String::new(),
             error: None,
             saved: None,
+            samples: Vec::new(),
             history: Vec::new(),
         };
         if let Some(p) = first {
             app.open(&cc.egui_ctx, p);
+        }
+        {
+            let (tx, ctx) = (app.tx.clone(), cc.egui_ctx.clone());
+            std::thread::spawn(move || {
+                let v: Vec<(String, bool, RgbImage)> = server::all_samples()
+                    .iter()
+                    .filter_map(|s| {
+                        let t = server::sample_thumb(s).ok()?;
+                        Some((s.name.clone(), s.path.is_some(), image::load_from_memory(&t).ok()?.to_rgb8()))
+                    })
+                    .collect();
+                let _ = tx.send(Msg::Thumbs(v));
+                ctx.request_repaint();
+            });
         }
         app
     }
@@ -319,6 +344,10 @@ impl App {
 
     fn receive(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
+            if let Msg::Thumbs(v) = msg {
+                self.samples = v.into_iter().map(|(name, big, img)| SampleItem { thumb: show(ctx, &format!("thumb-{name}"), &img), name, big }).collect();
+                continue;
+            }
             self.busy = self.busy.saturating_sub(1);
             match msg {
                 Msg::Viewed { path, file_bytes, img } => {
@@ -373,7 +402,49 @@ impl App {
                     self.status.clear();
                     self.error = Some(err);
                 }
+                Msg::Thumbs(_) => {}
             }
+        }
+    }
+
+    fn open_sample(&mut self, ctx: &egui::Context, name: &str) {
+        let Some(s) = server::all_samples().into_iter().find(|s| s.name == name) else { return };
+        let path = match s.path {
+            Some(p) => p,
+            None => {
+                let dir = std::env::temp_dir().join("aiq-samples");
+                let p = dir.join(&s.name);
+                let r = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| s.bytes()).and_then(|b| std::fs::write(&p, b).map_err(|e| e.to_string()));
+                if let Err(e) = r {
+                    self.error = Some(e);
+                    return;
+                }
+                p
+            }
+        };
+        self.open(ctx, path);
+    }
+
+    /// Clickable previews of the sample photos.
+    fn gallery(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut pick = None;
+        ui.horizontal_wrapped(|ui| {
+            for s in &self.samples {
+                let h = 112.0f32;
+                let w = h * s.thumb.w as f32 / s.thumb.h.max(1) as f32;
+                let img = egui::Image::from_texture(egui::load::SizedTexture::new(s.thumb.tex.id(), egui::vec2(w, h)));
+                ui.vertical(|ui| {
+                    let r = ui.add(egui::Button::image(img).frame(false));
+                    let label = sample_label(&s.name);
+                    ui.label(egui::RichText::new(if s.big { format!("{label} · 4K") } else { label }).size(12.0).color(egui::Color32::from_gray(190)));
+                    if r.on_hover_text("Aç ve karşılaştır").clicked() {
+                        pick = Some(s.name.clone());
+                    }
+                });
+            }
+        });
+        if let Some(n) = pick {
+            self.open_sample(ctx, &n);
         }
     }
 
@@ -494,6 +565,21 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if ui.button("🗁  Aç…").on_hover_text("Bir .aiq dosyası ya da fotoğraf (PNG, JPG) aç").clicked() {
                 self.open_dialog(ctx);
+            }
+            if !self.samples.is_empty() {
+                let mut pick = None;
+                ui.menu_button("Örnekler ▾", |ui| {
+                    for s in &self.samples {
+                        let label = sample_label(&s.name);
+                        if ui.button(if s.big { format!("{label}  (4K)") } else { label }).clicked() {
+                            pick = Some(s.name.clone());
+                            ui.close_menu();
+                        }
+                    }
+                });
+                if let Some(n) = pick {
+                    self.open_sample(ctx, &n);
+                }
             }
             if let Doc::View(_) = &self.doc {
                 ui.separator();
@@ -817,13 +903,27 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_gray(24))).show(ctx, |ui| {
             match &self.doc {
                 Doc::Empty => {
-                    ui.centered_and_justified(|ui| {
+                    ui.add_space(ui.available_height() * 0.18);
+                    ui.vertical_centered(|ui| {
                         ui.label(
                             egui::RichText::new("Bir fotoğrafı ya da .aiq dosyasını buraya sürükleyip bırak\nveya üstteki  Aç…  düğmesini kullan")
                                 .size(18.0)
                                 .color(egui::Color32::from_gray(170)),
                         );
+                        if !self.samples.is_empty() {
+                            ui.add_space(22.0);
+                            ui.label(egui::RichText::new("Elinde fotoğraf yok mu? Bunlardan birini dene:").size(14.0).color(egui::Color32::from_gray(150)));
+                            ui.add_space(8.0);
+                        }
                     });
+                    if !self.samples.is_empty() {
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add_space(24.0);
+                                ui.vertical(|ui| self.gallery(ui, ctx));
+                            });
+                        });
+                    }
                 }
                 Doc::View(v) => image_view(ui, &v.shown, None, &mut self.view),
                 Doc::Photo(p) => match &p.result {
@@ -1010,6 +1110,12 @@ fn set_title(ctx: &egui::Context, doc: &Doc) {
         Doc::Photo(p) => format!("{} — AIQ", file_name(&p.path)),
     };
     ctx.send_viewport_cmd(egui::ViewportCommand::Title(t));
+}
+
+/// "kodim06.png" -> "kodim06", "Lake-at-dawn.jpg" -> "Lake at dawn"
+fn sample_label(name: &str) -> String {
+    let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or(name);
+    stem.replace(['-', '_'], " ")
 }
 
 fn mode_text(same_size: bool, psnr: bool, speed: &str) -> String {

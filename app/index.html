@@ -75,6 +75,8 @@
   .sthumbs button { padding:0; width:84px; height:56px; border-radius:8px; overflow:hidden; }
   .sthumbs button img { width:100%; height:100%; object-fit:cover; display:block; }
   .sthumbs button[aria-pressed="true"] { box-shadow:0 0 0 2px var(--acc); }
+  .sthumbs button { position:relative; }
+  .sthumbs .k4 { position:absolute; right:4px; bottom:4px; background:#000b; color:#fff; font-size:10px; font-weight:650; padding:1px 5px; border-radius:4px; }
   .info { position:relative; display:inline-grid; place-items:center; width:24px; height:24px; border-radius:50%; color:var(--muted); cursor:help; vertical-align:middle; }
   .info:hover, .info:focus-visible { color:var(--ink); outline:none; }
   .info:focus-visible { box-shadow:0 0 0 2px var(--acc); }
@@ -299,17 +301,20 @@
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) handle(e.dataTransfer.files[0]); };
 
-  // built-in sample photos (Kodak): one click loads one exactly like a dropped file
+  // sample photos (large 4K ones from the samples folder, then the built-in Kodak ones): one
+  // click loads one exactly like a dropped file; the thumbnails are small previews
   const markSample = name => document.querySelectorAll('#sthumbs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.n === name));
+  const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   fetch('/samples').then(r => r.ok ? r.json() : []).then(list => {
     if (!list.length) return;
     $('#samples').style.display = 'flex';
-    $('#sthumbs').innerHTML = list.map(n => `<button data-n="${n}" title="${n}"><img src="/samples/${n}" alt="${n}" loading="lazy"></button>`).join('');
+    $('#sthumbs').innerHTML = list.map(s => { const n = typeof s === 'string' ? s : s.name, big = !!s.big, t = esc(n.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' '));
+      return `<button data-n="${esc(n)}" title="${t}${big ? ' · 4K' : ''}"><img src="/samples/${encodeURIComponent(n)}?thumb" alt="${t}" loading="lazy">${big ? '<span class="k4">4K</span>' : ''}</button>`; }).join('');
     document.querySelectorAll('#sthumbs button').forEach(b => b.onclick = async () => {
       try {
-        const blob = await (await fetch('/samples/' + b.dataset.n)).blob();
+        const blob = await (await fetch('/samples/' + encodeURIComponent(b.dataset.n))).blob();
         markSample(b.dataset.n);
-        handle(new File([blob], b.dataset.n, { type: 'image/png' }));
+        handle(new File([blob], b.dataset.n, { type: blob.type || 'image/jpeg' }));
       } catch (e) { $('#err').textContent = L('Error: ', 'Hata: ') + e.message; }
     });
   }).catch(() => {});
