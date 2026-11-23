@@ -218,6 +218,8 @@ struct App {
     error: Option<String>,
     /// last save: what was written and how much smaller it is (shown in green)
     saved: Option<String>,
+    /// true when the user switched to the "Fotoğraf deneme alanı" gallery while a photo is open
+    show_gallery: bool,
     samples: Vec<SampleItem>,
     history: Vec<Hist>,
 }
@@ -250,6 +252,7 @@ impl App {
             status: String::new(),
             error: None,
             saved: None,
+            show_gallery: false,
             samples: Vec::new(),
             history: Vec::new(),
         };
@@ -261,10 +264,7 @@ impl App {
             std::thread::spawn(move || {
                 let v: Vec<(String, bool, RgbImage)> = server::all_samples()
                     .iter()
-                    .filter_map(|s| {
-                        let t = server::sample_thumb(s).ok()?;
-                        Some((s.name.clone(), s.path.is_some(), image::load_from_memory(&t).ok()?.to_rgb8()))
-                    })
+                    .filter_map(|s| Some((s.name.clone(), s.path.is_some(), server::sample_thumb_rgb(s).ok()?)))
                     .collect();
                 let _ = tx.send(Msg::Thumbs(v));
                 ctx.request_repaint();
@@ -295,6 +295,7 @@ impl App {
     fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
         self.error = None;
         self.saved = None;
+        self.show_gallery = false;
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         let file_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if ext == "aiq" {
@@ -345,7 +346,15 @@ impl App {
     fn receive(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
             if let Msg::Thumbs(v) = msg {
-                self.samples = v.into_iter().map(|(name, big, img)| SampleItem { thumb: show(ctx, &format!("thumb-{name}"), &img), name, big }).collect();
+                self.samples = v
+                    .into_iter()
+                    .map(|(name, big, img)| {
+                        let (w, h) = (img.width() as usize, img.height() as usize);
+                        let ci = egui::ColorImage::from_rgb([w, h], img.as_raw());
+                        let tex = ctx.load_texture(format!("thumb-{name}"), ci, egui::TextureOptions::LINEAR);
+                        SampleItem { thumb: Shown { tex, w, h }, name, big }
+                    })
+                    .collect();
                 continue;
             }
             self.busy = self.busy.saturating_sub(1);
@@ -425,24 +434,89 @@ impl App {
         self.open(ctx, path);
     }
 
-    /// Clickable previews of the sample photos.
+    /// Clickable previews of the sample photos ("Fotoğraf deneme alanı"), wrapped into rows that fit.
     fn gallery(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut pick = None;
-        ui.horizontal_wrapped(|ui| {
-            for s in &self.samples {
-                let h = 112.0f32;
-                let w = h * s.thumb.w as f32 / s.thumb.h.max(1) as f32;
-                let img = egui::Image::from_texture(egui::load::SizedTexture::new(s.thumb.tex.id(), egui::vec2(w, h)));
-                ui.vertical(|ui| {
-                    let r = ui.add(egui::Button::image(img).frame(false));
-                    let label = sample_label(&s.name);
-                    ui.label(egui::RichText::new(if s.big { format!("{label} · 4K") } else { label }).size(12.0).color(egui::Color32::from_gray(190)));
-                    if r.on_hover_text("Aç ve karşılaştır").clicked() {
-                        pick = Some(s.name.clone());
+        let avail = ui.available_width().max(240.0);
+        let h = 112.0f32;
+        let pad = 6.0f32;
+        let gap = 12.0f32;
+
+        let groups: [(&str, Vec<usize>); 2] = [
+            ("4K Örnek Fotoğraflar", self.samples.iter().enumerate().filter(|(_, s)| s.big).map(|(i, _)| i).collect()),
+            ("Kodak Klasikleri", self.samples.iter().enumerate().filter(|(_, s)| !s.big).map(|(i, _)| i).collect()),
+        ];
+
+        for (gi, (heading, idxs)) in groups.into_iter().enumerate() {
+            if idxs.is_empty() {
+                continue;
+            }
+            if gi > 0 {
+                ui.add_space(16.0);
+            }
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new(heading).size(13.0).strong().color(egui::Color32::from_gray(165)));
+            });
+            ui.add_space(8.0);
+
+            // Split cards into rows that strictly fit `avail` so nothing clips off the right edge.
+            let mut rows: Vec<(Vec<(usize, f32)>, f32)> = Vec::new();
+            let mut cur: Vec<(usize, f32)> = Vec::new();
+            let mut cur_w = 0.0f32;
+            for i in idxs {
+                let s = &self.samples[i];
+                let iw = (h * s.thumb.w as f32 / s.thumb.h.max(1) as f32).clamp(112.0, 220.0);
+                let cw = iw + pad * 2.0;
+                let add_w = if cur.is_empty() { cw } else { gap + cw };
+                if !cur.is_empty() && cur_w + add_w > avail {
+                    rows.push((std::mem::take(&mut cur), cur_w));
+                    cur_w = cw;
+                    cur.push((i, iw));
+                } else {
+                    cur_w += add_w;
+                    cur.push((i, iw));
+                }
+            }
+            if !cur.is_empty() {
+                rows.push((cur, cur_w));
+            }
+
+            for (row, row_w) in rows {
+                let left = ((avail - row_w) * 0.5).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    if left > 0.0 {
+                        ui.add_space((left - gap).max(0.0));
+                    }
+                    for (i, iw) in row {
+                        let s = &self.samples[i];
+                        let frame = egui::Frame::new()
+                            .fill(egui::Color32::from_gray(34))
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_gray(56)))
+                            .corner_radius(6.0)
+                            .inner_margin(egui::Margin::same(pad as i8));
+                        frame.show(ui, |ui| {
+                            ui.set_width(iw);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 5.0;
+                                let img = egui::Image::from_texture(egui::load::SizedTexture::new(s.thumb.tex.id(), egui::vec2(iw, h)));
+                                let r = ui.add(egui::Button::image(img).frame(false));
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(sample_label(&s.name)).size(12.0).color(egui::Color32::from_gray(215)));
+                                    if s.big {
+                                        ui.label(egui::RichText::new("4K").size(11.0).strong().color(egui::Color32::from_rgb(90, 200, 150)));
+                                    }
+                                });
+                                if r.on_hover_text("Aç ve karşılaştır").clicked() {
+                                    pick = Some(s.name.clone());
+                                }
+                            });
+                        });
                     }
                 });
+                ui.add_space(10.0);
             }
-        });
+        }
         if let Some(n) = pick {
             self.open_sample(ctx, &n);
         }
@@ -559,12 +633,22 @@ impl App {
         }
     }
 
-    /// First rows: open, quality, mode / speed / metric / reference, Create.
+    /// First rows: open, gallery, quality, mode / speed / metric / reference, Create.
     fn controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut compress = false;
+        let in_gallery = matches!(self.doc, Doc::Empty) || self.show_gallery;
         ui.horizontal_wrapped(|ui| {
             if ui.button("🗁  Aç…").on_hover_text("Bir .aiq dosyası ya da fotoğraf (PNG, JPG) aç").clicked() {
                 self.open_dialog(ctx);
+            }
+            if ui
+                .add(egui::Button::new("🖼  Fotoğraf deneme alanı").selected(in_gallery))
+                .on_hover_text("Hazır 4K ve Kodak örnek fotoğraflarla deneme yap")
+                .clicked()
+            {
+                if !matches!(self.doc, Doc::Empty) {
+                    self.show_gallery = !self.show_gallery;
+                }
             }
             if !self.samples.is_empty() {
                 let mut pick = None;
@@ -580,6 +664,9 @@ impl App {
                 if let Some(n) = pick {
                     self.open_sample(ctx, &n);
                 }
+            }
+            if in_gallery {
+                return;
             }
             if let Doc::View(_) = &self.doc {
                 ui.separator();
@@ -600,7 +687,7 @@ impl App {
                 }
             }
         });
-        if !matches!(self.doc, Doc::Photo(_)) {
+        if in_gallery || !matches!(self.doc, Doc::Photo(_)) {
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -876,15 +963,18 @@ impl eframe::App for App {
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let space = ctx.input(|i| i.key_down(egui::Key::Space));
 
+        let in_gallery = matches!(self.doc, Doc::Empty) || self.show_gallery;
         egui::TopBottomPanel::top("controls").show(ctx, |ui| {
             ui.add_space(4.0);
             self.controls(ui, ctx);
-            ui.add_space(2.0);
-            self.cards(ui);
-            ui.add_space(2.0);
-            self.view_bar(ui);
-            if self.viewk == ViewKind::Map && matches!(&self.doc, Doc::Photo(p) if p.result.is_some()) {
-                self.legend(ui);
+            if !in_gallery {
+                ui.add_space(2.0);
+                self.cards(ui);
+                ui.add_space(2.0);
+                self.view_bar(ui);
+                if self.viewk == ViewKind::Map && matches!(&self.doc, Doc::Photo(p) if p.result.is_some()) {
+                    self.legend(ui);
+                }
             }
             ui.add_space(4.0);
         });
@@ -901,50 +991,57 @@ impl eframe::App for App {
             ui.add_space(2.0);
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_gray(24))).show(ctx, |ui| {
-            match &self.doc {
-                Doc::Empty => {
-                    ui.add_space(ui.available_height() * 0.18);
+            if in_gallery {
+                let open_name = self.current_path().map(file_name);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_space(28.0);
                     ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new("Fotoğraf deneme alanı").size(22.0).strong().color(egui::Color32::from_gray(235)));
+                        ui.add_space(6.0);
                         ui.label(
-                            egui::RichText::new("Bir fotoğrafı ya da .aiq dosyasını buraya sürükleyip bırak\nveya üstteki  Aç…  düğmesini kullan")
-                                .size(18.0)
-                                .color(egui::Color32::from_gray(170)),
+                            egui::RichText::new("Bir fotoğrafı ya da .aiq dosyasını buraya sürükleyip bırak, üstteki Aç… düğmesini kullan veya aşağıdan bir örnek seç")
+                                .size(14.0)
+                                .color(egui::Color32::from_gray(165)),
                         );
-                        if !self.samples.is_empty() {
-                            ui.add_space(22.0);
-                            ui.label(egui::RichText::new("Elinde fotoğraf yok mu? Bunlardan birini dene:").size(14.0).color(egui::Color32::from_gray(150)));
-                            ui.add_space(8.0);
+                        if let Some(name) = open_name {
+                            ui.add_space(10.0);
+                            if ui.button(format!("← Mevcut fotoğrafa dön ({name})")).clicked() {
+                                self.show_gallery = false;
+                            }
                         }
                     });
                     if !self.samples.is_empty() {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add_space(24.0);
-                                ui.vertical(|ui| self.gallery(ui, ctx));
-                            });
+                        ui.add_space(18.0);
+                        egui::Frame::NONE.inner_margin(egui::Margin::symmetric(24, 4)).show(ui, |ui| {
+                            self.gallery(ui, ctx);
                         });
                     }
+                    ui.add_space(20.0);
+                });
+            } else {
+                match &self.doc {
+                    Doc::Empty => {}
+                    Doc::View(v) => image_view(ui, &v.shown, None, &mut self.view),
+                    Doc::Photo(p) => match &p.result {
+                        None => image_view(ui, &p.shown, None, &mut self.view),
+                        Some(r) => {
+                            // hold Space: the AI side shows the original
+                            let (a, b, ta, tb) = match self.viewk {
+                                ViewKind::RefAi => (&r.refv, &r.ai, format!("{} %{} · {}", r.c.codec.1, r.c.jq, size_text(r.c.ref_file.len() as u64)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
+                                ViewKind::OrigAi => (&p.shown, &r.ai, format!("Orijinal · {}", size_text(p.file_bytes)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
+                                ViewKind::Map => (&r.ai, &r.map, "AI".to_string(), "AI'nın seçtiği güç".to_string()),
+                            };
+                            let (b, tb) = if space && self.viewk != ViewKind::Map { (&p.shown, format!("Orijinal · {}", size_text(p.file_bytes))) } else { (b, tb) };
+                            image_view(ui, a, Some((b, &ta, &tb)), &mut self.view);
+                        }
+                    },
                 }
-                Doc::View(v) => image_view(ui, &v.shown, None, &mut self.view),
-                Doc::Photo(p) => match &p.result {
-                    None => image_view(ui, &p.shown, None, &mut self.view),
-                    Some(r) => {
-                        // hold Space: the AI side shows the original
-                        let (a, b, ta, tb) = match self.viewk {
-                            ViewKind::RefAi => (&r.refv, &r.ai, format!("{} %{} · {}", r.c.codec.1, r.c.jq, size_text(r.c.ref_file.len() as u64)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
-                            ViewKind::OrigAi => (&p.shown, &r.ai, format!("Orijinal · {}", size_text(p.file_bytes)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
-                            ViewKind::Map => (&r.ai, &r.map, "AI".to_string(), "AI'nın seçtiği güç".to_string()),
-                        };
-                        let (b, tb) = if space && self.viewk != ViewKind::Map { (&p.shown, format!("Orijinal · {}", size_text(p.file_bytes))) } else { (b, tb) };
-                        image_view(ui, a, Some((b, &ta, &tb)), &mut self.view);
+                // label while the photo is being compressed the first time
+                if let Doc::Photo(p) = &self.doc {
+                    if p.result.is_none() && self.busy > 0 {
+                        let r = ui.max_rect();
+                        ui.painter().text(r.center_top() + egui::vec2(0.0, 24.0), egui::Align2::CENTER_TOP, "Oluşturuluyor…", egui::FontId::proportional(18.0), egui::Color32::WHITE);
                     }
-                },
-            }
-            // label while the photo is being compressed the first time
-            if let Doc::Photo(p) = &self.doc {
-                if p.result.is_none() && self.busy > 0 {
-                    let r = ui.max_rect();
-                    ui.painter().text(r.center_top() + egui::vec2(0.0, 24.0), egui::Align2::CENTER_TOP, "Oluşturuluyor…", egui::FontId::proportional(18.0), egui::Color32::WHITE);
                 }
             }
             if hovering {

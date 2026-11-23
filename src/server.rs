@@ -106,6 +106,12 @@ pub fn all_samples() -> Vec<Sample> {
     big
 }
 
+/// A small RGB preview (112 px high) of a sample photo (EXIF-upright).
+pub fn sample_thumb_rgb(s: &Sample) -> Result<RgbImage, String> {
+    let img = crate::decode_upright(&s.bytes()?)?;
+    Ok(image::DynamicImage::ImageRgb8(img).thumbnail(10_000, 112).to_rgb8())
+}
+
 /// A small JPEG preview (112 px high) of a sample, made once and kept.
 pub fn sample_thumb(s: &Sample) -> Result<Vec<u8>, String> {
     use std::sync::{Mutex, OnceLock};
@@ -114,8 +120,7 @@ pub fn sample_thumb(s: &Sample) -> Result<Vec<u8>, String> {
     if let Some(t) = cache.lock().unwrap().get(&s.name) {
         return Ok(t.clone());
     }
-    let img = image::load_from_memory(&s.bytes()?).map_err(|e| e.to_string())?;
-    let th = img.thumbnail(10_000, 112).to_rgb8();
+    let th = sample_thumb_rgb(s)?;
     let t = crate::jpeg_encode(&th, 85)?;
     cache.lock().unwrap().insert(s.name.clone(), t.clone());
     Ok(t)
