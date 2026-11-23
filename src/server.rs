@@ -1042,7 +1042,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
     if jdec.dimensions() != img.dimensions() {
         return Err("reference codec returned a different image size".into());
     }
-    let jssim = sref.ssim_rgb(&jdec);
+    let (jssim, jcssim) = sref.ssim_rgb_pair(&jdec);
     let jpsnr = color::psnr(color::rgb_mse(&img, &jdec));
     let t_ref = t_all.elapsed().as_secs_f64() * 1000.0;
 
@@ -1070,7 +1070,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
             let (q, e, n) = one_shot_size(&img, jb.len(), qp, cfg, strat);
             (q, e, None, n)
         } else {
-            let (q, e, s, n) = one_shot(&img, &sref, jssim, qp, cfg, strat);
+            let (q, e, s, n) = one_shot(&img, &sref, (jssim, jcssim), qp, cfg, strat);
             (q, e, Some(s), n)
         };
         full_encodes = n;
@@ -1095,14 +1095,17 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
         // cut from the full photo for quality, encoded on the mosaic itself for size).
         let to_q = |s: u8| if same_size { 101 - s } else { s };
         let msref = (!same_size && !by_psnr).then(|| color::ColorSsimRef::new(&mo, cfg.full_chroma));
-        let mtarget = if same_size {
+        let (mtarget, mc_ref) = if same_size {
             // only the reference's size is needed: no decoding
-            -(reference_file(codec.0, &mo, jq)?.len() as f64).ln()
+            (-(reference_file(codec.0, &mo, jq)?.len() as f64).ln(), 0.0)
         } else {
             let mr = mosaic(&jdec, tl, *cols, *tile);
             match &msref {
-                Some(r) => color::ssim_db(r.ssim_rgb(&mr)),
-                None => color::psnr(color::rgb_mse(&mo, &mr)),
+                Some(r) => {
+                    let (my, mc) = r.ssim_rgb_pair(&mr);
+                    (color::ssim_db(my), mc)
+                }
+                None => (color::psnr(color::rgb_mse(&mo, &mr)), 0.0),
             }
         };
         let enc_m = |s: u8| encode_app(&mo, to_q(s), cfg, strat);
@@ -1110,7 +1113,8 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
             if same_size {
                 -(e.bytes.len() as f64).ln()
             } else if let Some(r) = &msref {
-                color::ssim_db(r.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]))
+                let (sy, sc) = r.ssim_planes_pair(&e.planes[0], &e.planes[1], &e.planes[2]);
+                color::ColorSsimRef::match_db(sy, sc, mc_ref)
             } else {
                 color::psnr(color::rgb_mse(&mo, &e.to_rgb()))
             }
@@ -1128,7 +1132,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
         probes = m.tries;
         let (s1, slope) = (if fast { m.estimate } else { m.q }, m.slope);
         drop(m);
-        // the full photo: the measure in the same terms (and the plain SSIM for the result)
+        // the full photo: the measure in the same terms (and the plain luma SSIM for the result)
         let full_target = if same_size { -(jb.len() as f64).ln() } else { target };
         let full = |e: &Encoded| -> (f64, Option<f64>) {
             if same_size {
@@ -1136,8 +1140,8 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
             } else if by_psnr {
                 (color::psnr(color::rgb_mse(&img, &e.to_rgb())), None)
             } else {
-                let s = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]);
-                (color::ssim_db(s), Some(s))
+                let (sy, sc) = sref.ssim_planes_pair(&e.planes[0], &e.planes[1], &e.planes[2]);
+                (color::ColorSsimRef::match_db(sy, sc, jcssim), Some(sy))
             }
         };
         let timed = |s: u8| {
@@ -1193,7 +1197,8 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
             if by_psnr {
                 color::psnr(color::rgb_mse(&img, &e.to_rgb()))
             } else {
-                color::ssim_db(sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]))
+                let (sy, sc) = sref.ssim_planes_pair(&e.planes[0], &e.planes[1], &e.planes[2]);
+                color::ColorSsimRef::match_db(sy, sc, jcssim)
             }
         }, target, rounds, false);
         (Some((m.q, Some((m.enc, None, m.ms)))), m.tries)
@@ -1207,8 +1212,8 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
         } else if by_psnr {
             (color::psnr(color::rgb_mse(&img, &e.to_rgb())) >= jpsnr, None)
         } else {
-            let s = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]);
-            (s >= jssim, Some(s))
+            let (sy, sc) = sref.ssim_planes_pair(&e.planes[0], &e.planes[1], &e.planes[2]);
+            (sy >= jssim && sc >= jcssim, Some(sy))
         };
         // failing tries are dropped right away (a 12 MP encode holds ~75 MB)
         (ok, ok.then_some((e, s, ms)))
@@ -1216,7 +1221,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
     };
     let (aq, ai, assim, ai_ms) = match found {
         Some((q, Some((e, s, ms)))) => {
-            let s = s.unwrap_or_else(|| sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]));
+            let s = s.unwrap_or_else(|| sref.ssim_planes_pair(&e.planes[0], &e.planes[1], &e.planes[2]).0);
             (q, e, s, ms)
         }
         _ => {
@@ -1224,7 +1229,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
             let t = Instant::now();
             let e = enc(q);
             let ms = t.elapsed().as_secs_f64() * 1000.0;
-            let s = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]);
+            let s = sref.ssim_planes_pair(&e.planes[0], &e.planes[1], &e.planes[2]).0;
             (q, e, s, ms)
         }
     };
@@ -1416,7 +1421,7 @@ pub fn match_jpeg(img: &RgbImage, jq: u8, cfg: &Config, strat: &Strategy, guess:
         || if fast { probe_q(img, "jpeg", jq, cfg, strat) } else { Ok(None) },
     );
     let (refo, q_probe) = (refo?, q_probe?);
-    let jssim = sref.ssim_rgb(&refo.decoded);
+    let jssim = sref.ssim_rgb_pair(&refo.decoded);
     let jpeg_psnr = color::psnr(color::rgb_mse(img, &refo.decoded));
     let (q, e, full_encodes) = match q_probe {
         Some(qp) => {
@@ -1441,12 +1446,13 @@ fn encode_app(img: &RgbImage, q: u8, cfg: &Config, strat: &Strategy) -> Encoded 
     )
 }
 
-/// Exact search: the smallest q whose SSIM reaches `jssim` (100 if none does); also
-/// returns the number of encodes.
-fn search_ssim(img: &RgbImage, sref: &color::ColorSsimRef, jssim: f64, guess: Option<u8>, cfg: &Config, strat: &Strategy) -> (u8, Encoded, usize) {
+/// Exact search: the smallest q whose luma AND chroma SSIM both reach `target` (100 if none does);
+/// also returns the number of encodes.
+fn search_ssim(img: &RgbImage, sref: &color::ColorSsimRef, target: (f64, f64), guess: Option<u8>, cfg: &Config, strat: &Strategy) -> (u8, Encoded, usize) {
     let (found, tries) = search_q(false, guess, |q| {
         let e = encode_app(img, q, cfg, strat);
-        let ok = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]) >= jssim;
+        let (sy, sc) = sref.ssim_planes_pair(&e.planes[0], &e.planes[1], &e.planes[2]);
+        let ok = sy >= target.0 && sc >= target.1;
         (ok, ok.then_some(e))
     });
     match found {
@@ -1456,20 +1462,20 @@ fn search_ssim(img: &RgbImage, sref: &color::ColorSsimRef, jssim: f64, guess: Op
 }
 
 /// One-shot "same quality": the whole photo encoded once at `q0` (from [`probe_q`]), then
-/// one step higher at a time only while it falls short of `target` SSIM. Returns quality,
-/// file, its SSIM and the number of full encodes.
-fn one_shot(img: &RgbImage, sref: &color::ColorSsimRef, target: f64, q0: u8, cfg: &Config, strat: &Strategy) -> (u8, Encoded, f64, usize) {
+/// one step higher at a time only while luma OR chroma SSIM falls short of `target`. Returns
+/// quality, file, its luma SSIM and the number of full encodes.
+fn one_shot(img: &RgbImage, sref: &color::ColorSsimRef, target: (f64, f64), q0: u8, cfg: &Config, strat: &Strategy) -> (u8, Encoded, f64, usize) {
     let mut q = q0;
     let mut e = encode_app(img, q, cfg, strat);
-    let mut s = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]);
+    let (mut sy, mut sc) = sref.ssim_planes_pair(&e.planes[0], &e.planes[1], &e.planes[2]);
     let mut n = 1;
-    while q < 100 && s < target {
+    while q < 100 && (sy < target.0 || sc < target.1) {
         q += 1;
         e = encode_app(img, q, cfg, strat);
-        s = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]);
+        (sy, sc) = sref.ssim_planes_pair(&e.planes[0], &e.planes[1], &e.planes[2]);
         n += 1;
     }
-    (q, e, s, n)
+    (q, e, sy, n)
 }
 
 /// "Same size" in one go: the whole photo encoded at `q0` (from [`probe_q_size`]), one step
@@ -1517,7 +1523,7 @@ fn typical_q(jq: u8) -> u8 {
 pub fn probe_q(img: &RgbImage, refc: &str, jq: u8, cfg: &Config, strat: &Strategy) -> Result<Option<u8>, String> {
     let Some(m) = sample_mosaic(img) else { return Ok(None) };
     let (r, mref) = rayon::join(|| encode_reference(refc, &m, jq), || color::ColorSsimRef::new(&m, cfg.full_chroma));
-    let js = mref.ssim_rgb(&r?.decoded);
+    let js = mref.ssim_rgb_pair(&r?.decoded);
     Ok(Some(search_ssim(&m, &mref, js, Some(typical_q(jq)), cfg, strat).0))
 }
 

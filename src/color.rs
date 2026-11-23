@@ -323,8 +323,9 @@ impl SsimRef {
     }
 }
 
-/// Colour-aware SSIM reference: 0.8 * SSIM(Y) + 0.1 * SSIM(Cb) + 0.1 * SSIM(Cr),
-/// computed at 4:2:0 or 4:4:4 chroma resolution so "same quality" never sacrifices colour.
+/// Colour-aware SSIM reference: tracks luma `Y` and chroma `(Cb + Cr) / 2` separately so
+/// "same quality" must reach BOTH luma sharpness AND colour fidelity (high chroma quality
+/// is never allowed to trade away luma sharpness).
 pub struct ColorSsimRef {
     full_chroma: bool,
     y: SsimRef,
@@ -339,14 +340,22 @@ impl ColorSsimRef {
         ColorSsimRef { full_chroma, y, cb, cr }
     }
 
-    pub fn ssim_rgb(&self, rec: &RgbImage) -> f64 {
+    /// Returns `(luma_ssim, chroma_ssim)` for any decoded RGB image.
+    pub fn ssim_rgb_pair(&self, rec: &RgbImage) -> (f64, f64) {
         let ycc = if self.full_chroma { rgb_to_ycc_444(rec) } else { rgb_to_ycc(rec) };
-        self.ssim_planes(&ycc.y, &ycc.cb, &ycc.cr)
+        self.ssim_planes_pair(&ycc.y, &ycc.cb, &ycc.cr)
     }
 
-    pub fn ssim_planes(&self, y: &Plane, cb: &Plane, cr: &Plane) -> f64 {
+    /// Returns `(luma_ssim, chroma_ssim)` directly from reconstructed YCbCr planes.
+    pub fn ssim_planes_pair(&self, y: &Plane, cb: &Plane, cr: &Plane) -> (f64, f64) {
         let (sy, (scb, scr)) = rayon::join(|| self.y.ssim(y), || rayon::join(|| self.cb.ssim(cb), || self.cr.ssim(cr)));
-        0.8 * sy + 0.1 * scb + 0.1 * scr
+        (sy, 0.5 * (scb + scr))
+    }
+
+    /// Monotone score in dB for matching `(ref_y, ref_c)`: reaches `ssim_db(ref_y)` only when
+    /// BOTH `sy >= ref_y` (never blurrier luma) AND `sc >= ref_c` (never worse chroma).
+    pub fn match_db(sy: f64, sc: f64, ref_c: f64) -> f64 {
+        ssim_db(sy) - (ssim_db(ref_c) - ssim_db(sc)).max(0.0)
     }
 }
 
