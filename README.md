@@ -68,8 +68,18 @@ gradient restoration, fine DC) were developed side by side; v0.8 joins them:
     (only within what the file allows), and big blocks get a finer DC step so a large sky does
     not get a flat colour cast.
   AIQ2, AIQ3 and AIQ4 files still open.
-* **Model:** `aiq_v4` is built in; the earlier `aiq_v3` stays built in too
-  (`aiq serve --model v3`, with its flat tables).
+* **Model:** `aiq_v5` is built in (MS-SSIM-shaped tables `msssim:0.5..3.7`, teacher
+  `AIQ_MIX=0.45` + `AIQ_LAM_POW=0.75`, now the encoder defaults; 86→128→64→8, trained on
+  ~9 M blocks of 3,000 photos with AIQ6 strips + CfL). Kodak 24, 22 qualities, BD-rate vs
+  JPEG XL (PSNR-YUV / PSNR-RGB / SSIM / SSIMULACRA2): `aiq_v4` +18.0 / +6.9 / +3.2 / −13.7 %,
+  `aiq_v5` −1.8 / −8.5 / −5.6 / −15.6 % (teacher oracle −4.4 / −8.9 / −9.2 / −15.0 %). The old
+  chroma cap (model picks ≤ table 4 for chroma) is gone below q90 and 5 from q90 on
+  (`AIQ_CHROMA_HQ`; no cap at all: −3.9 / −8.7 / −8.3 / −15.6 %, but the app's chroma-SSIM
+  floor then grows files at high quality). In the app ("same quality as JPEG", 8 Kodak photos)
+  files are 8 % smaller than with `aiq_v4`. `AIQ_CHROMA_CAP=4` restores the old cap
+  (+2.5 / −6.2 / −1.4 / −12.5 %). `aiq_v4.txt` stays in `models/` and
+  works with `--model models/aiq_v4.txt --tables psnrhvs:…`; the earlier `aiq_v3` stays built
+  in (`aiq serve --model v3`, with its flat tables).
 * **Three search speeds** in the app for "same quality" and "same size": *Very fast* (the
   one-shot sample search below, default), *Fast* (rounds on larger sample tiles until the
   target is bracketed, no second encode) and *Exact* (until exact, then checked and corrected

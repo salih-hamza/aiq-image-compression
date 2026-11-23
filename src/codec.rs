@@ -876,11 +876,24 @@ fn write_block(recon: &mut Plane, bx: usize, by: usize, px: &[f32; 64]) {
 }
 
 // ---------------------------------------------------------------- distortion metrics
-/// AIQ_MIX = w (encoder / teacher test switch, default 0): the SSIM metric's distortion becomes
-/// (1 - w) * SSIM loss + w * SSE (both in SSE units), so the choices keep flat areas' accuracy.
+/// AIQ_MIX = w (encoder / teacher switch, default 0.45 since aiq_v5): the SSIM metric's distortion
+/// becomes (1 - w) * SSIM loss + w * SSE (both in SSE units), so the choices keep flat areas' accuracy.
+pub(crate) const DEFAULT_MIX: f32 = 0.45;
 fn mix_w() -> f32 {
     static T: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *T.get_or_init(|| std::env::var("AIQ_MIX").ok().and_then(|v| v.parse().ok()).filter(|w: &f32| (0.0..=1.0).contains(w)).unwrap_or(0.0))
+    *T.get_or_init(|| std::env::var("AIQ_MIX").ok().and_then(|v| v.parse().ok()).filter(|w: &f32| (0.0..=1.0).contains(w)).unwrap_or(DEFAULT_MIX))
+}
+
+/// AIQ_CHROMA_CAP = i (encoder test switch): cap on the model's chroma table index (default none).
+fn chroma_cap() -> Option<usize> {
+    static C: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *C.get_or_init(|| std::env::var("AIQ_CHROMA_CAP").ok().and_then(|v| v.parse().ok()))
+}
+
+/// AIQ_CHROMA_HQ = q (encoder test switch): from this quality on, the model's chroma cap is 5.
+fn chroma_hq() -> u8 {
+    static C: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *C.get_or_init(|| std::env::var("AIQ_CHROMA_HQ").ok().and_then(|v| v.parse().ok()).unwrap_or(90))
 }
 
 #[inline]
@@ -1373,8 +1386,15 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
     let t: Tables = tables(prm.set, kind, prm.q, prm.k_lambda);
     let n = prm.set.n();
     let nb = mode_bits(n);
-    // Keep chroma from collapsing into the coarsest strength tables (3.7x washes out subtle colours).
-    let model_cap = if kind == PlaneKind::Chroma { (n / 2).min(n - 1) } else { n - 1 };
+    // AIQ_CHROMA_CAP = i (test switch): highest table index the model may pick for chroma.
+    // aiq_v4 needed a cap of n/2 (3.7x washed out subtle colours); aiq_v5 does not: on Kodak 24
+    // vs JPEG XL, cap 4 -> none = +2.5/-6.2/-1.4/-12.5 % -> -3.9/-8.7/-8.3/-15.6 % (PSNR-YUV/RGB/SSIM/SSIM2).
+    // At high q the app's chroma-SSIM floor prefers cap 5 (AIQ_CHROMA_HQ = q from which it applies).
+    let model_cap = if kind == PlaneKind::Chroma {
+        chroma_cap().unwrap_or(if prm.q >= chroma_hq() { 5 } else { n - 1 }).min(n - 1)
+    } else {
+        n - 1
+    };
     let (bw, bh) = ((p.w + 7) / 8, (p.h + 7) / 8);
     let v4 = prm.strip > 0;
     let mut enc = Encoder::with_fast(v4);

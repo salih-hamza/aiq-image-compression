@@ -339,7 +339,7 @@ pub fn run(cfg: Config) -> Result<(), String> {
     let (server, port) = bound.ok_or("no free port found")?;
     let url = format!("http://127.0.0.1:{port}/");
     println!("AIQ is running at {url}");
-    println!("  model: {}", cfg.model.as_deref().unwrap_or("built-in (aiq_v4)"));
+    println!("  model: {}", cfg.model.as_deref().unwrap_or("built-in (aiq_v5)"));
     println!("  results and tables: {url}results/");
     println!("Keep this window open while you use the app; close it (or press Ctrl+C) to stop.");
     if cfg.open_browser {

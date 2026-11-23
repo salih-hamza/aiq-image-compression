@@ -201,8 +201,9 @@ pub fn tables(set: &TableSet, kind: PlaneKind, q: u8, k_lambda: f32) -> Tables {
     Tables { step, ref_step, lambda }
 }
 
-/// AIQ_LAM_POW (encoder-only test switch, default 1): exponent of the step in lambda.
+/// AIQ_LAM_POW (encoder-only switch, default 0.75 since aiq_v5): exponent of the step in lambda.
+pub(crate) const DEFAULT_LAM_POW: f32 = 0.75;
 fn lam_pow() -> f32 {
     static P: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *P.get_or_init(|| std::env::var("AIQ_LAM_POW").ok().and_then(|v| v.parse().ok()).filter(|p: &f32| p.is_finite()).unwrap_or(1.0))
+    *P.get_or_init(|| std::env::var("AIQ_LAM_POW").ok().and_then(|v| v.parse().ok()).filter(|p: &f32| p.is_finite()).unwrap_or(DEFAULT_LAM_POW))
 }

@@ -323,7 +323,7 @@ impl Mlp {
 
     /// The released model, compiled into the binary (so `aiq` works with no extra files).
     pub fn builtin() -> Mlp {
-        Mlp::parse(include_str!("../models/aiq_v4.txt")).expect("built-in model is valid")
+        Mlp::parse(include_str!("../models/aiq_v5.txt")).expect("built-in model is valid")
     }
 
     /// The earlier model (v0.3-v0.7 local line, flat tables), kept as a fallback (`--model v3`).

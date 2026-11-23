@@ -937,16 +937,16 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
-/// Table set of the released model (v0.5, aiq_v4: PSNR-HVS-shaped tables; the earlier
-/// aiq_v3 model was trained for the same eight scales of the flat table).
+/// Table set of the released model (aiq_v5: MS-SSIM-shaped tables, teacher AIQ_MIX 0.45 +
+/// AIQ_LAM_POW 0.75; aiq_v4 used psnrhvs, the earlier aiq_v3 the same eight scales of flat).
 const RELEASE_SET: &str =
-    "psnrhvs:0.5,psnrhvs:0.7,psnrhvs:0.9,psnrhvs:1.2,psnrhvs:1.6,psnrhvs:2.1,psnrhvs:2.8,psnrhvs:3.7";
+    "msssim:0.5,msssim:0.7,msssim:0.9,msssim:1.2,msssim:1.6,msssim:2.1,msssim:2.8,msssim:3.7";
 /// Table set of the earlier aiq_v3 model (kept as a fallback: `--model v3`).
 const V3_SET: &str = "flat:0.5,flat:0.7,flat:0.9,flat:1.2,flat:1.6,flat:2.1,flat:2.8,flat:3.7";
 /// Strip height of the app's AIQ4/AIQ6 files (luma pixel rows; see EncodeParams::strip).
 const RELEASE_STRIP: usize = 256;
 
-/// Local web app (see server.rs). Without --model it uses the built-in model (aiq_v4);
+/// Local web app (see server.rs). Without --model it uses the built-in model (aiq_v5);
 /// `--model v3` uses the earlier built-in aiq_v3 with its flat tables.
 fn cmd_serve(o: &Opts) -> Result<(), String> {
     let model = o.get("model").cloned();
@@ -1366,8 +1366,8 @@ fn cmd_gen_data(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
         return Err("--teacher must be an oracle variant".into());
     }
     let files = list_images(dir, limit)?;
-    let mix = std::env::var("AIQ_MIX").unwrap_or_else(|_| "0".into());
-    let lpow = std::env::var("AIQ_LAM_POW").unwrap_or_else(|_| "1".into());
+    let mix = std::env::var("AIQ_MIX").unwrap_or_else(|_| codec::DEFAULT_MIX.to_string());
+    let lpow = std::env::var("AIQ_LAM_POW").unwrap_or_else(|_| quant::DEFAULT_LAM_POW.to_string());
     println!(
         "gen-data: {} images, q = {:?}, sample rate {rate}, k = {k}, metric = {met:?}, strip = {strip}, cfl = {cfl}, mix = {mix}, lam_pow = {lpow}, tables = {}, teacher = {}",
         files.len(),
