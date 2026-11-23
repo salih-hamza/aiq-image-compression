@@ -153,7 +153,7 @@ fn view_aiq(path: &str) -> Result<(), String> {
     img.save(&png).map_err(|e| e.to_string())?;
     let p = png.to_string_lossy().to_string();
     #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("cmd").args(["/C", "start", "", &p]).status();
+    let r = server::quiet("cmd").args(["/C", "start", "", &p]).status();
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(&p).status();
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -333,21 +333,21 @@ fn list_images(dir: &str, limit: usize) -> Result<Vec<std::path::PathBuf>, Strin
 /// Tools folder from AIQ_JXL_BIN. Returns (file bytes, decoded image, encode seconds).
 fn jxl_roundtrip(src: &std::path::Path, q: u8) -> Result<(usize, image::RgbImage, f64), String> {
     use std::hash::{Hash, Hasher};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let bin = std::env::var("AIQ_JXL_BIN").map_err(|_| "set AIQ_JXL_BIN to the folder with cjxl/djxl")?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     src.hash(&mut h);
     let stem = std::env::temp_dir().join(format!("aiqjxl_{}_{:x}_{q}", std::process::id(), h.finish()));
     let (jxl, png) = (stem.with_extension("jxl"), stem.with_extension("png"));
     let t = Instant::now();
-    let st = Command::new(format!("{bin}/cjxl"))
+    let st = server::quiet(format!("{bin}/cjxl"))
         .arg(src).arg(&jxl).args(["-q", &q.to_string(), "-e", "7", "--num_threads", "1"])
         .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("cjxl: {e}"))?;
     let secs = t.elapsed().as_secs_f64();
     if !st.success() {
         return Err(format!("cjxl failed on {}", src.display()));
     }
-    let st = Command::new(format!("{bin}/djxl"))
+    let st = server::quiet(format!("{bin}/djxl"))
         .arg(&jxl).arg(&png).args(["--num_threads", "1"])
         .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("djxl: {e}"))?;
     if !st.success() {

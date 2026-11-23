@@ -76,9 +76,23 @@ pub struct Config {
     pub open_browser: bool,
 }
 
+/// A command for a helper program that opens no console window of its own (on Windows a
+/// console program started from the windowed desktop app would flash a black window).
+pub fn quiet(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut c = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
 fn open_in_browser(url: &str) {
     #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    let r = quiet("cmd").args(["/C", "start", "", url]).spawn();
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -401,7 +415,7 @@ fn jxl_bin() -> Option<std::path::PathBuf> {
 /// LOCAL ONLY: JPEG XL at cjxl quality q (effort 7); with `decode` also decoded with djxl.
 /// Returns (file, encode ms, decoded image).
 fn jxl_encode(img: &RgbImage, q: u8, decode: bool) -> Result<(Vec<u8>, f64, Option<RgbImage>), String> {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::sync::atomic::{AtomicU64, Ordering};
     // a fresh name per call: one request may run the tool twice (full photo, probe mosaic)
     static CALL: AtomicU64 = AtomicU64::new(0);
@@ -415,7 +429,7 @@ fn jxl_encode(img: &RgbImage, q: u8, decode: bool) -> Result<(Vec<u8>, f64, Opti
     };
     img.save(&src).map_err(|e| e.to_string())?;
     let t = Instant::now();
-    let ok = Command::new(bin.join("cjxl")).arg(&src).arg(&jxl).args(["-q", &q.to_string(), "-e", "7"])
+    let ok = quiet(bin.join("cjxl")).arg(&src).arg(&jxl).args(["-q", &q.to_string(), "-e", "7"])
         .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("cjxl: {e}"))?.success();
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     if !ok {
@@ -423,7 +437,7 @@ fn jxl_encode(img: &RgbImage, q: u8, decode: bool) -> Result<(Vec<u8>, f64, Opti
         return Err("cjxl failed".into());
     }
     let decoded = if decode {
-        let ok = Command::new(bin.join("djxl")).arg(&jxl).arg(&dec)
+        let ok = quiet(bin.join("djxl")).arg(&jxl).arg(&dec)
             .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("djxl: {e}"))?.success();
         if !ok {
             cleanup();
