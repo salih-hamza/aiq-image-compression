@@ -57,7 +57,8 @@ dosya**). 22 kalite noktası; karşılaştırma `libjxl 0.13.0` (`cjxl -e 7`) ve
 
 Bir önceki modelle (`aiq_v4`) Kodak'ta JPEG XL'a göre `+18,0 / +6,9 / +3,2 / −13,7 %` idi:
 asıl iyileşme algısal öğretmenden ve renk düzlemine konmuş bir seçim sınırının
-kaldırılmasından geldi (model, öğretmeninin 1–3 puan yakınına geldi).
+kaldırılmasından geldi (model, öğretmeninin 1–3 puan yakınına geldi). Tecnick'te eski model
+zaten JPEG XL'dan iyiydi (`−7,4 / −21,9 / −8,4 / −4,2 %`); orada iyileşme daha küçük.
 
 ## 4. Klasörler
 
