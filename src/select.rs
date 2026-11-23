@@ -326,6 +326,11 @@ impl Mlp {
         Mlp::parse(include_str!("../models/aiq_v4.txt")).expect("built-in model is valid")
     }
 
+    /// The earlier model (v0.3-v0.7 local line, flat tables), kept as a fallback (`--model v3`).
+    pub fn builtin_v3() -> Mlp {
+        Mlp::parse(include_str!("../models/aiq_v3.txt")).expect("built-in model is valid")
+    }
+
     pub fn parse(txt: &str) -> Result<Mlp, String> {
         let mut it = txt.split_whitespace();
         if it.next() != Some("aiq-mlp") {

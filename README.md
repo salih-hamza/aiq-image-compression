@@ -45,12 +45,44 @@ double-click to zoom, drag to move, hold Space for the original.
 ![Results website](docs/screenshot_site.png)
 
 * **Results website** (charts, per-band savings, final test, model card, JPEG ↔ AIQ slider):
-  **<https://salih-hamza.github.io/aiq-image-compression/site/>**, also built into the app at
-  `/results/` and in [`docs/site/`](docs/site/index.html). The site and the app are in English
+  **<https://salih-hamza.github.io/aiq-image-compression/archive/site/>** (archived, earlier versions), also built into the app at
+  `/results/` and in [`docs/archive/site/`](docs/archive/site/index.html). The site and the app are in English
   with a one-click Turkish switch (EN / TR, remembered).
 * **All result data** (JSON + CSV): [`docs/data/`](docs/data/)
 
 ---
+
+## New in v0.8: both lines in one codec (AIQ6)
+
+v0.5 (below) and a separate line of decoder tools (32×32 blocks, an edge-preserving filter,
+gradient restoration, fine DC) were developed side by side; v0.8 joins them:
+
+* **AIQ6 files** = the AIQ4 coding (parallel strips, neighbour contexts, sign prediction,
+  fast-start contexts) **plus** those tools:
+  * **32×32 blocks.** 16 neighbouring 8×8 blocks can be coded as one 32×32 block when that is
+    cheaper (distortion + λ·bits); this helps most on large phone photos with big smooth areas.
+  * **Edge-preserving filter.** At low quality a second decoder filter smooths faint wave
+    patterns and soft tile borders left by big blocks, only where neighbouring pixels look
+    alike, so real edges stay sharp; deblocking then uses long ramps between big blocks.
+  * **Gradient restoration and fine DC.** Smooth gradients across big blocks are restored
+    (only within what the file allows), and big blocks get a finer DC step so a large sky does
+    not get a flat colour cast.
+  AIQ2, AIQ3 and AIQ4 files still open.
+* **Model:** `aiq_v4` is built in; the earlier `aiq_v3` stays built in too
+  (`aiq serve --model v3`, with its flat tables).
+* **Three search speeds** in the app for "same quality" and "same size": *Very fast* (the
+  one-shot sample search below, default), *Fast* (rounds on larger sample tiles until the
+  target is bracketed, no second encode) and *Exact* (until exact, then checked and corrected
+  on the whole photo).
+* **App:** "same quality" by **SSIM or PSNR**, compression time next to each file size,
+  zoom buttons (1×–16×) besides wheel / pinch / double-click, hold Space for the original.
+* **JPEG XL comparison** in the app: set `AIQ_JXL_BIN` to a folder with the official
+  `cjxl`/`djxl` tools and a "Compare with" selector appears. Without it the app compares with
+  JPEG only.
+* The results website of earlier versions is kept in [`docs/archive/`](docs/archive/) and is
+  no longer updated.
+
+v0.8 has not been re-measured as a whole yet; the numbers below are those of v0.5 and v0.4.
 
 ## New in v0.5: a perceptual teacher, a bigger model, parallel AIQ4 files
 
@@ -348,7 +380,7 @@ src/
 app/index.html web app UI (embedded into the binary)
 models/        aiq_v4.txt, the released model (v0.5, 252 KB); aiq_v3.txt (v0.4, 91 KB)
 examples/      4 Kodak images: original, JPEG q85, .aiq, decoded, block map
-docs/          results website (docs/site/index.html), raw results (JSON), screenshots
+docs/          archived results website (docs/archive/site/index.html), raw results (JSON), screenshots
 scripts/       run-app.bat / run-app.sh, reproduce.ps1 (full training pipeline)
 .github/       release workflow: builds Windows / Linux / macOS binaries for every v* tag
 ```

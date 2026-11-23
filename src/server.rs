@@ -15,20 +15,28 @@ use tiny_http::{Header, Method, Response, Server};
 
 const PAGE: &str = include_str!("../app/index.html");
 
-/// The results website (docs/site), compiled in and served under /results/.
+/// The archived results website (docs/archive/site), compiled in and served under /results/.
 const SITE: &[(&str, &[u8], &str)] = &[
-    ("index.html", include_bytes!("../docs/site/index.html"), "text/html; charset=utf-8"),
-    ("results.js", include_bytes!("../docs/site/results.js"), "application/javascript; charset=utf-8"),
-    ("final.js", include_bytes!("../docs/site/final.js"), "application/javascript; charset=utf-8"),
-    ("pics/pics.js", include_bytes!("../docs/site/pics/pics.js"), "application/javascript; charset=utf-8"),
-    ("pics/kodim03_orig.png", include_bytes!("../docs/site/pics/kodim03_orig.png"), "image/png"),
-    ("pics/kodim03_jpeg.png", include_bytes!("../docs/site/pics/kodim03_jpeg.png"), "image/png"),
-    ("pics/kodim03_ai_same_quality.png", include_bytes!("../docs/site/pics/kodim03_ai_same_quality.png"), "image/png"),
-    ("pics/kodim03_ai_same_size.png", include_bytes!("../docs/site/pics/kodim03_ai_same_size.png"), "image/png"),
-    ("pics/kodim23_orig.png", include_bytes!("../docs/site/pics/kodim23_orig.png"), "image/png"),
-    ("pics/kodim23_jpeg.png", include_bytes!("../docs/site/pics/kodim23_jpeg.png"), "image/png"),
-    ("pics/kodim23_ai_same_quality.png", include_bytes!("../docs/site/pics/kodim23_ai_same_quality.png"), "image/png"),
-    ("pics/kodim23_ai_same_size.png", include_bytes!("../docs/site/pics/kodim23_ai_same_size.png"), "image/png"),
+    ("index.html", include_bytes!("../docs/archive/site/index.html"), "text/html; charset=utf-8"),
+    ("idea.html", include_bytes!("../docs/archive/site/idea.html"), "text/html; charset=utf-8"),
+    ("learn.html", include_bytes!("../docs/archive/site/learn.html"), "text/html; charset=utf-8"),
+    ("site.css", include_bytes!("../docs/archive/site/site.css"), "text/css; charset=utf-8"),
+    ("fonts/sans-latin.woff2", include_bytes!("../docs/archive/site/fonts/sans-latin.woff2"), "font/woff2"),
+    ("fonts/sans-latin-ext.woff2", include_bytes!("../docs/archive/site/fonts/sans-latin-ext.woff2"), "font/woff2"),
+    ("fonts/serif-latin.woff2", include_bytes!("../docs/archive/site/fonts/serif-latin.woff2"), "font/woff2"),
+    ("fonts/serif-latin-ext.woff2", include_bytes!("../docs/archive/site/fonts/serif-latin-ext.woff2"), "font/woff2"),
+    ("results.js", include_bytes!("../docs/archive/site/results.js"), "application/javascript; charset=utf-8"),
+    ("v05.js", include_bytes!("../docs/archive/site/v05.js"), "application/javascript; charset=utf-8"),
+    ("final.js", include_bytes!("../docs/archive/site/final.js"), "application/javascript; charset=utf-8"),
+    ("pics/pics.js", include_bytes!("../docs/archive/site/pics/pics.js"), "application/javascript; charset=utf-8"),
+    ("pics/kodim03_orig.png", include_bytes!("../docs/archive/site/pics/kodim03_orig.png"), "image/png"),
+    ("pics/kodim03_jpeg.png", include_bytes!("../docs/archive/site/pics/kodim03_jpeg.png"), "image/png"),
+    ("pics/kodim03_ai_same_quality.png", include_bytes!("../docs/archive/site/pics/kodim03_ai_same_quality.png"), "image/png"),
+    ("pics/kodim03_ai_same_size.png", include_bytes!("../docs/archive/site/pics/kodim03_ai_same_size.png"), "image/png"),
+    ("pics/kodim23_orig.png", include_bytes!("../docs/archive/site/pics/kodim23_orig.png"), "image/png"),
+    ("pics/kodim23_jpeg.png", include_bytes!("../docs/archive/site/pics/kodim23_jpeg.png"), "image/png"),
+    ("pics/kodim23_ai_same_quality.png", include_bytes!("../docs/archive/site/pics/kodim23_ai_same_quality.png"), "image/png"),
+    ("pics/kodim23_ai_same_size.png", include_bytes!("../docs/archive/site/pics/kodim23_ai_same_size.png"), "image/png"),
 ];
 /// Sample photos (Kodak, free to use) so the app can be tried without one's own photo.
 const SAMPLES: &[(&str, &[u8])] = &[
@@ -53,7 +61,16 @@ pub struct Config {
     pub deblock: bool,
     /// 16x16 big blocks (AIQ3 files)
     pub big: bool,
-    /// AIQ4 strip height (0 = AIQ3 files)
+    /// 32x32 blocks and MED DC prediction (AIQ6 files)
+    pub big32: bool,
+    pub dcmed: bool,
+    /// edge-preserving filter in the decoder (AIQ6)
+    pub epf: bool,
+    /// gradient restoration in the decoder (AIQ6)
+    pub grad: bool,
+    /// finer DC steps for 16x16/32x32 blocks (AIQ6)
+    pub dcfine: bool,
+    /// strip height (AIQ4/AIQ6; 0 = whole planes)
     pub strip: usize,
     /// open the app in the default browser once the server is up
     pub open_browser: bool,
@@ -114,6 +131,32 @@ fn png_bytes(img: &RgbImage) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// True when the browser shows this PNG exactly as the codec saw it, so it can be served as it
+/// is instead of being re-encoded (seconds on 20 MP): 8-bit RGB, and none of the chunks that make
+/// a browser draw it differently (tRNS transparency, iCCP/gAMA/cHRM/cICP colour management, acTL
+/// animation). The chunks that matter all come before the first IDAT.
+fn png_shows_as_decoded(b: &[u8]) -> bool {
+    if b.len() < 33 || !b.starts_with(b"\x89PNG\r\n\x1a\n") || &b[12..16] != b"IHDR" || b[24] != 8 || b[25] != 2 {
+        return false;
+    }
+    let mut p = 8usize;
+    while p + 8 <= b.len() {
+        let len = u32::from_be_bytes([b[p], b[p + 1], b[p + 2], b[p + 3]]) as usize;
+        let kind = &b[p + 4..p + 8];
+        match kind {
+            b"IDAT" => return true,
+            b"tRNS" | b"iCCP" | b"gAMA" | b"cHRM" | b"cICP" | b"acTL" => return false,
+            _ => {}
+        }
+        // length + type + data + CRC
+        p = match p.checked_add(12).and_then(|v| v.checked_add(len)) {
+            Some(v) => v,
+            None => return false,
+        };
+    }
+    false
+}
+
 fn mode_map(img: &RgbImage, e: &Encoded) -> RgbImage {
     let (w, h) = (img.width(), img.height());
     let bw = (w as usize + 7) / 8;
@@ -150,6 +193,7 @@ fn json_resp(s: String, code: u16) -> Response<std::io::Cursor<Vec<u8>>> {
 
 pub fn run(cfg: Config) -> Result<(), String> {
     let net = match &cfg.model {
+        Some(p) if p == "v3" => Mlp::builtin_v3(),
         Some(p) => Mlp::load(p)?,
         None => Mlp::builtin(),
     };
@@ -224,6 +268,22 @@ pub fn run(cfg: Config) -> Result<(), String> {
                     let jq: u8 = q.get("q").and_then(|v| v.parse().ok()).unwrap_or(85).clamp(1, 100);
                     let mode = q.get("mode").cloned().unwrap_or_else(|| "same_quality".into());
                     let refc = q.get("ref").cloned().unwrap_or_else(|| "jpeg".into());
+                    // what "same quality" means: equal SSIM (default) or equal PSNR
+                    let qm = if q.get("metric").map(String::as_str) == Some("psnr") { "psnr" } else { "ssim" };
+                    // how hard to search: oneshot (default: the sample search + one encode),
+                    // fast (rounds on the sample, no correction) or exact (until the answer is
+                    // exact); exact=1 and the old mode=fast are still understood
+                    let speed = if q.get("exact").is_some_and(|v| v == "1") {
+                        "exact"
+                    } else if mode == "fast" {
+                        "fast"
+                    } else {
+                        match q.get("speed").map(String::as_str) {
+                            Some("fast") => "fast",
+                            Some("exact") => "exact",
+                            _ => "oneshot",
+                        }
+                    };
                     // same photo, same mode and reference as last time: start the search next
                     // to the previous answer, shifted by the change of the JPEG quality
                     let key = {
@@ -232,15 +292,15 @@ pub fn run(cfg: Config) -> Result<(), String> {
                         body.hash(&mut h);
                         mode.hash(&mut h);
                         refc.hash(&mut h);
+                        qm.hash(&mut h);
+                        speed.hash(&mut h);
                         h.finish()
                     };
                     let guess = match last_answer {
                         Some((k, pjq, paq)) if k == key => Some((paq as i32 + jq as i32 - pjq as i32).clamp(1, 100) as u8),
                         _ => None,
                     };
-                    // exact=1: the full search instead of the one-shot estimate (for comparisons)
-                    let exact = q.get("exact").is_some_and(|v| v == "1");
-                    let (json, job, aq) = compress(&body, jq, &mode, &refc, &strat, &cfg, next_id, guess, exact)?;
+                    let (json, job, aq) = compress(&body, jq, &mode, &refc, qm, speed, &strat, &cfg, next_id, guess)?;
                     last_answer = Some((key, jq, aq));
                     jobs.push((next_id, job));
                     if jobs.len() > KEEP_JOBS {
@@ -321,7 +381,76 @@ pub type RefCodec = (&'static str, &'static str, &'static str, &'static str, &'s
 
 /// Reference codecs offered by this build (the public build compares with JPEG).
 pub fn reference_codecs() -> Vec<RefCodec> {
-    vec![("jpeg", "JPEG", "reference.jpg", "image/jpeg", "reference.jpg")]
+    let mut v = vec![("jpeg", "JPEG", "reference.jpg", "image/jpeg", "reference.jpg")];
+    // LOCAL ONLY (not in the public repo): JPEG XL through the official libjxl tools
+    if jxl_bin().is_some() {
+        v.push(("jxl", "JPEG XL", "reference.jxl", "image/jxl", "reference_view.png"));
+    }
+    v
+}
+
+/// LOCAL ONLY: folder with cjxl/djxl (AIQ_JXL_BIN, else the project's tools folder).
+fn jxl_bin() -> Option<std::path::PathBuf> {
+    let p = std::env::var("AIQ_JXL_BIN").map(std::path::PathBuf::from).unwrap_or_else(|_| {
+        std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default())
+            .join("Desktop/Image Processing/data/tools/libjxl/bin2/x64-windows-static/bin")
+    });
+    p.join("cjxl.exe").exists().then_some(p)
+}
+
+/// LOCAL ONLY: JPEG XL at cjxl quality q (effort 7); with `decode` also decoded with djxl.
+/// Returns (file, encode ms, decoded image).
+fn jxl_encode(img: &RgbImage, q: u8, decode: bool) -> Result<(Vec<u8>, f64, Option<RgbImage>), String> {
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // a fresh name per call: one request may run the tool twice (full photo, probe mosaic)
+    static CALL: AtomicU64 = AtomicU64::new(0);
+    let bin = jxl_bin().ok_or("JPEG XL tools not found")?;
+    let stem = std::env::temp_dir().join(format!("aiqapp_{}_{}_{}", std::process::id(), CALL.fetch_add(1, Ordering::Relaxed), q));
+    let (src, jxl, dec) = (stem.with_extension("src.png"), stem.with_extension("jxl"), stem.with_extension("dec.png"));
+    let cleanup = || {
+        for f in [&src, &jxl, &dec] {
+            let _ = std::fs::remove_file(f);
+        }
+    };
+    img.save(&src).map_err(|e| e.to_string())?;
+    let t = Instant::now();
+    let ok = Command::new(bin.join("cjxl")).arg(&src).arg(&jxl).args(["-q", &q.to_string(), "-e", "7"])
+        .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("cjxl: {e}"))?.success();
+    let ms = t.elapsed().as_secs_f64() * 1000.0;
+    if !ok {
+        cleanup();
+        return Err("cjxl failed".into());
+    }
+    let decoded = if decode {
+        let ok = Command::new(bin.join("djxl")).arg(&jxl).arg(&dec)
+            .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("djxl: {e}"))?.success();
+        if !ok {
+            cleanup();
+            return Err("djxl failed".into());
+        }
+        Some(image::open(&dec).map_err(|e| e.to_string())?.to_rgb8())
+    } else {
+        None
+    };
+    let file = std::fs::read(&jxl).map_err(|e| e.to_string());
+    cleanup();
+    Ok((file?, ms, decoded))
+}
+
+/// LOCAL ONLY: JPEG XL reference (encoded and decoded).
+fn jxl_reference(img: &RgbImage, q: u8) -> Result<RefOut, String> {
+    let (file, ms, decoded) = jxl_encode(img, q, true)?;
+    Ok(RefOut { file, decoded: decoded.ok_or("djxl gave no image")?, ms })
+}
+
+/// Only the reference's file (no decoding): what "same size" needs on the probe mosaic.
+fn reference_file(id: &str, img: &RgbImage, q: u8) -> Result<Vec<u8>, String> {
+    match id {
+        "jpeg" => crate::jpeg_encode(img, q),
+        "jxl" => Ok(jxl_encode(img, q, false)?.0),
+        _ => Err(format!("unknown reference codec '{id}'")),
+    }
 }
 
 struct RefOut {
@@ -339,8 +468,139 @@ fn encode_reference(id: &str, img: &RgbImage, q: u8) -> Result<RefOut, String> {
             let decoded = crate::jpeg_decode(&file)?;
             Ok(RefOut { file, decoded, ms })
         }
+        "jxl" => jxl_reference(img, q),
         _ => Err(format!("unknown reference codec '{id}'")),
     }
+}
+
+// Starting points for the probe search: for every reference quality (index) the AIQ setting
+// whose AVERAGE quality equals the reference's, read off the measured mean curves (JPEG: CLIC
+// 2020 valid, 102 photos; JPEG XL: Kodak, 24 photos; AIQ v0.7 with gradient restoration and fine
+// DC, work\v07d_*.json). Single photos differ from the
+// average by up to ~15 settings, so these only seed the search (or, in the hidden "table" test
+// mode, are used as they are). JPEG XL rows are local only (not for the public repository).
+/// JPEG vs AIQ by SSIM: index = reference quality, value = AIQ setting
+const CAL_JPEG_SSIM: [u8; 101] = [1, 12, 12, 12, 12, 12, 15, 17, 20, 22, 26, 27, 29, 31, 33, 35, 37, 39, 41, 43, 46, 47, 48, 50, 51, 53, 54, 55, 56, 58, 59, 59, 60, 61, 62, 63, 63, 64, 65, 66, 66, 67, 67, 68, 68, 69, 69, 69, 70, 70, 71, 71, 71, 72, 72, 73, 73, 74, 74, 75, 75, 76, 76, 76, 77, 77, 78, 78, 79, 79, 79, 80, 80, 81, 81, 81, 82, 83, 83, 83, 84, 84, 85, 85, 86, 87, 87, 87, 88, 89, 89, 90, 91, 91, 92, 93, 94, 95, 96, 100, 100];
+/// JPEG vs AIQ by PSNR: index = reference quality, value = AIQ setting
+const CAL_JPEG_PSNR: [u8; 101] = [1, 10, 10, 10, 10, 10, 13, 16, 18, 21, 25, 26, 28, 30, 31, 34, 36, 38, 40, 43, 45, 47, 48, 49, 51, 52, 54, 55, 56, 58, 59, 60, 61, 61, 62, 63, 64, 65, 65, 66, 67, 67, 68, 68, 68, 69, 69, 70, 70, 71, 71, 71, 72, 72, 73, 73, 74, 74, 75, 75, 76, 76, 76, 77, 77, 77, 78, 78, 79, 79, 80, 80, 81, 81, 82, 82, 83, 83, 84, 84, 85, 85, 86, 86, 87, 87, 88, 88, 89, 90, 90, 91, 92, 92, 93, 94, 95, 95, 96, 97, 97];
+/// JXL vs AIQ by SSIM: index = reference quality, value = AIQ setting
+const CAL_JXL_SSIM: [u8; 101] = [1, 24, 24, 24, 24, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 51, 52, 52, 53, 53, 54, 54, 55, 55, 56, 56, 57, 57, 57, 58, 59, 59, 60, 60, 61, 61, 62, 62, 63, 64, 64, 65, 66, 66, 67, 67, 68, 69, 69, 70, 71, 71, 72, 73, 74, 75, 76, 76, 77, 78, 79, 79, 80, 81, 82, 83, 83, 84, 85, 86, 87, 87, 88, 89, 89, 90, 91, 92, 93, 94, 94, 95, 96, 98, 98];
+/// JXL vs AIQ by PSNR: index = reference quality, value = AIQ setting
+const CAL_JXL_PSNR: [u8; 101] = [1, 25, 25, 25, 25, 25, 25, 26, 26, 27, 28, 28, 29, 30, 30, 31, 33, 35, 38, 40, 43, 44, 45, 47, 48, 50, 51, 52, 52, 53, 54, 55, 55, 56, 56, 57, 57, 57, 58, 58, 59, 59, 60, 60, 61, 61, 62, 62, 63, 64, 64, 65, 65, 66, 66, 67, 67, 68, 69, 69, 70, 71, 71, 72, 72, 73, 74, 75, 76, 76, 77, 78, 78, 79, 79, 80, 81, 82, 82, 83, 84, 84, 85, 86, 87, 87, 88, 89, 90, 90, 91, 92, 93, 93, 94, 95, 96, 97, 100, 100, 100];
+
+/// Starting setting for the probe search (see the CAL_ tables); None for other reference codecs.
+fn calibrated(refc: &str, by_psnr: bool, jq: u8) -> Option<u8> {
+    let t = match (refc, by_psnr) {
+        ("jpeg", false) => &CAL_JPEG_SSIM,
+        ("jpeg", true) => &CAL_JPEG_PSNR,
+        ("jxl", false) => &CAL_JXL_SSIM,
+        ("jxl", true) => &CAL_JXL_PSNR,
+        _ => return None,
+    };
+    Some(t[jq.min(100) as usize])
+}
+
+/// Probe sampling, see `probe_tiles`: tile side (AIQ_PROBE_TILE, multiple of 64), share of the
+/// photo (AIQ_PROBE_SHARE), most tiles (AIQ_PROBE_MAX). Environment overrides are for tests.
+fn probe_cfg() -> (u32, f64, u32) {
+    static C: std::sync::OnceLock<(u32, f64, u32)> = std::sync::OnceLock::new();
+    *C.get_or_init(|| {
+        let get = |k: &str| std::env::var(k).ok();
+        // multiples of 64: a tile then starts on the chroma planes' 32x32 block grid too
+        let t = get("AIQ_PROBE_TILE").and_then(|v| v.parse::<u32>().ok()).unwrap_or(PROBE_TILE).clamp(64, 512) / 64 * 64;
+        let s = get("AIQ_PROBE_SHARE").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(PROBE_SHARE).clamp(0.01, 0.3);
+        let m = get("AIQ_PROBE_MAX").and_then(|v| v.parse::<u32>().ok()).unwrap_or(PROBE_MAX).clamp(6, 400);
+        (t, s, m)
+    })
+}
+// Chosen by measuring against the full search (20 cases: 6 CLIC photos + a 20 MP photo, JPEG and
+// JPEG XL references): many small tiles sample a photo far better than a few big ones. 128 px at
+// 20 %: 15/20 settings identical, the rest one setting higher, never below the target; 256 px
+// at 8 %: 6/20 identical, 10/20 below the target, up to 5 settings off.
+const PROBE_TILE: u32 = 128;
+const PROBE_SHARE: f64 = 0.20;
+const PROBE_MAX: u32 = 400;
+/// Below this many pixels the full search is cheap (well under a second) and exact: no probes.
+const PROBE_MIN_PX: f64 = 1.5e6;
+
+/// "Same quality" with the probe search: after the single full encode the true quality is known;
+/// when it misses the target, one corrected encode (AIQ_PROBE_FIX=0 turns this off for tests).
+fn probe_fix() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| std::env::var("AIQ_PROBE_FIX").map_or(true, |v| v != "0"))
+}
+
+/// Tiles for the probe search on a large photo: a cols x rows grid of squares spread evenly over
+/// the photo (see `probe_cfg`: share, side, most tiles; at least 6), each aligned to 64 pixels
+/// so the codec's block grid falls the same way as in the full photo (luma 32x32 blocks and the
+/// half-resolution chroma planes' 32x32 blocks). None below PROBE_MIN_PX (1.5 MP) or when even 6
+/// tiles would cover more than 30 % of the photo: there the full search is cheap anyway.
+/// Returns the tiles' top-left corners (row by row), the number of columns and the tile side.
+fn probe_tiles(w: u32, h: u32) -> Option<(Vec<(u32, u32)>, u32, u32)> {
+    let (tile, share, most) = probe_cfg();
+    let area = w as f64 * h as f64;
+    if w < 2 * tile || h < 2 * tile || area < PROBE_MIN_PX {
+        return None;
+    }
+    let tt = (tile * tile) as f64;
+    // never more than 30 % of the photo
+    let cap = (0.3 * area / tt).floor() as u32;
+    let k = ((area * share) / tt).round().clamp(6.0, most as f64) as u32;
+    let k = k.min(cap);
+    if k < 6 {
+        return None;
+    }
+    let cols = ((k as f64 * w as f64 / h as f64).sqrt().round() as u32).clamp(1, k);
+    let mut rows = k.div_ceil(cols);
+    while rows > 1 && cols * rows > cap {
+        rows -= 1;
+    }
+    if cols * rows > cap {
+        return None;
+    }
+    let mut t = Vec::with_capacity((cols * rows) as usize);
+    for r in 0..rows {
+        for c in 0..cols {
+            let cx = ((2 * c + 1) as u64 * w as u64 / (2 * cols) as u64) as u32;
+            let cy = ((2 * r + 1) as u64 * h as u64 / (2 * rows) as u64) as u32;
+            let x = cx.saturating_sub(tile / 2).min(w - tile) / 64 * 64;
+            let y = cy.saturating_sub(tile / 2).min(h - tile) / 64 * 64;
+            t.push((x, y));
+        }
+    }
+    Some((t, cols, tile))
+}
+
+/// The tiles side by side in the same cols x rows layout (no empty slots).
+fn mosaic(img: &RgbImage, tiles: &[(u32, u32)], cols: u32, tile: u32) -> RgbImage {
+    let rows = (tiles.len() as u32).div_ceil(cols);
+    let mut m = RgbImage::new(cols * tile, rows * tile);
+    let (sw, row) = (img.width() as usize * 3, tile as usize * 3);
+    let mw = m.width() as usize * 3;
+    let (src, dst) = (img.as_raw(), &mut *m);
+    for (i, &(x, y)) in tiles.iter().enumerate() {
+        let (ox, oy) = ((i as u32 % cols) * tile, (i as u32 / cols) * tile);
+        for yy in 0..tile as usize {
+            let s = (y as usize + yy) * sw + x as usize * 3;
+            let d = (oy as usize + yy) * mw + ox as usize * 3;
+            dst[d..d + row].copy_from_slice(&src[s..s + row]);
+        }
+    }
+    m
+}
+
+/// How many settings one search round tries at the same time (AIQ_SEARCH_WIDTH overrides).
+fn search_width() -> usize {
+    static W: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *W.get_or_init(|| {
+        std::env::var("AIQ_SEARCH_WIDTH")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            // 3: every try costs CPU time and one encode already keeps several threads busy,
+            // so wider rounds only added tries (measured on 20 MP: 17 tries instead of 10, no faster)
+            .unwrap_or(3)
+            .clamp(1, 16)
+    })
 }
 
 /// Finds the smallest q in 1..=100 for which `probe(q).0` holds (`largest` = false: false
@@ -351,6 +611,7 @@ fn encode_reference(id: &str, img: &RgbImage, q: u8) -> Result<RefOut, String> {
 /// answer for the same photo at the previous slider position) the first round tries the
 /// guess and its two neighbours, usually the only round needed. Same answer as a binary
 /// search whenever the test really is monotone in q. Also returns the number of tries.
+/// (Used for "same size"; "same quality" uses `fast_match`.)
 fn search_q<T: Send>(
     largest: bool,
     guess: Option<u8>,
@@ -362,15 +623,18 @@ fn search_q<T: Send>(
     let (mut lo, mut hi) = (1i32, 100i32);
     let mut ans: Option<(i32, T)> = None;
     let mut tries = 0usize;
+    // tries per round: enough to keep every core busy (each encode itself uses ~1-2 threads)
+    let width = search_width() as i32;
     let mut first = guess.map(|g| {
         let t = if largest { 101 - g.clamp(1, 100) as i32 } else { g.clamp(1, 100) as i32 };
-        vec![t - 1, t, t + 1]
+        let r = (width - 1) / 2;
+        (t - r..=t + r).collect::<Vec<i32>>()
     });
     while lo <= hi {
         let mut pts: Vec<i32> = match first.take() {
             Some(p) => p,
-            None if hi - lo < 3 => (lo..=hi).collect(),
-            None => (1..=3).map(|i| lo + (hi - lo) * i / 4).collect(),
+            None if hi - lo < width => (lo..=hi).collect(),
+            None => (1..=width).map(|i| lo + (hi - lo) * i / (width + 1)).collect(),
         };
         pts.retain(|t| (lo..=hi).contains(t));
         pts.dedup();
@@ -399,33 +663,205 @@ fn search_q<T: Send>(
     (ans.map(|(t, p)| (to_q(t), p)), tries)
 }
 
+/// Result of `fast_match`.
+struct Match {
+    /// the smallest tried setting that reaches the target (else the tried one closest to it)
+    q: u8,
+    /// its encode and encode time
+    enc: Encoded,
+    ms: f64,
+    tries: usize,
+    /// `q` when it is known to be the smallest setting that reaches the target, otherwise the
+    /// setting interpolated from the tries (inside the open bracket)
+    estimate: u8,
+    /// how much the measure rises per setting near the answer (> 0; None when unknown)
+    slope: Option<f64>,
+}
+
+/// "Same quality" search: rounds of tries in parallel (`search_width`, 3). Round 1 tries
+/// `first` (the previous answer and its neighbours, or a spread around a calibrated start);
+/// without it three settings spread from a bit below `jq` up to 100. The measured quality
+/// (`measure`, SSIM in dB or PSNR, rising with q) gives an interpolated setting for `target`;
+/// the next round tries it and its neighbours, up to `rounds` more rounds. Stops early once the
+/// exact answer is known (a setting that reaches the target right above one that does not), or,
+/// with `stop_at_bracket`, as soon as tries lie on both sides of the target (the caller then
+/// uses the interpolated `estimate`).
+fn fast_match(
+    jq: u8,
+    first: Option<Vec<u8>>,
+    enc: &(dyn Fn(u8) -> Encoded + Sync),
+    measure: &(dyn Fn(&Encoded) -> f64 + Sync),
+    target: f64,
+    rounds: usize,
+    stop_at_bracket: bool,
+) -> Match {
+    use rayon::prelude::*;
+    let cq = |v: i32| v.clamp(1, 100) as u8;
+    let mut tried: Vec<(u8, f64)> = Vec::new();
+    let mut pass: Option<(u8, Encoded, f64)> = None; // smallest q reaching the target
+    let mut fail: Option<(u8, Encoded, f64, f64)> = None; // closest below the target (value last)
+    let mut round = |qs: Vec<u8>, tried: &mut Vec<(u8, f64)>| {
+        let mut qs: Vec<u8> = qs.into_iter().filter(|q| !tried.iter().any(|t| t.0 == *q)).collect();
+        qs.sort();
+        qs.dedup();
+        let res: Vec<(u8, Encoded, f64, f64)> = qs
+            .par_iter()
+            .map(|&q| {
+                let t = Instant::now();
+                let e = enc(q);
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                let v = measure(&e);
+                (q, e, ms, v)
+            })
+            .collect();
+        for (q, e, ms, v) in res {
+            tried.push((q, v));
+            if v >= target {
+                if pass.as_ref().map_or(true, |p| q < p.0) {
+                    pass = Some((q, e, ms));
+                }
+            } else if fail.as_ref().map_or(true, |f| v > f.3) {
+                fail = Some((q, e, ms, v));
+            }
+        }
+        tried.sort_by_key(|t| t.0);
+    };
+    // exact when the smallest passing q has its lower neighbour tried and failing (or is 1)
+    let exact = |tried: &[(u8, f64)]| {
+        let p = tried.iter().find(|t| t.1 >= target);
+        p.is_some_and(|p| p.0 == 1 || tried.iter().any(|t| t.0 == p.0 - 1 && t.1 < target))
+    };
+    // as many tries per round as keep the cores busy (3 on a small CPU, up to 8)
+    let width = search_width() as i32;
+    let first = first.unwrap_or_else(|| {
+        let lo = jq as i32 - 8;
+        (0..width).map(|k| cq(lo + (100 - lo) * k / width)).collect()
+    });
+    round(first, &mut tried);
+    // interpolate (or extrapolate) the setting that hits the target
+    let estimate = |tried: &[(u8, f64)]| -> i32 {
+        let i = tried.iter().position(|t| t.1 >= target);
+        let (a, b) = match i {
+            Some(0) => (0, 1.min(tried.len() - 1)),
+            Some(i) => (i - 1, i),
+            None => (tried.len().saturating_sub(2), tried.len() - 1),
+        };
+        if tried.len() >= 2 && tried[b].1 > tried[a].1 {
+            let (qa, va, qb, vb) = (tried[a].0 as f64, tried[a].1, tried[b].0 as f64, tried[b].1);
+            (qa + (target - va) * (qb - qa) / (vb - va)).round() as i32
+        } else if i.is_some() {
+            tried[0].0 as i32 - 4
+        } else {
+            tried[tried.len() - 1].0 as i32 + 4
+        }
+    };
+    // the open bracket: above the highest failing q, below the lowest passing q
+    let bracket = |tried: &[(u8, f64)]| {
+        let lo = tried.iter().filter(|t| t.1 < target).map(|t| t.0 as i32).max().unwrap_or(0);
+        let hi = tried.iter().filter(|t| t.1 >= target).map(|t| t.0 as i32).min().unwrap_or(101);
+        (lo, hi)
+    };
+    // up to `rounds` more rounds (fast: 2; exact same quality: until exact), each narrowing
+    // the bracket (last failing q, first passing q)
+    for _ in 0..rounds {
+        let (lo, hi) = bracket(&tried);
+        if exact(&tried) || (stop_at_bracket && lo > 0 && hi < 101) {
+            break;
+        }
+        let est = estimate(&tried);
+        let inside = |q: i32| q > lo && q < hi && (1..=100).contains(&q);
+        // the estimate and its neighbours, filled up with evenly spread points of the bracket
+        let r = (width - 1) / 2;
+        let mut c: Vec<i32> = (0..=2 * r).map(|d| est + if d % 2 == 0 { d / 2 } else { -(d + 1) / 2 }).filter(|&q| inside(q)).collect();
+        for k in 1..=width {
+            if c.len() as i32 >= width {
+                break;
+            }
+            let q = lo + (hi - lo) * k / (width + 1);
+            if inside(q) && !c.contains(&q) {
+                c.push(q);
+            }
+        }
+        if c.is_empty() {
+            break;
+        }
+        round(c.into_iter().map(cq).collect(), &mut tried);
+    }
+    let n = tried.len();
+    let is_exact = exact(&tried);
+    let (lo, hi) = bracket(&tried);
+    let (q, e, ms) = match (pass, fail) {
+        (Some(p), _) => p,
+        (None, Some((q, e, ms, _))) => (q, e, ms),
+        (None, None) => unreachable!("at least one try"),
+    };
+    // the estimate for a caller that stops early: interpolated inside the open bracket when tries
+    // lie on both sides of the target; without a bracket no extrapolation (it can run far off on
+    // noisy neighbours), the tried setting `q` instead
+    let estimate = if is_exact || !(lo > 0 && hi < 101) {
+        q
+    } else {
+        estimate(&tried).clamp(lo + 1, (hi - 1).max(lo + 1)).clamp(1, 100) as u8
+    };
+    // measure per setting near the answer: a least-squares line through the tries within 8
+    // settings of it (one adjacent step alone is too irregular: the filter levels are a per-photo
+    // choice), else through all tries; None when it does not rise
+    let fit = |pts: &[&(u8, f64)]| -> Option<f64> {
+        if pts.len() < 2 {
+            return None;
+        }
+        let k = pts.len() as f64;
+        let mx = pts.iter().map(|p| p.0 as f64).sum::<f64>() / k;
+        let my = pts.iter().map(|p| p.1).sum::<f64>() / k;
+        let sxx: f64 = pts.iter().map(|p| (p.0 as f64 - mx).powi(2)).sum();
+        let sxy: f64 = pts.iter().map(|p| (p.0 as f64 - mx) * (p.1 - my)).sum();
+        (sxx > 0.0 && sxy > 0.0).then(|| sxy / sxx)
+    };
+    let near: Vec<&(u8, f64)> = tried.iter().filter(|t| (t.0 as i32 - q as i32).abs() <= 8).collect();
+    let slope = fit(&near).or_else(|| fit(&tried.iter().collect::<Vec<_>>()));
+    Match { q, enc: e, ms, tries: n, estimate, slope }
+}
+
 fn compress(
     body: &[u8],
     jq: u8,
     mode: &str,
     refc: &str,
+    qmetric: &str,
+    speed: &str,
     strat: &Strategy,
     cfg: &Config,
     id: u64,
     guess: Option<u8>,
-    exact: bool,
 ) -> Result<(String, Job, u8), String> {
     let codec = reference_codecs().into_iter().find(|c| c.0 == refc).ok_or(format!("unknown reference codec '{refc}'"))?;
     let t_all = Instant::now();
+    // phone photos turned upright by their EXIF orientation
     let img = crate::decode_upright(body).map_err(|e| format!("cannot read image: {e}"))?;
     if img.width() < 8 || img.height() < 8 || img.width() > 16384 || img.height() > 16384 {
         return Err("image must be between 8 and 16384 pixels per side".into());
     }
     let t_load = t_all.elapsed().as_secs_f64() * 1000.0;
     let mp = (img.width() * img.height()) as f64 / 1e6;
-    let same_size = mode == "same_size";
+    // hidden test modes "exact" / "exact_size": the full-photo search, for measuring the probes
+    let same_size = mode == "same_size" || mode == "exact_size";
 
-    // reference (JPEG by default), the original's half of SSIM (reused by every try) and
-    // the AIQ quality estimated on a sample of the photo (for either mode)
+    let by_psnr = qmetric == "psnr";
+    // Speeds (same quality and same size): "oneshot" = the AIQ quality searched on a small
+    // sample (sample_mosaic, ~160 tiles of 64x64) and the whole photo encoded once (stepped
+    // only while it misses); "fast" = rounds on a larger mosaic until the target is bracketed,
+    // no correction; "exact" = on the mosaic until exact, then corrected on the full photo.
+    // One-shot measures SSIM only: by PSNR it runs as "fast".
+    let exact_full = mode == "exact" || mode == "exact_size";
+    let table_only = mode == "table";
+    let oneshot = speed == "oneshot" && !by_psnr && !exact_full && !table_only;
+    let fast = speed == "fast" || (speed == "oneshot" && !oneshot && !exact_full && !table_only);
+    // reference (JPEG by default), the original's half of SSIM (reused by every try) and,
+    // for one-shot, the quality found on the sample (in parallel)
     let ((refo, sref), q_probe) = rayon::join(
         || rayon::join(|| encode_reference(codec.0, &img, jq), || color::SsimRef::new(&color::rgb_to_y(&img))),
         || {
-            if exact {
+            if !oneshot {
                 Ok(None)
             } else if same_size {
                 probe_q_size(&img, codec.0, jq, cfg, strat)
@@ -434,6 +870,7 @@ fn compress(
             }
         },
     );
+    let q_probe = q_probe?;
     let RefOut { file: jb, decoded: jdec, ms: jpeg_ms } = refo?;
     if jdec.dimensions() != img.dimensions() {
         return Err("reference codec returned a different image size".into());
@@ -442,54 +879,191 @@ fn compress(
     let jpsnr = color::psnr(color::rgb_mse(&img, &jdec));
     let t_ref = t_all.elapsed().as_secs_f64() * 1000.0 - t_load;
 
-    // AI. same_quality = smallest q that reaches the reference's SSIM, same_size = largest q
-    // that still fits in the reference's size: one encode at the estimate (see one_shot,
-    // one_shot_size), or the exact search for photos too small to sample.
+    // AI: search on our quality knob. same_quality = smallest q that reaches the reference's
+    // SSIM (or PSNR, qmetric = psnr); same_size = largest q that still fits in its size.
     let enc = |q: u8| encode_app(&img, q, cfg, strat);
-    let q_probe = q_probe?;
-    let one_shot_used = q_probe.is_some();
-    let (aq, ai, assim, ai_ms, steps) = match q_probe {
-        Some(qp) => {
-            let t = Instant::now();
-            let (q, e, s, n) = if same_size {
-                let (q, e, n) = one_shot_size(&img, jb.len(), qp, cfg, strat);
-                let s = sref.ssim(&e.planes[0]);
-                (q, e, s, n)
+    // Modes: same_quality (default) and fast match the reference's quality, same_size its file
+    // size. Hidden test modes for measuring the search: "exact" = the full-photo search on every
+    // photo, "table" = the calibrated setting with no probing at all.
+    let target = if by_psnr { jpsnr } else { color::ssim_db(jssim) };
+    // first round of the full-photo search: the previous answer and its neighbours
+    let near = |g: u8| -> Vec<u8> { (g as i32 - 1..=g as i32 + 1).map(|v| v.clamp(1, 100) as u8).collect() };
+    // Large photos: the search runs on a mosaic of tiles (~20 % of the pixels in 128-pixel
+    // squares, each try ~1/5 of a full encode) and the full photo is compressed once (twice when
+    // the one correction is needed). Every mode works this way (same quality, fast, same size).
+    let tiles = if exact_full || table_only || q_probe.is_some() { None } else { probe_tiles(img.width(), img.height()) };
+    let mut probes = 0usize;
+    let mut probe_share = 0f64;
+    let mut ms_alone = false;
+    let mut full_encodes = 0usize;
+    let (found, steps) = if let Some(qp) = q_probe {
+        // one-shot: one full encode at the sample's answer (more only while it misses)
+        let t = Instant::now();
+        let (q, e, s, n) = if same_size {
+            let (q, e, n) = one_shot_size(&img, jb.len(), qp, cfg, strat);
+            (q, e, None, n)
+        } else {
+            let (q, e, s, n) = one_shot(&img, &sref, jssim, qp, cfg, strat);
+            (q, e, Some(s), n)
+        };
+        full_encodes = n;
+        ms_alone = n == 1;
+        (Some((q, Some((e, s, t.elapsed().as_secs_f64() * 1000.0 / n as f64)))), n)
+    } else if table_only {
+        // no probing: the calibrated setting (or the slider's value) as it is
+        let q = calibrated(codec.0, by_psnr, jq).unwrap_or(jq);
+        let t = Instant::now();
+        let e = enc(q);
+        ms_alone = true;
+        (Some((q, Some((e, None, t.elapsed().as_secs_f64() * 1000.0)))), 1)
+    } else if let Some((tl, cols, tile)) = &tiles {
+        let mo = mosaic(&img, tl, *cols, *tile);
+        probe_share = (mo.width() as f64 * mo.height() as f64) / (img.width() as f64 * img.height() as f64);
+        // One search for both goals. The search wants a measure that rises with its setting `s`
+        // and the smallest `s` that reaches the target:
+        //   same quality: s = q, measure = quality (SSIM in dB or PSNR) >= the reference's;
+        //   same size:    s = 101 - q, measure = -ln(bytes) >= -ln(reference bytes), i.e. the
+        //                 largest q whose file still fits.
+        // On the mosaic the target is the reference's value on the same tiles (the reference is
+        // cut from the full photo for quality, encoded on the mosaic itself for size).
+        let to_q = |s: u8| if same_size { 101 - s } else { s };
+        let msref = (!same_size && !by_psnr).then(|| color::SsimRef::new(&color::rgb_to_ycc(&mo).y));
+        let mtarget = if same_size {
+            // only the reference's size is needed: no decoding
+            -(reference_file(codec.0, &mo, jq)?.len() as f64).ln()
+        } else {
+            let mr = mosaic(&jdec, tl, *cols, *tile);
+            match &msref {
+                Some(r) => color::ssim_db(r.ssim(&color::rgb_to_ycc(&mr).y)),
+                None => color::psnr(color::rgb_mse(&mo, &mr)),
+            }
+        };
+        let enc_m = |s: u8| encode_app(&mo, to_q(s), cfg, strat);
+        let measure_m = |e: &Encoded| -> f64 {
+            if same_size {
+                -(e.bytes.len() as f64).ln()
+            } else if let Some(r) = &msref {
+                color::ssim_db(r.ssim(&e.planes[0]))
             } else {
-                one_shot(&img, &sref, jssim, qp, cfg, strat)
-            };
-            (q, e, s, t.elapsed().as_secs_f64() * 1000.0 / n as f64, n)
-        }
-        None => {
-            let (found, steps) = search_q(same_size, guess, |q| {
-                let t = Instant::now();
-                let e = enc(q);
-                let ms = t.elapsed().as_secs_f64() * 1000.0;
-                let (ok, s) = if same_size {
-                    (e.bytes.len() <= jb.len(), None)
-                } else {
-                    let s = sref.ssim(&e.planes[0]);
-                    (s >= jssim, Some(s))
-                };
-                // failing tries are dropped right away (a 12 MP encode holds ~75 MB)
-                (ok, ok.then_some((e, s, ms)))
-            });
-            match found {
-                Some((q, Some((e, s, ms)))) => {
-                    let s = s.unwrap_or_else(|| sref.ssim(&e.planes[0]));
-                    (q, e, s, ms, steps)
+                color::psnr(color::rgb_mse(&mo, &e.to_rgb()))
+            }
+        };
+        // start: the previous answer for this photo, else a spread around the calibrated setting
+        // (same size: a little above it, AIQ's file is smaller at equal quality)
+        let start = guess.map(|g| to_q(g)).map(near).or_else(|| {
+            calibrated(codec.0, by_psnr, jq).map(|g| {
+                let g = to_q(if same_size { (g as i32 + 5).min(100) as u8 } else { g }) as i32;
+                [g - 6, g, g + 6].iter().map(|v| (*v).clamp(1, 100) as u8).collect()
+            })
+        });
+        // exact on the mosaic; fast: only until the target is bracketed, then the interpolated setting
+        let m = fast_match(jq, start, &enc_m, &measure_m, mtarget, if fast { 2 } else { 8 }, fast);
+        probes = m.tries;
+        let (s1, slope) = (if fast { m.estimate } else { m.q }, m.slope);
+        drop(m);
+        // the full photo: the measure in the same terms (and the plain SSIM for the result)
+        let full_target = if same_size { -(jb.len() as f64).ln() } else { target };
+        let full = |e: &Encoded| -> (f64, Option<f64>) {
+            if same_size {
+                (-(e.bytes.len() as f64).ln(), None)
+            } else if by_psnr {
+                (color::psnr(color::rgb_mse(&img, &e.to_rgb())), None)
+            } else {
+                let s = sref.ssim(&e.planes[0]);
+                (color::ssim_db(s), Some(s))
+            }
+        };
+        let timed = |s: u8| {
+            let t = Instant::now();
+            let e = enc(to_q(s));
+            (e, t.elapsed().as_secs_f64() * 1000.0)
+        };
+        let (mut sv, (mut e, mut ms)) = (s1, timed(s1));
+        let (mut v, mut ss) = full(&e);
+        full_encodes = 1;
+        // The mosaic is only a sample, so the full photo has the last word (fast: no correction,
+        // the card shows the measured difference):
+        // - short of the target (quality too low / file too big): step further until it is met
+        //   or the setting runs out, so the promise always holds (same quality never below the
+        //   reference unless q = 100, same size never bigger unless q = 1). The step comes from the
+        //   probes' slope, then from the full photo's own last two encodes. Usually one step.
+        // - clearly past it (more than 1.5 steps): one try back, kept only if it still meets it.
+        if !fast && probe_fix() {
+            let mut step = slope;
+            if v < full_target {
+                while v < full_target && sv < 100 {
+                    let d = step.map_or(1, |k| (((full_target - v) / k).ceil() as i32).clamp(1, 8));
+                    let s2 = (sv as i32 + d).min(100) as u8;
+                    let (e2, ms2) = timed(s2);
+                    let (v2, ss2) = full(&e2);
+                    full_encodes += 1;
+                    // the full photo's own step is more reliable than the mosaic's
+                    if v2 > v {
+                        step = Some((v2 - v) / (s2 - sv) as f64);
+                    }
+                    (sv, e, ms, v, ss) = (s2, e2, ms2, v2, ss2);
                 }
-                _ => {
-                    let q = if same_size { 1 } else { 100 };
-                    let t = Instant::now();
-                    let e = enc(q);
-                    let ms = t.elapsed().as_secs_f64() * 1000.0;
-                    let s = sref.ssim(&e.planes[0]);
-                    (q, e, s, ms, steps + 1)
+            } else if let Some(k) = step.filter(|k| v - full_target > 1.5 * k && sv > 1) {
+                let d = (((v - full_target) / k).floor() as i32).clamp(1, 8);
+                let s2 = (sv as i32 - d).max(1) as u8;
+                let (e2, ms2) = timed(s2);
+                let (v2, ss2) = full(&e2);
+                full_encodes += 1;
+                if v2 >= full_target {
+                    (sv, e, ms, v, ss) = (s2, e2, ms2, v2, ss2);
                 }
             }
         }
+        let _ = v;
+        ms_alone = true;
+        (Some((to_q(sv), Some((e, ss, ms)))), probes + full_encodes)
+    } else if fast || !same_size {
+        // smaller photos (and the "exact" test mode): the search on the full photo. Exact keeps
+        // going until the smallest passing setting sits right above a failing one (the old
+        // bisection's answer in 6-9 tries); fast stops after three rounds.
+        let rounds = if fast { 2 } else { 8 };
+        let m = fast_match(jq, guess.map(near), &|q| enc(q), &|e: &Encoded| {
+            if by_psnr {
+                color::psnr(color::rgb_mse(&img, &e.to_rgb()))
+            } else {
+                color::ssim_db(sref.ssim(&e.planes[0]))
+            }
+        }, target, rounds, false);
+        (Some((m.q, Some((m.enc, None, m.ms)))), m.tries)
+    } else {
+        search_q(same_size, guess, |q| {
+        let t = Instant::now();
+        let e = enc(q);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let (ok, s) = if same_size {
+            (e.bytes.len() <= jb.len(), None)
+        } else if by_psnr {
+            (color::psnr(color::rgb_mse(&img, &e.to_rgb())) >= jpsnr, None)
+        } else {
+            let s = sref.ssim(&e.planes[0]);
+            (s >= jssim, Some(s))
+        };
+        // failing tries are dropped right away (a 12 MP encode holds ~75 MB)
+        (ok, ok.then_some((e, s, ms)))
+        })
     };
+    let (aq, ai, assim, ai_ms) = match found {
+        Some((q, Some((e, s, ms)))) => {
+            let s = s.unwrap_or_else(|| sref.ssim(&e.planes[0]));
+            (q, e, s, ms)
+        }
+        _ => {
+            let q = if same_size { 1 } else { 100 };
+            let t = Instant::now();
+            let e = enc(q);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            let s = sref.ssim(&e.planes[0]);
+            (q, e, s, ms)
+        }
+    };
+    // The time shown: with the probe search the single full encode ran alone (exact); with the
+    // full-photo search it is the chosen try's time measured while the other tries of its round
+    // ran too (an upper bound; the app marks it with "≈" when ms_alone is false).
     let t_search = t_all.elapsed().as_secs_f64() * 1000.0 - t_load - t_ref;
     let arg = ai.to_rgb();
     // safety check (the file must decode to exactly what we show) and the previews, in parallel
@@ -511,10 +1085,11 @@ fn compress(
     let (w0, h0) = img.dimensions();
     let mut files: HashMap<&'static str, (Stored, &'static str)> = HashMap::new();
     // the original as uploaded when the browser shows that format itself (no PNG to make;
-    // browsers turn photos upright by their EXIF orientation, like decode_upright)
+    // browsers turn photos upright by their EXIF orientation, like decode_upright); a PNG with
+    // transparency or colour management becomes a PNG of what was compressed
     let original = match image::guess_format(body) {
         Ok(image::ImageFormat::Jpeg) => (Stored::Bytes(body.to_vec()), "image/jpeg"),
-        Ok(image::ImageFormat::Png) => (Stored::Bytes(body.to_vec()), "image/png"),
+        Ok(image::ImageFormat::Png) if png_shows_as_decoded(body) => (Stored::Bytes(body.to_vec()), "image/png"),
         _ => (Stored::Png(img), "image/png"),
     };
     files.insert("original.png", original);
@@ -531,16 +1106,15 @@ fn compress(
 
     let json = format!(
         concat!(
-            "{{\"id\":{id},\"w\":{w},\"h\":{h},\"mp\":{mp:.2},\"upload_bytes\":{ub},\"mode\":\"{mode}\",",
+            "{{\"id\":{id},\"w\":{w},\"h\":{h},\"mp\":{mp:.2},\"upload_bytes\":{ub},\"mode\":\"{mode}\",\"speed\":\"{speed}\",\"metric\":\"{qmetric}\",",
             "\"ref\":{{\"id\":\"{rid}\",\"name\":\"{rname}\",\"file\":\"{rfile}\",\"view\":\"{rview}\"}},",
             "\"jpeg\":{{\"q\":{jq},\"bytes\":{jbytes},\"ssim\":{jssim:.5},\"psnr\":{jpsnr:.3},\"ms\":{jms:.1}}},",
-            "\"ai\":{{\"q\":{aq},\"bytes\":{abytes},\"ssim\":{assim:.5},\"psnr\":{apsnr:.3},\"ms\":{ams:.1},\"search_steps\":{steps},\"one_shot\":{one_shot_used}}},",
+            "\"ai\":{{\"q\":{aq},\"bytes\":{abytes},\"ssim\":{assim:.5},\"psnr\":{apsnr:.3},\"ms\":{ams:.1},\"search_steps\":{steps},\"probes\":{probes},\"probe_share\":{pshare:.3},\"ms_alone\":{alone},\"full_encodes\":{fulls},\"one_shot\":{one_shot}}},",
             "\"strengths\":[{strengths}],\"share\":[{share}],",
             "\"timings_ms\":{{\"load\":{t_load:.0},\"reference\":{t_ref:.0},\"search\":{t_search:.0},\"finish\":{t_finish:.0}}},",
             "\"total_ms\":{tms:.0}}}"
         ),
         t_load = t_load,
-        one_shot_used = one_shot_used,
         t_ref = t_ref,
         t_search = t_search,
         t_finish = t_finish,
@@ -549,7 +1123,10 @@ fn compress(
         h = h0,
         mp = mp,
         ub = body.len(),
-        mode = if same_size { "same_size" } else { "same_quality" },
+        mode = if same_size { "same_size" } else if exact_full { "exact" } else if table_only { "table" } else { "same_quality" },
+        speed = if q_probe.is_some() { "oneshot" } else if fast { "fast" } else { "exact" },
+        one_shot = q_probe.is_some(),
+        qmetric = qmetric,
         rid = codec.0,
         rname = ref_name,
         rfile = ref_file,
@@ -565,6 +1142,11 @@ fn compress(
         apsnr = apsnr,
         ams = ai_ms,
         steps = steps,
+        probes = probes,
+        pshare = probe_share,
+        alone = ms_alone,
+        // without probes every try was a full encode
+        fulls = if probes > 0 || q_probe.is_some() { full_encodes } else { steps },
         strengths = strengths.join(","),
         share = share.join(","),
         tms = t_all.elapsed().as_secs_f64() * 1000.0,
@@ -630,7 +1212,7 @@ pub fn match_jpeg(img: &RgbImage, jq: u8, cfg: &Config, strat: &Strategy, guess:
 fn encode_app(img: &RgbImage, q: u8, cfg: &Config, strat: &Strategy) -> Encoded {
     encode_image(
         img,
-        &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, strip: cfg.strip },
+        &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, big32: cfg.big32, dcmed: cfg.dcmed, epf: cfg.epf, grad: cfg.grad, dcfine: cfg.dcfine, strip: cfg.strip },
     )
 }
 
@@ -683,7 +1265,7 @@ fn one_shot_size(img: &RgbImage, max_bytes: usize, q0: u8, cfg: &Config, strat: 
 /// Where [`one_shot_size`] starts: the largest AIQ quality whose file is no larger than the
 /// reference codec's at quality `jq`, both measured on the same sample of the photo.
 pub fn probe_q_size(img: &RgbImage, refc: &str, jq: u8, cfg: &Config, strat: &Strategy) -> Result<Option<u8>, String> {
-    let Some(m) = mosaic(img) else { return Ok(None) };
+    let Some(m) = sample_mosaic(img) else { return Ok(None) };
     let rb = encode_reference(refc, &m, jq)?.file.len();
     let (found, _) = search_q(true, Some(typical_q(jq)), |q| (encode_app(&m, q, cfg, strat).bytes.len() <= rb, ()));
     Ok(Some(found.map_or(1, |(q, _)| q)))
@@ -701,14 +1283,14 @@ fn typical_q(jq: u8) -> u8 {
 }
 
 /// Where [`one_shot`] starts: the AIQ quality that matches reference codec `refc` at
-/// quality `jq`, found on a sample of the photo ([`mosaic`], against the reference codec on
+/// quality `jq`, found on a sample of the photo ([`sample_mosaic`], against the reference codec on
 /// the same sample, searching from [`typical_q`]). Measured against the exact search on the
 /// whole photo (CLIC 2 MP, Kodak 0.4 MP, CLIC enlarged to 8 MP; 176 cases): the same
 /// quality in 74%, one or more steps too high in 21%, too low in 5% (one_shot then steps
 /// up): 1.13 full encodes on average, files ~1.3% larger, never below the reference.
 /// None if the photo is too small to sample.
 pub fn probe_q(img: &RgbImage, refc: &str, jq: u8, cfg: &Config, strat: &Strategy) -> Result<Option<u8>, String> {
-    let Some(m) = mosaic(img) else { return Ok(None) };
+    let Some(m) = sample_mosaic(img) else { return Ok(None) };
     let (r, mref) = rayon::join(|| encode_reference(refc, &m, jq), || color::SsimRef::new(&color::rgb_to_y(&m)));
     let js = mref.ssim(&color::rgb_to_y(&r?.decoded));
     Ok(Some(search_ssim(&m, &mref, js, Some(typical_q(jq)), cfg, strat).0))
@@ -718,7 +1300,7 @@ pub fn probe_q(img: &RgbImage, refc: &str, jq: u8, cfg: &Config, strat: &Strateg
 /// at least every 4th tile), picked on a diagonal lattice (so every region and row/column
 /// position is represented) and packed into a roughly square image. None if the photo is
 /// too small for sampling to pay off (under ~24 tiles).
-pub fn mosaic(img: &RgbImage) -> Option<RgbImage> {
+pub fn sample_mosaic(img: &RgbImage) -> Option<RgbImage> {
     const T: u32 = 64;
     let (tw, th) = (img.width() / T, img.height() / T);
     let pick = |step: u32| -> Vec<(u32, u32)> { (0..th).flat_map(|ty| (0..tw).map(move |tx| (tx, ty))).filter(|(tx, ty)| (tx + 3 * ty) % step == 0).collect() };

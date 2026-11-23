@@ -12,7 +12,7 @@ on:
   push:
     branches: ['main', 'masaustu']
     tags: ['v*']
-    paths-ignore: ['**.md', 'docs/site/**', 'scripts/**', '.devcontainer/**']
+    paths-ignore: ['**.md', 'docs/**', 'scripts/**']
   workflow_dispatch:
 
 concurrency:
