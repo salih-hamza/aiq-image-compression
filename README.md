@@ -1,5 +1,7 @@
 # AIQ — AI-guided adaptive quantization for photos
 
+🇹🇷 **Türkçe özet ve kurulum: [BENIOKU.md](BENIOKU.md)**
+
 **AIQ** is a small DCT image codec, written in Rust, in which a tiny neural network decides,
 **for every 8×8 block of a photo, how strongly that block should be quantized.**
 Blocks the eye will scrutinise (smooth skies, skin, edges) keep their detail; blocks where

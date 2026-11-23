@@ -1149,7 +1149,8 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
     // colour map of the chosen tables over a grey copy of the image
     let (w, h) = (img.width(), img.height());
     let bw = (w as usize + 7) / 8;
-    let pal = [[40u8, 110, 255], [40, 200, 80], [250, 210, 30], [235, 50, 40]];
+    // fine (blue) -> coarse (purple); one colour per table, up to MAX_MODES = 8
+    let pal = [[40u8, 110, 255], [40, 190, 230], [40, 200, 80], [160, 215, 40], [250, 210, 30], [250, 140, 30], [235, 50, 40], [170, 40, 160]];
     let mut map = RgbImage::new(w, h);
     for y in 0..h {
         for x in 0..w {
@@ -1214,7 +1215,7 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
     save(&zoom(best.0, best.1), "5_zoom_most_improved.png")?;
     save(&zoom(worst.0, worst.1), "6_zoom_most_worse.png")?;
     let tot = ad.luma_modes.len().max(1);
-    let colours = ["blue", "green", "yellow", "red", "purple", "cyan", "orange", "white"];
+    let colours = ["blue", "cyan", "green", "lime", "yellow", "orange", "red", "purple"];
     let share: Vec<String> = (0..set.n())
         .map(|m| {
             let c = ad.luma_modes.iter().filter(|&&x| x as usize == m).count() as f64;
