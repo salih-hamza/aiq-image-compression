@@ -786,6 +786,46 @@ fn quantize(coef: &[f32; 64], step: &[f32; 64], dc_pred: f32) -> QBlock {
     QBlock { q, rec, dist }
 }
 
+/// AIQ_RDOQ: lambda of the rate-distortion optimised quantization, in squared step units per
+/// bit (encoder only, no format change; 0 = plain rounding).
+pub fn rdoq_lambda() -> f32 {
+    static T: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *T.get_or_init(|| {
+        std::env::var("AIQ_RDOQ").ok().and_then(|v| v.parse().ok()).filter(|v: &f32| v.is_finite() && *v >= 0.0).unwrap_or(RDOQ_DEFAULT)
+    })
+}
+/// Default RDOQ lambda (squared steps per bit). Kodak 24, 8 qualities, vs JPEG (2026-11-23):
+/// aiq_v3 PSNR-RGB -39.7 -> -41.7 %, SSIM -28.7 -> -29.7 %, SSIMULACRA2 -25.2 -> -28.9 %;
+/// aiq_v4 -21.7 -> -21.3 %, -19.3 -> -19.5 %, -42.7 -> -44.3 %. (Distortion in pixel units
+/// instead of step units was clearly worse on aiq_v4's PSNR-HVS tables.)
+pub const RDOQ_DEFAULT: f32 = 0.03;
+
+/// Greedy RDOQ of one block: from the highest-frequency non-zero AC coefficient down to k = 1,
+/// lower a magnitude by one when (x - q)^2 + lam * bits gets smaller. `x` = coefficient / step
+/// in zigzag order (index 0, the DC, is left alone); `bits` estimates the block's bits with the
+/// coder's current contexts. Returns whether anything changed.
+fn rdoq(q: &mut [i32], x: &[f32], lam: f32, bits: &mut dyn FnMut(&[i32]) -> f32) -> bool {
+    let mut b0 = bits(q);
+    let mut changed = false;
+    for k in (1..q.len()).rev() {
+        let a = q[k];
+        if a == 0 {
+            continue;
+        }
+        let c = a - a.signum();
+        let dd = (x[k] - c as f32).powi(2) - (x[k] - a as f32).powi(2);
+        q[k] = c;
+        let b1 = bits(q);
+        if dd + lam * (b1 - b0) < 0.0 {
+            b0 = b1;
+            changed = true;
+        } else {
+            q[k] = a;
+        }
+    }
+    changed
+}
+
 fn dequantize(q: &[i32; 64], step: &[f32; 64], dc_pred: f32) -> [f32; 64] {
     let mut rec = [0f32; 64];
     rec[0] = dc_pred + q[0] as f32 * step[0];
@@ -1587,6 +1627,30 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                         mode_bits += e.bits as f64;
                         code_mode(&mut enc, &mut cx.mode[mctx], nb, m);
                     }
+                    let mut qb = qb;
+                    let rl = rdoq_lambda();
+                    if rl > 0.0 {
+                        let st = &t.step[m];
+                        let zz = &d32.zigzag;
+                        let c32 = d32.forward(&blk32);
+                        let (mut x, mut sz) = (vec![0f32; 1024], vec![0f32; 1024]);
+                        for k in 0..1024 {
+                            sz[k] = step32(st, zz[k]);
+                            x[k] = c32[zz[k]] / sz[k];
+                        }
+                        let mut bits = |q: &[i32]| {
+                            let mut tmp = q.to_vec();
+                            let mut e = CostEst::new();
+                            code_block32(&mut e, &mut cx, m, &mut tmp);
+                            e.bits
+                        };
+                        if rdoq(&mut qb.q, &x, rl, &mut bits) {
+                            for k in 1..1024 {
+                                let i = zz[k];
+                                qb.rec[i] = qb.q[k] as f32 * step32(st, i);
+                            }
+                        }
+                    }
                     let mut qq = qb.q.clone();
                     code_block32(&mut enc, &mut cx, m, &mut qq);
                     let px = d32.inverse(&qb.rec);
@@ -1807,6 +1871,30 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                         mode_bits += e.bits as f64;
                         code_mode(&mut enc, &mut cx.mode[mctx], nb, m);
                     }
+                    let mut qb = qb;
+                    let rl = rdoq_lambda();
+                    if rl > 0.0 {
+                        let st = &t.step[m];
+                        let zz = &d16.zigzag;
+                        let c16 = d16.forward(&blk16);
+                        let (mut x, mut sz) = ([0f32; 256], [0f32; 256]);
+                        for k in 0..256 {
+                            sz[k] = step16(st, zz[k]);
+                            x[k] = c16[zz[k]] / sz[k];
+                        }
+                        let mut bits = |q: &[i32]| {
+                            let mut tmp: [i32; 256] = q.try_into().unwrap();
+                            let mut e = CostEst::new();
+                            code_block16(&mut e, &mut cx, m, &mut tmp);
+                            e.bits
+                        };
+                        if rdoq(&mut qb.q, &x, rl, &mut bits) {
+                            for k in 1..256 {
+                                let i = zz[k];
+                                qb.rec[i] = qb.q[k] as f32 * step16(st, i);
+                            }
+                        }
+                    }
                     let mut qq = qb.q;
                     code_block16(&mut enc, &mut cx, m, &mut qq);
                     let px = d16.inverse(&qb.rec);
@@ -1930,9 +2018,31 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                 mode_bits += e.bits as f64;
                 code_mode(&mut enc, &mut cx.mode[mctx], nb, mode);
             }
-            let mut qq = qb.q;
+            let mut qb = qb;
             let nbm = v4.then(|| neighbours(&seen, bw, bx, by, &t.step[mode]));
             let spm = if v4 { sign_pred(&recon, bx, by, &t.step[mode], pred) } else { None };
+            let rl = rdoq_lambda();
+            if rl > 0.0 {
+                let st = &t.step[mode];
+                let (mut x, mut sz) = ([0f32; 64], [0f32; 64]);
+                for k in 0..64 {
+                    sz[k] = st[ZIGZAG[k]];
+                    x[k] = coef[ZIGZAG[k]] / sz[k];
+                }
+                let mut bits = |q: &[i32]| {
+                    let mut tmp: [i32; 64] = q.try_into().unwrap();
+                    let mut e = CostEst::new();
+                    code_block(&mut e, &mut cx, mode, &mut tmp, nbm.as_ref(), spm.as_ref());
+                    e.bits
+                };
+                if rdoq(&mut qb.q, &x, rl, &mut bits) {
+                    for k in 1..64 {
+                        let i = ZIGZAG[k];
+                        qb.rec[i] = qb.q[k] as f32 * st[i];
+                    }
+                }
+            }
+            let mut qq = qb.q;
             code_block(&mut enc, &mut cx, mode, &mut qq, nbm.as_ref(), spm.as_ref());
             if v4 {
                 seen[idx] = seen_of(&qb.q, &t.step[mode]);

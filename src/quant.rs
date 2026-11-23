@@ -190,5 +190,19 @@ pub fn tables(set: &TableSet, kind: PlaneKind, q: u8, k_lambda: f32) -> Tables {
     // which otherwise penalises chroma bits ~2.5x harder than luma and washes out subtle colours.
     let lam_step = scaled(&BASE_TABLES[0].luma, s, 1.0);
     let ms: f32 = lam_step.iter().map(|v| v * v).sum::<f32>() / 64.0;
-    Tables { step, ref_step, lambda: k_lambda * ms }
+    // experiment switch: lambda grows with (mean-square step)^p instead of p = 1; same value at q50
+    let p = lam_pow();
+    let lambda = if p == 1.0 {
+        k_lambda * ms
+    } else {
+        let ms50: f32 = scaled(&BASE_TABLES[0].luma, 1.0, 1.0).iter().map(|v| v * v).sum::<f32>() / 64.0;
+        k_lambda * ms50 * (ms / ms50).powf(p)
+    };
+    Tables { step, ref_step, lambda }
+}
+
+/// AIQ_LAM_POW (encoder-only test switch, default 1): exponent of the step in lambda.
+fn lam_pow() -> f32 {
+    static P: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *P.get_or_init(|| std::env::var("AIQ_LAM_POW").ok().and_then(|v| v.parse().ok()).filter(|p: &f32| p.is_finite()).unwrap_or(1.0))
 }
