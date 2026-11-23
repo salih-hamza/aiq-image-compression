@@ -207,6 +207,8 @@ struct App {
     job: u64,
     status: String,
     error: Option<String>,
+    /// last save: what was written and how much smaller it is (shown in green)
+    saved: Option<String>,
     history: Vec<Hist>,
 }
 
@@ -237,6 +239,7 @@ impl App {
             job: 0,
             status: String::new(),
             error: None,
+            saved: None,
             history: Vec::new(),
         };
         if let Some(p) = first {
@@ -266,6 +269,7 @@ impl App {
 
     fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
         self.error = None;
+        self.saved = None;
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         let file_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if ext == "aiq" {
@@ -289,6 +293,7 @@ impl App {
     fn compress(&mut self, ctx: &egui::Context) {
         let set = self.settings();
         let Doc::Photo(p) = &self.doc else { return };
+        self.saved = None;
         self.job += 1;
         let guess = p.guess.as_ref().filter(|(s, _)| s.same_kind(&set)).map(|(s, q)| (*q as i32 + set.level as i32 - s.level as i32).clamp(1, 100) as u8);
         let (job, img, eng) = (self.job, p.orig.clone(), self.engine.clone());
@@ -394,8 +399,8 @@ impl App {
         }
     }
 
-    /// Save dialog for `bytes` (or, with `img`, a PNG of it).
-    fn save(&mut self, title: &str, ext: &str, name: String, bytes: Option<&[u8]>, img: Option<&RgbImage>) {
+    /// Save dialog for `bytes` (or, with `img`, a PNG of it). Returns the file and its size.
+    fn save(&mut self, title: &str, ext: &str, name: String, bytes: Option<&[u8]>, img: Option<&RgbImage>) -> Option<(PathBuf, u64)> {
         let mut d = rfd::FileDialog::new().set_title(title).add_filter(ext.to_uppercase(), &[ext]).set_file_name(name);
         if let Some(dir) = self.current_path().and_then(|p| p.parent()) {
             d = d.set_directory(dir);
@@ -405,20 +410,57 @@ impl App {
             let r = match (bytes, img) {
                 (Some(b), _) => std::fs::write(&out, b).map_err(|e| e.to_string()),
                 (None, Some(i)) => i.save(&out).map_err(|e| e.to_string()),
-                _ => return,
+                _ => return None,
             };
             match r {
-                Ok(()) => self.status = format!("Kaydedildi: {}", out.display()),
+                Ok(()) => {
+                    self.error = None;
+                    let n = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                    return Some((out, n));
+                }
                 Err(e) => self.error = Some(format!("{}: {e}", out.display())),
             }
         }
+        None
+    }
+
+    /// "Kaydedildi" line for a saved file of `n` bytes: its size and how much smaller it is than
+    /// the photo's own file, the raw (uncompressed) picture and, for the AI file, the reference.
+    fn saved_note(&mut self, out: &Path, n: u64, vs_ref: Option<(&str, usize)>) {
+        let Doc::Photo(p) = &self.doc else {
+            self.saved = Some(format!("Kaydedildi: {} · {}", out.display(), size_text(n)));
+            return;
+        };
+        let raw = (p.shown.w * p.shown.h * 3) as f64;
+        let pct = |base: f64| {
+            let v = (1.0 - n as f64 / base.max(1.0)) * 100.0;
+            if v >= 0.0 { format!("%{v:.0} küçük") } else { format!("%{:.0} büyük", -v) }
+        };
+        let mut t = format!(
+            "✔ Kaydedildi: {} · {} · orijinal dosyadan ({}) {} · ham görüntüden ({}) {} (1:{:.0})",
+            file_name(out),
+            size_text(n),
+            size_text(p.file_bytes),
+            pct(p.file_bytes as f64),
+            size_text(raw as u64),
+            pct(raw),
+            raw / (n.max(1) as f64)
+        );
+        if let Some((name, b)) = vs_ref {
+            t += &format!(" · {name} dosyasından ({}) {}", size_text(b as u64), pct(b as f64));
+        }
+        self.status = format!("Kaydedildi: {}", out.display());
+        self.saved = Some(t);
     }
 
     fn save_aiq(&mut self) {
         let Doc::Photo(p) = &self.doc else { return };
         let Some(r) = &p.result else { return };
         let (name, bytes) = (format!("{}.aiq", stem(&p.path)), r.c.ai.bytes.clone());
-        self.save(".aiq olarak kaydet", "aiq", name, Some(&bytes), None);
+        let (rname, rbytes) = (r.c.codec.1, r.c.ref_file.len());
+        if let Some((out, n)) = self.save(".aiq olarak kaydet", "aiq", name, Some(&bytes), None) {
+            self.saved_note(&out, n, Some((rname, rbytes)));
+        }
     }
 
     fn save_ref(&mut self) {
@@ -427,7 +469,9 @@ impl App {
         let ext = Path::new(r.c.codec.2).extension().and_then(|e| e.to_str()).unwrap_or("jpg").to_string();
         let (name, bytes) = (format!("{}.{ext}", stem(&p.path)), r.c.ref_file.clone());
         let title = format!("{} dosyasını kaydet", r.c.codec.1);
-        self.save(&title, &ext, name, Some(&bytes), None);
+        if let Some((out, n)) = self.save(&title, &ext, name, Some(&bytes), None) {
+            self.saved_note(&out, n, None);
+        }
     }
 
     fn save_png(&mut self) {
@@ -439,7 +483,9 @@ impl App {
             },
             Doc::Empty => return,
         };
-        self.save("PNG olarak kaydet", "png", name, None, Some(&img));
+        if let Some((out, n)) = self.save("PNG olarak kaydet", "png", name, None, Some(&img)) {
+            self.saved_note(&out, n, None);
+        }
     }
 
     /// First rows: open, quality, mode / speed / metric / reference, Create.
@@ -639,8 +685,16 @@ impl App {
             }
             if has {
                 ui.separator();
-                save_aiq = ui.button("💾  .aiq kaydet…").clicked();
-                save_ref = ui.button(format!("💾  {refname} kaydet…")).clicked();
+                let (ab, jb, ob) = match &self.doc {
+                    Doc::Photo(p) => p.result.as_ref().map_or((0, 0, 0), |r| (r.c.ai.bytes.len() as u64, r.c.ref_file.len() as u64, p.file_bytes)),
+                    _ => (0, 0, 0),
+                };
+                let lbl = |b: u64| {
+                    let v = (1.0 - b as f64 / ob.max(1) as f64) * 100.0;
+                    if v >= 0.0 { format!("{}, −%{v:.0}", size_text(b)) } else { format!("{}, +%{:.0}", size_text(b), -v) }
+                };
+                save_aiq = ui.button(format!("💾  .aiq kaydet ({})…", lbl(ab))).on_hover_text("Boyut ve orijinal dosyaya göre küçülme").clicked();
+                save_ref = ui.button(format!("💾  {refname} kaydet ({})…", lbl(jb))).on_hover_text("Boyut ve orijinal dosyaya göre küçülme").clicked();
                 save_png = ui.button("🖼  AI'ı PNG kaydet…").clicked();
             }
         });
@@ -752,6 +806,9 @@ impl eframe::App for App {
             ui.add_space(2.0);
             if let Some(e) = &self.error {
                 ui.colored_label(BAD, e);
+            }
+            if let Some(t) = &self.saved {
+                ui.label(egui::RichText::new(t).color(GOOD).strong());
             }
             self.history_table(ui);
             self.status_bar(ui);
