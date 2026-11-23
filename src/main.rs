@@ -33,7 +33,7 @@ aiq — AI-guided adaptive quantization codec
   aiq encode <in.png> <out.aiq> [--q 50] [--mode oracle|fixed0..3|rule=FILE|model=FILE] [--k 0.02]
   aiq decode <in.aiq> <out.png>
   aiq bench  <image dir> [--q 25,40,55,70,85] [--modes fixed1,oracle,...] [--k 0.02] [--limit N] [--verify]
-  aiq gen-data <image dir> <out.bin> [--q 25,40,55,70,85] [--sample 0.02] [--k 0.02] [--limit N]
+  aiq gen-data <image dir> <out.bin> [--q 25,40,55,70,85] [--sample 0.02] [--k 0.02] [--strip 0] [--cfl] [--limit N]
   aiq demo <in.png> <out dir> [--q 40] [--mode oracle] [--k 0.02]
        same file size: fixed table vs per-block choice, plus a colour map of the chosen tables
   aiq abtest <a.png,b.png,...> <out dir> [--q 30] [--mode model=FILE]
@@ -1353,6 +1353,8 @@ fn cmd_gen_data(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
     let k: f32 = kval(o, met)?;
     let rate: f32 = get(o, "sample", 0.02f32)?;
     let limit: usize = get(o, "limit", usize::MAX)?;
+    let strip: usize = get(o, "strip", 0)?;
+    let cfl = o.contains_key("cfl");
     let set = table_set(o)?;
     if set.n() > dataset::DATA_MODES {
         return Err(format!("the data format holds at most {} modes", dataset::DATA_MODES));
@@ -1364,8 +1366,10 @@ fn cmd_gen_data(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
         return Err("--teacher must be an oracle variant".into());
     }
     let files = list_images(dir, limit)?;
+    let mix = std::env::var("AIQ_MIX").unwrap_or_else(|_| "0".into());
+    let lpow = std::env::var("AIQ_LAM_POW").unwrap_or_else(|_| "1".into());
     println!(
-        "gen-data: {} images, q = {:?}, sample rate {rate}, k = {k}, metric = {met:?}, tables = {}, teacher = {}",
+        "gen-data: {} images, q = {:?}, sample rate {rate}, k = {k}, metric = {met:?}, strip = {strip}, cfl = {cfl}, mix = {mix}, lam_pow = {lpow}, tables = {}, teacher = {}",
         files.len(),
         qs,
         set.describe(),
@@ -1400,8 +1404,8 @@ fn cmd_gen_data(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
                         dcfine: false,
                         full_chroma: false,
                         xyb: false,
-                        cfl: false,
-                        strip: 0,
+                        cfl,
+                        strip,
                     };
                     v.extend(encode_image(&img, &prm).samples);
                 }

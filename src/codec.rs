@@ -876,6 +876,19 @@ fn write_block(recon: &mut Plane, bx: usize, by: usize, px: &[f32; 64]) {
 }
 
 // ---------------------------------------------------------------- distortion metrics
+/// AIQ_MIX = w (encoder / teacher test switch, default 0): the SSIM metric's distortion becomes
+/// (1 - w) * SSIM loss + w * SSE (both in SSE units), so the choices keep flat areas' accuracy.
+fn mix_w() -> f32 {
+    static T: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *T.get_or_init(|| std::env::var("AIQ_MIX").ok().and_then(|v| v.parse().ok()).filter(|w: &f32| (0.0..=1.0).contains(w)).unwrap_or(0.0))
+}
+
+#[inline]
+fn mixd(ssim_loss: f32, sse: f32) -> f32 {
+    let w = mix_w();
+    if w == 0.0 { ssim_loss } else { (1.0 - w) * ssim_loss + w * sse }
+}
+
 /// What the oracle minimises on the luma plane (chroma always uses SSE).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Metric {
@@ -1445,7 +1458,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                         }
                         let mut tmp = qb.q;
                         code_block(&mut est, cx, m, &mut tmp, None, None);
-                        let dist = if use_ssim { (1.0 - block_ssim(b8, &d.inverse(&qb.rec))) * norm } else { qb.dist };
+                        let dist = if use_ssim { mixd((1.0 - block_ssim(b8, &d.inverse(&qb.rec))) * norm, qb.dist) } else { qb.dist };
                         let j = dist + lam * est.bits;
                         if j < best.2 {
                             best = (m, qb.rec[0], j);
@@ -1568,7 +1581,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                         }
                         let mut tmp = qb.q;
                         code_block16(&mut est, &mut cx, m, &mut tmp);
-                        let dist = if use_ssim { tiles_ssim_loss(&b16r, &d16.inverse(&qb.rec), 16) * norm } else { qb.dist };
+                        let dist = if use_ssim { mixd(tiles_ssim_loss(&b16r, &d16.inverse(&qb.rec), 16) * norm, qb.dist) } else { qb.dist };
                         let j = dist + lam * est.bits;
                         if best16.map_or(true, |b| j < b.2) {
                             best16 = Some((m, qb.dc8, j));
@@ -1604,7 +1617,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                         }
                         let mut tmp = qb.q.clone();
                         code_block32(&mut est, &mut cx, m, &mut tmp);
-                        let dist = if use_ssim { tiles_ssim_loss(&blk32r, &d32.inverse(&qb.rec), 32) * norm } else { qb.dist };
+                        let dist = if use_ssim { mixd(tiles_ssim_loss(&blk32r, &d32.inverse(&qb.rec), 32) * norm, qb.dist) } else { qb.dist };
                         let j = dist + lam * est.bits;
                         if j < j32 {
                             j32 = j;
@@ -1747,7 +1760,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                                     let (a, b) = quad8(&blk16r, &px, dx, dy);
                                     loss += 1.0 - block_ssim(&a, &b);
                                 }
-                                loss * norm
+                                mixd(loss * norm, qb.dist)
                             } else {
                                 qb.dist
                             };
@@ -1769,7 +1782,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                                 code_mode(&mut est, &mut cx.mode[sctx], nb, m);
                                 let mut tmp = qb.q;
                                 code_block(&mut est, cx, m, &mut tmp, None, None);
-                                let dist = if use_ssim { (1.0 - block_ssim(b8, &d.inverse(&qb.rec))) * norm } else { qb.dist };
+                                let dist = if use_ssim { mixd((1.0 - block_ssim(b8, &d.inverse(&qb.rec))) * norm, qb.dist) } else { qb.dist };
                                 let j = dist + lam * est.bits;
                                 if j < best.2 {
                                     best = (m, qb.rec[0], j, 0);
@@ -1810,7 +1823,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                             }
                             let mut tmp = qb.q;
                             code_block(&mut est, cx, m, &mut tmp, None, None);
-                            let dist = if use_ssim { (1.0 - block_ssim(b8, &d.inverse(&qb.rec))) * norm } else { qb.dist };
+                            let dist = if use_ssim { mixd((1.0 - block_ssim(b8, &d.inverse(&qb.rec))) * norm, qb.dist) } else { qb.dist };
                             let z = qb.q[1..].iter().filter(|v| **v != 0).count();
                             (m, qb.rec[0], dist + lam * est.bits, z)
                         });
@@ -1846,7 +1859,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                                         let (a, b) = quad8(&blk16r, &px, dx, dy);
                                         loss += 1.0 - block_ssim(&a, &b);
                                     }
-                                    loss * norm
+                                    mixd(loss * norm, qb.dist)
                                 } else {
                                     qb.dist
                                 };
@@ -1958,7 +1971,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                                 }
                                 loss /= cnt;
                             }
-                            loss * norm
+                            mixd(loss * norm, qb.dist)
                         } else {
                             qb.dist
                         };
@@ -2955,6 +2968,24 @@ mod tests_grad {
                 }
             }
         }
+    }
+
+    /// Oracle sampling with strips and CfL collects both luma and chroma samples and round-trips.
+    #[test]
+    fn oracle_strip_cfl_collects_samples() {
+        let set = TableSet::parse("msssim:0.5,msssim:0.9,msssim:1.6,msssim:3.7").unwrap();
+        let strat = Strategy::Oracle(crate::select::OracleOpts::default());
+        let img = photo(96, 80);
+        let e = encode_image(
+            &img,
+            &EncodeParams { q: 60, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 1.0, seed: 42, deblock: false, big: false, big32: false, dcmed: false, epf: false, grad: false, dcfine: false, full_chroma: false, xyb: false, cfl: true, strip: 64 },
+        );
+        let luma_n = e.samples.iter().filter(|s| s.kind == 0).count();
+        let chroma_n = e.samples.iter().filter(|s| s.kind == 1).count();
+        assert_eq!(luma_n, 12 * 10, "expected one sample per luma 8x8 block");
+        assert_eq!(chroma_n, 2 * 6 * 5, "expected one sample per chroma 8x8 block");
+        let dec = decode_image(&e.bytes).unwrap();
+        assert_eq!(dec.as_raw(), e.to_rgb().as_raw());
     }
 }
 

@@ -264,10 +264,10 @@ impl Mlp {
         cur
     }
 
-    /// Allocation-free forward pass on stack buffers (layers up to 128 wide).
+    /// Allocation-free forward pass on stack buffers (layers up to 256 wide).
     pub fn pick(&self, x: &[f32]) -> usize {
-        let mut a = [0f32; 128];
-        let mut b = [0f32; 128];
+        let mut a = [0f32; 256];
+        let mut b = [0f32; 256];
         let mut n = x.len();
         a[..n].copy_from_slice(x);
         let nl = self.layers.len();
@@ -356,8 +356,8 @@ impl Mlp {
         if layers.first().map(|l| l.nin) != Some(NIN) || layers.last().map_or(true, |l| l.nout > MODEL_MODES) {
             return Err(format!("model must have {NIN} inputs and at most {MAX_MODES} outputs (old model? retrain)"));
         }
-        if layers.iter().any(|l| l.nout > 128) {
-            return Err("layers wider than 128 are not supported".into());
+        if layers.iter().any(|l| l.nout > 256) {
+            return Err("layers wider than 256 are not supported".into());
         }
         Ok(Mlp { layers })
     }
