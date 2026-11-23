@@ -988,6 +988,11 @@ pub struct EncodeParams<'a> {
     pub dcfine: bool,
     /// Full-resolution 4:4:4 chroma (AIQ6, feature bit 2): no 2x chroma subsampling.
     pub full_chroma: bool,
+    /// XYB colour space (AIQ6, feature bit 3): JPEG XL's opsin space, Y / X / B-Y planes.
+    pub xyb: bool,
+    /// Chroma-from-luma (AIQ6, feature bit 4): chroma predicted per 16x16 block from the luma
+    /// reconstruction, only the residual is coded.
+    pub cfl: bool,
     /// AIQ4/AIQ6 strips (2026-11-21): luma pixel rows per horizontal strip (a multiple of 32;
     /// 0 = whole planes). Every strip of every plane is coded on its own (own range coder and
     /// contexts, no prediction from the strip above), so encoder and decoder can work on all
@@ -2189,6 +2194,8 @@ pub struct Encoded {
     pub signal_bits: [f64; 2],
     /// true = 4:4:4 full-resolution chroma, false = 4:2:0
     pub full_chroma: bool,
+    /// XYB prototype (AIQ_XYB): planes are Y, X, B-Y
+    pub xyb: bool,
 }
 
 impl Encoded {
@@ -2203,8 +2210,126 @@ impl Encoded {
         color::psnr(self.mse_y)
     }
     pub fn to_rgb(&self) -> RgbImage {
+        if self.xyb {
+            return color::xyb_to_rgb(&self.planes[0], &self.planes[1], &self.planes[2], self.w, self.h, self.full_chroma);
+        }
         color::ycc_to_rgb_mode(&self.planes[0], &self.planes[1], &self.planes[2], self.w, self.h, self.full_chroma)
     }
+}
+
+/// CfL block size in chroma pixels (AIQ6 feature bit 4).
+pub const CFL_B: usize = 16;
+
+/// CfL alpha blocks per row of a padded chroma plane of width `pw`.
+fn cfl_cols(pw: usize) -> usize {
+    (pw + CFL_B - 1) / CFL_B
+}
+
+/// Luma reconstruction at chroma resolution (2x2 mean for 4:2:0), as both sides compute it.
+#[inline]
+fn cfl_luma(yrec: &Plane, x: usize, y: usize, full: bool) -> f32 {
+    if full {
+        yrec.at(x, y)
+    } else {
+        0.25 * (yrec.at(2 * x, 2 * y) + yrec.at(2 * x + 1, 2 * y) + yrec.at(2 * x, 2 * y + 1) + yrec.at(2 * x + 1, 2 * y + 1))
+    }
+}
+
+/// Encoder: per CFL_B x CFL_B block of chroma plane `c` (padded size), the least-squares
+/// slope of the mean-free chroma on the mean-free luma reconstruction, rounded to 1/8 in
+/// [-2, 2]; 0 when the prediction would not lower the block's squared error. Returned as
+/// indices 0..=32 (16 = no prediction), raster order.
+fn cfl_alphas(yrec: &Plane, c: &Plane, full: bool) -> Vec<u8> {
+    let (pw, ph) = ((c.w + 7) / 8 * 8, (c.h + 7) / 8 * 8);
+    let (cols, rows) = (cfl_cols(pw), cfl_cols(ph));
+    let mut out = vec![16u8; cols * rows];
+    for r in 0..rows {
+        for k in 0..cols {
+            let (bx, by) = (k * CFL_B, r * CFL_B);
+            let (x1, y1) = ((bx + CFL_B).min(pw), (by + CFL_B).min(ph));
+            let n = ((x1 - bx) * (y1 - by)) as f32;
+            let (mut ml, mut mc) = (0f32, 0f32);
+            for y in by..y1 {
+                for x in bx..x1 {
+                    ml += cfl_luma(yrec, x, y, full);
+                    mc += c.at(x, y);
+                }
+            }
+            ml /= n;
+            mc /= n;
+            let (mut slc, mut sll) = (0f32, 0f32);
+            for y in by..y1 {
+                for x in bx..x1 {
+                    let a = cfl_luma(yrec, x, y, full) - ml;
+                    slc += a * (c.at(x, y) - mc);
+                    sll += a * a;
+                }
+            }
+            let alpha = if sll > 1e-3 { slc / sll } else { 0.0 };
+            let aq = (alpha * 8.0).round().clamp(-16.0, 16.0);
+            let a = aq / 8.0;
+            // squared-error gain of the prediction: 2 a slc - a^2 sll
+            if 2.0 * a * slc - a * a * sll > 0.0 {
+                out[r * cols + k] = (aq as i32 + 16) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Encoder and decoder: the CfL prediction alpha * (luma - block mean) at the padded chroma
+/// size `pw` x `ph` (the block's mean is kept by the coded DC).
+fn cfl_pred(yrec: &Plane, alphas: &[u8], pw: usize, ph: usize, full: bool) -> Plane {
+    let (cols, rows) = (cfl_cols(pw), cfl_cols(ph));
+    let mut pred = Plane::new(pw, ph);
+    for r in 0..rows {
+        for k in 0..cols {
+            let ai = alphas[r * cols + k];
+            if ai == 16 {
+                continue;
+            }
+            let a = (ai as f32 - 16.0) / 8.0;
+            let (bx, by) = (k * CFL_B, r * CFL_B);
+            let (x1, y1) = ((bx + CFL_B).min(pw), (by + CFL_B).min(ph));
+            let n = ((x1 - bx) * (y1 - by)) as f32;
+            let mut ml = 0f32;
+            for y in by..y1 {
+                for x in bx..x1 {
+                    ml += cfl_luma(yrec, x, y, full);
+                }
+            }
+            ml /= n;
+            for y in by..y1 {
+                for x in bx..x1 {
+                    pred.d[y * pw + x] = a * (cfl_luma(yrec, x, y, full) - ml);
+                }
+            }
+        }
+    }
+    pred
+}
+
+/// Codes the alpha indices (6-bit tree, context = whether the left block has a prediction).
+fn cfl_code_alphas<C: Coder>(c: &mut C, a: &mut [u8], cols: usize) {
+    let mut ctx = [[PROB_INIT; 64]; 2];
+    for i in 0..a.len() {
+        let left = i % cols > 0 && a[i - 1] != 16;
+        a[i] = code_tree6(c, &mut ctx[left as usize], a[i] as u32).min(32) as u8;
+    }
+}
+
+fn cfl_encode_alphas(a: &[u8], cols: usize) -> Vec<u8> {
+    let mut enc = Encoder::with_fast(true);
+    let mut v = a.to_vec();
+    cfl_code_alphas(&mut enc, &mut v, cols);
+    enc.finish()
+}
+
+fn cfl_decode_alphas(data: &[u8], n: usize, cols: usize) -> Vec<u8> {
+    let mut dec = Decoder::with_fast(data, true);
+    let mut v = vec![0u8; n];
+    cfl_code_alphas(&mut dec, &mut v, cols);
+    v
 }
 
 /// Pixel rows of strip `s` in a plane of height `h` with `rows` rows per strip.
@@ -2221,7 +2346,7 @@ fn sub_plane(p: &Plane, y0: usize, y1: usize) -> Plane {
 /// AIQ4/AIQ6: encodes every strip of every plane in parallel and puts the strips' pictures,
 /// modes and block-size maps back together into whole-plane outputs. Returns those and
 /// the coded bytes per plane per strip.
-fn encode_strips(srcs: &[&Plane; 3], prm: &EncodeParams, strip: usize) -> (Vec<PlaneOut>, Vec<Vec<Vec<u8>>>) {
+fn encode_strips(srcs: &[&Plane; 3], prm: &EncodeParams, strip: usize, which: &[usize]) -> (Vec<PlaneOut>, Vec<Vec<Vec<u8>>>) {
     use rayon::prelude::*;
     let h = srcs[0].h;
     let ns = (h + strip - 1) / strip;
@@ -2229,10 +2354,10 @@ fn encode_strips(srcs: &[&Plane; 3], prm: &EncodeParams, strip: usize) -> (Vec<P
     let norms: Vec<Option<f32>> = (0..3)
         .map(|i| {
             let p = srcs[i];
-            (i == 0).then(|| ssim_norm(p, (p.w + 7) / 8, (p.h + 7) / 8))
+            (i == 0 && which.contains(&0)).then(|| ssim_norm(p, (p.w + 7) / 8, (p.h + 7) / 8))
         })
         .collect();
-    let jobs: Vec<(usize, usize)> = (0..3).flat_map(|i| (0..ns).map(move |s| (i, s))).collect();
+    let jobs: Vec<(usize, usize)> = which.iter().flat_map(|&i| (0..ns).map(move |s| (i, s))).collect();
     let parts: Vec<PlaneOut> = jobs
         .par_iter()
         .map(|&(i, s)| {
@@ -2247,7 +2372,7 @@ fn encode_strips(srcs: &[&Plane; 3], prm: &EncodeParams, strip: usize) -> (Vec<P
     let mut outs = Vec::new();
     let mut bytes = Vec::new();
     let mut it = parts.into_iter();
-    for i in 0..3 {
+    for &i in which {
         let p = srcs[i];
         let (bw, bh) = ((p.w + 7) / 8, (p.h + 7) / 8);
         let mut recon = Plane::new(bw * 8, bh * 8);
@@ -2278,12 +2403,19 @@ fn encode_strips(srcs: &[&Plane; 3], prm: &EncodeParams, strip: usize) -> (Vec<P
 }
 
 pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
-    let ycc = if prm.full_chroma { color::rgb_to_ycc_444(img) } else { color::rgb_to_ycc(img) };
+    // XYB (AIQ6 feature bit 3): JPEG XL's colour space, Y as luma, X and B-Y as chroma
+    let ycc = if prm.xyb {
+        color::rgb_to_xyb(img, prm.full_chroma)
+    } else if prm.full_chroma {
+        color::rgb_to_ycc_444(img)
+    } else {
+        color::rgb_to_ycc(img)
+    };
     let (w, h) = (img.width() as usize, img.height() as usize);
     let srcs = [&ycc.y, &ycc.cb, &ycc.cr];
-    // The tools of the v0.5-v0.7 line only exist in AIQ6, which is always strip-coded: without
+    // The tools of the v0.5-v0.8 line only exist in AIQ6, which is always strip-coded: without
     // a strip height there is one strip per plane.
-    let tools = prm.big32 || prm.dcmed || prm.epf || prm.grad || prm.dcfine || prm.full_chroma;
+    let tools = prm.big32 || prm.dcmed || prm.epf || prm.grad || prm.dcfine || prm.full_chroma || prm.xyb || prm.cfl;
     let strip = if prm.strip > 0 {
         ((prm.strip + 31) / 32 * 32).min(1 << 16)
     } else if tools {
@@ -2292,6 +2424,7 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
         0
     };
     let mut strip_bytes: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut cfl_streams: Vec<Vec<u8>> = Vec::new();
     let outs: Vec<PlaneOut> = if strip == 0 {
         use rayon::prelude::*;
         (0..3usize)
@@ -2302,8 +2435,39 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
                 encode_plane(srcs[i], kind, &p)
             })
             .collect()
+    } else if !prm.cfl {
+        let (outs, bytes) = encode_strips(&srcs, prm, strip, &[0, 1, 2]);
+        strip_bytes = bytes;
+        outs
     } else {
-        let (outs, bytes) = encode_strips(&srcs, prm, strip);
+        // CfL (AIQ6 feature bit 4): luma first; each chroma plane is coded as the residual after
+        // the prediction alpha * (luma - mean) per 16x16 chroma block from the luma
+        // reconstruction (before the filters), the alphas in their own stream after the strips
+        let (mut outs, mut bytes) = encode_strips(&srcs, prm, strip, &[0]);
+        let yrec = &outs[0].recon;
+        let (pw, ph) = ((ycc.cb.w + 7) / 8 * 8, (ycc.cb.h + 7) / 8 * 8);
+        let alphas = [cfl_alphas(yrec, &ycc.cb, prm.full_chroma), cfl_alphas(yrec, &ycc.cr, prm.full_chroma)];
+        let preds = [cfl_pred(yrec, &alphas[0], pw, ph, prm.full_chroma), cfl_pred(yrec, &alphas[1], pw, ph, prm.full_chroma)];
+        let res = |src: &Plane, pr: &Plane| {
+            let mut r = Plane::new(src.w, src.h);
+            for y in 0..src.h {
+                for x in 0..src.w {
+                    r.d[y * src.w + x] = src.d[y * src.w + x] - pr.d[y * pr.w + x];
+                }
+            }
+            r
+        };
+        let (rcb, rcr) = (res(&ycc.cb, &preds[0]), res(&ycc.cr, &preds[1]));
+        let (oc, bc) = encode_strips(&[&ycc.y, &rcb, &rcr], prm, strip, &[1, 2]);
+        for (k, (mut o, b)) in oc.into_iter().zip(bc).enumerate() {
+            let pr = &preds[k];
+            for (v, p) in o.recon.d.iter_mut().zip(&pr.d) {
+                *v += p;
+            }
+            outs.push(o);
+            bytes.push(b);
+        }
+        cfl_streams = alphas.iter().map(|a| cfl_encode_alphas(a, cfl_cols(pw))).collect();
         strip_bytes = bytes;
         outs
     };
@@ -2388,7 +2552,7 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
     // levels and/or 16x16 blocks, otherwise exactly AIQ2 (older readers refuse what they
     // can't read).
     let epf_on = ey > 0 || ec > 0;
-    let v6 = strip > 0 && (grad_used || prm.dcfine || prm.big32 || prm.dcmed || epf_on || prm.full_chroma);
+    let v6 = strip > 0 && (grad_used || prm.dcfine || prm.big32 || prm.dcmed || epf_on || prm.full_chroma || prm.xyb || prm.cfl);
     let v4 = strip > 0 && !v6;
     let v3 = v6 || v4 || ly > 0 || lc > 0 || prm.big;
     bytes.extend_from_slice(if v6 { MAGIC6 } else if v4 { MAGIC4 } else if v3 { MAGIC3 } else { MAGIC });
@@ -2410,8 +2574,9 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
         if epf_on {
             bytes.push(ey << 4 | ec); // AIQ6 flags bit 7: EPF levels
         }
-        // AIQ6 feature byte: bit 0 = gradient restoration, bit 1 = fine DC, bit 2 = 4:4:4 full chroma
-        bytes.push(grad_used as u8 | (prm.dcfine as u8) << 1 | (prm.full_chroma as u8) << 2);
+        // AIQ6 feature byte: bit 0 = gradient restoration, bit 1 = fine DC, bit 2 = 4:4:4 full
+        // chroma, bit 3 = XYB colour space, bit 4 = chroma-from-luma (alpha streams at the end)
+        bytes.push(grad_used as u8 | (prm.dcfine as u8) << 1 | (prm.full_chroma as u8) << 2 | (prm.xyb as u8) << 3 | (prm.cfl as u8) << 4);
     }
     if strip > 0 {
         bytes.extend_from_slice(&((strip / 32) as u16).to_le_bytes());
@@ -2424,6 +2589,11 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
                 bytes.extend_from_slice(&(st.len() as u32).to_le_bytes());
                 bytes.extend_from_slice(st);
             }
+        }
+        // CfL: per chroma plane, length + range coder stream of the alphas
+        for st in &cfl_streams {
+            bytes.extend_from_slice(&(st.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(st);
         }
     } else {
         for o in &outs {
@@ -2453,7 +2623,7 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
         signal_bits[1] += o.flag_bits;
     }
     let planes: [Plane; 3] = planes.try_into().ok().unwrap();
-    Encoded { bytes, w, h, planes, mode_hist, samples, mse_y, mse_cb, mse_cr, luma_modes, luma_units, signal_bits, full_chroma: prm.full_chroma }
+    Encoded { bytes, w, h, planes, mode_hist, samples, mse_y, mse_cb, mse_cr, luma_modes, luma_units, signal_bits, full_chroma: prm.full_chroma, xyb: prm.xyb }
 }
 
 pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
@@ -2496,10 +2666,11 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
         0
     };
     // refuse features this decoder does not know (a newer encoder's step would be missing)
-    if features & !7 != 0 {
-        return Err(format!("unsupported AIQ6 feature bits {:#04x} (made by a newer AIQ)", features & !7));
+    if features & !31 != 0 {
+        return Err(format!("unsupported AIQ6 feature bits {:#04x} (made by a newer AIQ)", features & !31));
     }
     let full_chroma = features & 4 != 0;
+    let (xyb, cfl) = (features & 8 != 0, features & 16 != 0);
     let tools = Tools { big, big32, med, grad: features & 1 != 0, dcfine: features & 2 != 0, levels, epf_levels };
     let strip = if v4 || v6 {
         if bytes.len() < hdr + 2 {
@@ -2584,8 +2755,38 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
         }
         out
     };
+    // CfL: add the chroma prediction from the luma reconstruction (before any filter)
+    if cfl {
+        if strip == 0 {
+            return Err("bad file: chroma-from-luma without strips".into());
+        }
+        let (pw, ph) = (planes[1].0.w, planes[1].0.h);
+        let (cols, n) = (cfl_cols(pw), cfl_cols(pw) * cfl_cols(ph));
+        let mut preds = Vec::new();
+        for _ in 0..2 {
+            if pos + 4 > bytes.len() {
+                return Err("truncated file".into());
+            }
+            let len = rd(pos);
+            pos += 4;
+            if pos + len > bytes.len() {
+                return Err("truncated file".into());
+            }
+            let a = cfl_decode_alphas(&bytes[pos..pos + len], n, cols);
+            pos += len;
+            preds.push(cfl_pred(&planes[0].0, &a, pw, ph, full_chroma));
+        }
+        for (k, pr) in preds.iter().enumerate() {
+            for (v, p) in planes[k + 1].0.d.iter_mut().zip(&pr.d) {
+                *v += p;
+            }
+        }
+    }
     // whole-plane steps after the blocks, in the encoder's order
     planes.par_iter_mut().enumerate().for_each(|(i, (p, modes, units))| post_filter(p, modes, units, &set, dims[i].2, q, i, &tools));
+    if xyb {
+        return Ok(color::xyb_to_rgb(&planes[0].0, &planes[1].0, &planes[2].0, w, h, full_chroma));
+    }
     Ok(color::ycc_to_rgb_mode(&planes[0].0, &planes[1].0, &planes[2].0, w, h, full_chroma))
 }
 
@@ -2646,7 +2847,7 @@ mod tests_grad {
         let strat = Strategy::Fixed(7);
         encode_image(
             img,
-            &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad, dcfine: false, full_chroma: false, strip: 256 },
+            &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad, dcfine: false, full_chroma: false, xyb: false, cfl: false, strip: 256 },
         )
     }
 
@@ -2691,7 +2892,7 @@ mod tests_grad {
                     let img = photo(w, h);
                     let e = encode_image(
                         &img,
-                        &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad, dcfine: true, full_chroma: false, strip: 256 },
+                        &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad, dcfine: true, full_chroma: false, xyb: false, cfl: false, strip: 256 },
                     );
                     assert_eq!(&e.bytes[0..4], MAGIC6);
                     let dec = decode_image(&e.bytes).unwrap();
@@ -2711,7 +2912,7 @@ mod tests_grad {
                 let img = photo(w, h);
                 let e = encode_image(
                     &img,
-                    &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad: true, dcfine: true, full_chroma: true, strip: 64 },
+                    &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad: true, dcfine: true, full_chroma: true, xyb: false, cfl: false, strip: 64 },
                 );
                 assert_eq!(&e.bytes[0..4], MAGIC6);
                 let dec = decode_image(&e.bytes).unwrap();
@@ -2728,8 +2929,32 @@ mod tests_grad {
         // feature byte: after magic, w, h, q, flags, levels and (flags bit 7) the EPF byte
         let at = 15 + (b[13] & 128 != 0) as usize;
         assert_eq!(b[at], 1);
-        b[at] |= 8;
+        b[at] |= 32;
         assert!(decode_image(&b).is_err());
+    }
+
+    /// XYB (feature bit 3) and chroma-from-luma (bit 4) decode bit-exactly, alone and together,
+    /// in 4:2:0 and 4:4:4, for odd sizes and several strips.
+    #[test]
+    fn xyb_and_cfl_round_trip_bit_exactly() {
+        let set = TableSet::parse("psnrhvs:0.5,psnrhvs:0.7,psnrhvs:0.9,psnrhvs:1.2,psnrhvs:1.6,psnrhvs:2.1,psnrhvs:2.8,psnrhvs:3.7").unwrap();
+        let strat = Strategy::Fixed(4);
+        for &(xyb, cfl) in &[(true, false), (false, true), (true, true)] {
+            for &full_chroma in &[false, true] {
+                for &(w, h) in &[(1, 1), (17, 33), (65, 31), (300, 200)] {
+                    for &q in &[15u8, 75] {
+                        let img = photo(w, h);
+                        let e = encode_image(
+                            &img,
+                            &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad: true, dcfine: true, full_chroma, xyb, cfl, strip: 64 },
+                        );
+                        assert_eq!(&e.bytes[0..4], MAGIC6);
+                        let dec = decode_image(&e.bytes).unwrap();
+                        assert_eq!(dec.as_raw(), e.to_rgb().as_raw(), "xyb {xyb} cfl {cfl} 444 {full_chroma} {w}x{h} q{q}");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2771,6 +2996,8 @@ mod tests {
                     grad: false,
                     dcfine: false,
                     full_chroma: false,
+                    xyb: false,
+                    cfl: false,
                     strip,
                 };
                 let enc = encode_image(&img, &prm);

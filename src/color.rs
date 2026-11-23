@@ -58,6 +58,95 @@ pub fn rgb_to_ycc_444(img: &RgbImage) -> Ycc {
     Ycc { y, cb: cbf, cr: crf }
 }
 
+// ---------------------------------------------------------------- XYB (AIQ6 feature bit 3)
+const OPSIN: [[f32; 3]; 3] = [
+    [0.30, 0.622, 0.078],
+    [0.23, 0.692, 0.078],
+    [0.243_422_69, 0.204_767_44, 0.551_809_87],
+];
+const OPSIN_BIAS: f32 = 0.003_793_073_3;
+/// Scales of Y, X and B-Y into the codec's working range (X and B-Y around 128); part of the
+/// format. Chosen on Kodak against JPEG XL (2026-11-23): X 2000 beat 1000/1400/4000/8000,
+/// B-Y 300 beat 150/400/600.
+pub const XYB_SY: f32 = 300.0;
+pub const XYB_SX: f32 = 2000.0;
+pub const XYB_SB: f32 = 300.0;
+
+fn srgb_to_lin(v: f32) -> f32 {
+    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
+fn lin_to_srgb(v: f32) -> f32 {
+    let v = v.max(0.0);
+    if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// RGB -> scaled (Y, X, B-Y) planes; X and B-Y 2x subsampled unless `full`.
+pub fn rgb_to_xyb(img: &RgbImage, full: bool) -> Ycc {
+    use rayon::prelude::*;
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let lut: Vec<f32> = (0..256).map(|i| srgb_to_lin(i as f32 / 255.0)).collect();
+    let cb0 = OPSIN_BIAS.cbrt();
+    let (mut y, mut xp, mut bp) = (Plane::new(w, h), Plane::new(w, h), Plane::new(w, h));
+    let raw = img.as_raw();
+    y.d.par_chunks_mut(w)
+        .zip(xp.d.par_chunks_mut(w))
+        .zip(bp.d.par_chunks_mut(w))
+        .enumerate()
+        .for_each(|(py, ((yr, xr), br))| {
+            for (i, p) in raw[py * w * 3..(py + 1) * w * 3].chunks_exact(3).enumerate() {
+                let (r, g, b) = (lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize]);
+                let m = |k: usize| (OPSIN[k][0] * r + OPSIN[k][1] * g + OPSIN[k][2] * b + OPSIN_BIAS).max(0.0).cbrt() - cb0;
+                let (l, mm, s) = (m(0), m(1), m(2));
+                let (xx, yy) = (0.5 * (l - mm), 0.5 * (l + mm));
+                yr[i] = yy * XYB_SY;
+                xr[i] = 128.0 + xx * XYB_SX;
+                br[i] = 128.0 + (s - yy) * XYB_SB;
+            }
+        });
+    if full {
+        Ycc { y, cb: xp, cr: bp }
+    } else {
+        let (cb, cr) = rayon::join(|| down2(&xp), || down2(&bp));
+        Ycc { y, cb, cr }
+    }
+}
+
+/// Inverse of [`rgb_to_xyb`] (bilinear chroma upsampling as for YCbCr); the decoder's last step.
+pub fn xyb_to_rgb(y: &Plane, x: &Plane, b: &Plane, w: usize, h: usize, full: bool) -> RgbImage {
+    use rayon::prelude::*;
+    let inv = invert3(&OPSIN);
+    let cb0 = OPSIN_BIAS.cbrt();
+    let mut buf = vec![0u8; w * h * 3];
+    buf.par_chunks_mut(w * 3).enumerate().for_each(|(py, row)| {
+        for (px, out) in row.chunks_exact_mut(3).enumerate() {
+            let yy = y.at(px, py) / XYB_SY;
+            let (xv, bv) = if full { (x.at(px, py), b.at(px, py)) } else { (up2(x, px, py), up2(b, px, py)) };
+            let xx = (xv - 128.0) / XYB_SX;
+            let s = (bv - 128.0) / XYB_SB + yy;
+            let (l, m) = (yy + xx, yy - xx);
+            let cube = |v: f32| (v + cb0).powi(3) - OPSIN_BIAS;
+            let (lm, mm, sm) = (cube(l), cube(m), cube(s));
+            for k in 0..3 {
+                let lin = inv[k][0] * lm + inv[k][1] * mm + inv[k][2] * sm;
+                out[k] = round_u8(lin_to_srgb(lin) * 255.0);
+            }
+        }
+    });
+    RgbImage::from_raw(w as u32, h as u32, buf).expect("buffer size matches")
+}
+fn invert3(m: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    let m = m.map(|r| r.map(|v| v as f64));
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let c = |a: usize, b: usize, cc: usize, d: usize| m[a][b] * m[cc][d] - m[a][d] * m[cc][b];
+    let r = [
+        [c(1, 1, 2, 2), -c(0, 1, 2, 2), c(0, 1, 1, 2)],
+        [-c(1, 0, 2, 2), c(0, 0, 2, 2), -c(0, 0, 1, 2)],
+        [c(1, 0, 2, 1), -c(0, 0, 2, 1), c(0, 0, 1, 1)],
+    ];
+    r.map(|row| row.map(|v| (v / det) as f32))
+}
+
 fn down2(p: &Plane) -> Plane {
     use rayon::prelude::*;
     let (w, h) = ((p.w + 1) / 2, (p.h + 1) / 2);
