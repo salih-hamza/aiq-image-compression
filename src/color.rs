@@ -27,6 +27,14 @@ pub struct Ycc {
 }
 
 pub fn rgb_to_ycc(img: &RgbImage) -> Ycc {
+    let full = rgb_to_ycc_444(img);
+    let (cb, cr) = rayon::join(|| down2(&full.cb), || down2(&full.cr));
+    Ycc { y: full.y, cb, cr }
+}
+
+/// Full-resolution 4:4:4 YCbCr (no 2x chroma subsampling): preserves fine coloured edges and
+/// avoids chroma bleeding/desaturation on sharp details.
+pub fn rgb_to_ycc_444(img: &RgbImage) -> Ycc {
     use rayon::prelude::*;
     let (w, h) = (img.width() as usize, img.height() as usize);
     let mut y = Plane::new(w, h);
@@ -47,8 +55,7 @@ pub fn rgb_to_ycc(img: &RgbImage) -> Ycc {
                 crr[i] = 0.5 * r - 0.418_688 * g - 0.081_312 * b + 128.0;
             }
         });
-    let (cb, cr) = rayon::join(|| down2(&cbf), || down2(&crf));
-    Ycc { y, cb, cr }
+    Ycc { y, cb: cbf, cr: crf }
 }
 
 fn down2(p: &Plane) -> Plane {
@@ -95,7 +102,28 @@ fn up2(p: &Plane, x: usize, y: usize) -> f32 {
 }
 
 pub fn ycc_to_rgb(y: &Plane, cb: &Plane, cr: &Plane, w: usize, h: usize) -> RgbImage {
+    ycc_to_rgb_mode(y, cb, cr, w, h, false)
+}
+
+pub fn ycc_to_rgb_mode(y: &Plane, cb: &Plane, cr: &Plane, w: usize, h: usize, full_chroma: bool) -> RgbImage {
     use rayon::prelude::*;
+    if full_chroma {
+        let mut buf = vec![0u8; w * h * 3];
+        buf.par_chunks_mut(w * 3).enumerate().for_each(|(py, row)| {
+            let yrow = &y.d[py.min(y.h - 1) * y.w..];
+            let cbrow = &cb.d[py.min(cb.h - 1) * cb.w..];
+            let crrow = &cr.d[py.min(cr.h - 1) * cr.w..];
+            for (px, out) in row.chunks_exact_mut(3).enumerate() {
+                let yy = yrow[px.min(y.w - 1)];
+                let b_ = cbrow[px.min(cb.w - 1)] - 128.0;
+                let r_ = crrow[px.min(cr.w - 1)] - 128.0;
+                out[0] = round_u8(yy + 1.402 * r_);
+                out[1] = round_u8(yy - 0.344_136 * b_ - 0.714_136 * r_);
+                out[2] = round_u8(yy + 1.772 * b_);
+            }
+        });
+        return RgbImage::from_raw(w as u32, h as u32, buf).expect("buffer size matches");
+    }
     // Same arithmetic as `up2` per pixel (bit-identical output), but the column positions
     // and weights are computed once, rows run in parallel, and rounding avoids the slow
     // libm `roundf` call (2026-11-21: this function was ~55% of decode time).
@@ -292,6 +320,33 @@ impl SsimRef {
             })
             .collect();
         row_sums.iter().sum::<f64>() / n as f64
+    }
+}
+
+/// Colour-aware SSIM reference: 0.8 * SSIM(Y) + 0.1 * SSIM(Cb) + 0.1 * SSIM(Cr),
+/// computed at 4:2:0 or 4:4:4 chroma resolution so "same quality" never sacrifices colour.
+pub struct ColorSsimRef {
+    full_chroma: bool,
+    y: SsimRef,
+    cb: SsimRef,
+    cr: SsimRef,
+}
+
+impl ColorSsimRef {
+    pub fn new(orig: &RgbImage, full_chroma: bool) -> Self {
+        let ycc = if full_chroma { rgb_to_ycc_444(orig) } else { rgb_to_ycc(orig) };
+        let (y, (cb, cr)) = rayon::join(|| SsimRef::new(&ycc.y), || rayon::join(|| SsimRef::new(&ycc.cb), || SsimRef::new(&ycc.cr)));
+        ColorSsimRef { full_chroma, y, cb, cr }
+    }
+
+    pub fn ssim_rgb(&self, rec: &RgbImage) -> f64 {
+        let ycc = if self.full_chroma { rgb_to_ycc_444(rec) } else { rgb_to_ycc(rec) };
+        self.ssim_planes(&ycc.y, &ycc.cb, &ycc.cr)
+    }
+
+    pub fn ssim_planes(&self, y: &Plane, cb: &Plane, cr: &Plane) -> f64 {
+        let (sy, (scb, scr)) = rayon::join(|| self.y.ssim(y), || rayon::join(|| self.cb.ssim(cb), || self.cr.ssim(cr)));
+        0.8 * sy + 0.1 * scb + 0.1 * scr
     }
 }
 

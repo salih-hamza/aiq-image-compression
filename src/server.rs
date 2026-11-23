@@ -150,6 +150,7 @@ const MAX_UPLOAD: usize = 80 << 20; // 80 MB
 /// change of quality/mode is recomputed (a 12-megapixel job holds ~75 MB of previews).
 const KEEP_JOBS: usize = 3;
 
+#[derive(Clone)]
 pub struct Config {
     pub port: u16,
     /// None = the model compiled into the binary
@@ -169,6 +170,8 @@ pub struct Config {
     pub grad: bool,
     /// finer DC steps for 16x16/32x32 blocks (AIQ6)
     pub dcfine: bool,
+    /// full-resolution 4:4:4 chroma (AIQ6 feature bit 2)
+    pub full_chroma: bool,
     /// strip height (AIQ4/AIQ6; 0 = whole planes)
     pub strip: usize,
     /// open the app in the default browser once the server is up
@@ -391,6 +394,13 @@ pub fn run(cfg: Config) -> Result<(), String> {
                     let refc = q.get("ref").cloned().unwrap_or_else(|| "jpeg".into());
                     // what "same quality" means: equal SSIM (default) or equal PSNR
                     let qm = if q.get("metric").map(String::as_str) == Some("psnr") { "psnr" } else { "ssim" };
+                    let full_chroma = match q.get("chroma").map(String::as_str) {
+                        Some("444") => true,
+                        Some("420") => false,
+                        _ => cfg.full_chroma,
+                    };
+                    let mut req_cfg = cfg.clone();
+                    req_cfg.full_chroma = full_chroma;
                     // how hard to search: oneshot (default: the sample search + one encode),
                     // fast (rounds on the sample, no correction) or exact (until the answer is
                     // exact); exact=1 and the old mode=fast are still understood
@@ -415,13 +425,14 @@ pub fn run(cfg: Config) -> Result<(), String> {
                         refc.hash(&mut h);
                         qm.hash(&mut h);
                         speed.hash(&mut h);
+                        full_chroma.hash(&mut h);
                         h.finish()
                     };
                     let guess = match last_answer {
                         Some((k, pjq, paq)) if k == key => Some((paq as i32 + jq as i32 - pjq as i32).clamp(1, 100) as u8),
                         _ => None,
                     };
-                    let (json, job, aq) = compress(&body, jq, &mode, &refc, qm, speed, &strat, &cfg, next_id, guess)?;
+                    let (json, job, aq) = compress(&body, jq, &mode, &refc, qm, speed, &strat, &req_cfg, next_id, guess)?;
                     last_answer = Some((key, jq, aq));
                     jobs.push((next_id, job));
                     if jobs.len() > KEEP_JOBS {
@@ -1015,7 +1026,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
     // reference (JPEG by default), the original's half of SSIM (reused by every try) and,
     // for one-shot, the quality found on the sample (in parallel)
     let ((refo, sref), q_probe) = rayon::join(
-        || rayon::join(|| encode_reference(codec.0, &img, jq), || color::SsimRef::new(&color::rgb_to_y(&img))),
+        || rayon::join(|| encode_reference(codec.0, &img, jq), || color::ColorSsimRef::new(&img, cfg.full_chroma)),
         || {
             if !oneshot {
                 Ok(None)
@@ -1031,7 +1042,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
     if jdec.dimensions() != img.dimensions() {
         return Err("reference codec returned a different image size".into());
     }
-    let jssim = sref.ssim(&color::rgb_to_y(&jdec));
+    let jssim = sref.ssim_rgb(&jdec);
     let jpsnr = color::psnr(color::rgb_mse(&img, &jdec));
     let t_ref = t_all.elapsed().as_secs_f64() * 1000.0;
 
@@ -1083,14 +1094,14 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
         // On the mosaic the target is the reference's value on the same tiles (the reference is
         // cut from the full photo for quality, encoded on the mosaic itself for size).
         let to_q = |s: u8| if same_size { 101 - s } else { s };
-        let msref = (!same_size && !by_psnr).then(|| color::SsimRef::new(&color::rgb_to_ycc(&mo).y));
+        let msref = (!same_size && !by_psnr).then(|| color::ColorSsimRef::new(&mo, cfg.full_chroma));
         let mtarget = if same_size {
             // only the reference's size is needed: no decoding
             -(reference_file(codec.0, &mo, jq)?.len() as f64).ln()
         } else {
             let mr = mosaic(&jdec, tl, *cols, *tile);
             match &msref {
-                Some(r) => color::ssim_db(r.ssim(&color::rgb_to_ycc(&mr).y)),
+                Some(r) => color::ssim_db(r.ssim_rgb(&mr)),
                 None => color::psnr(color::rgb_mse(&mo, &mr)),
             }
         };
@@ -1099,7 +1110,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
             if same_size {
                 -(e.bytes.len() as f64).ln()
             } else if let Some(r) = &msref {
-                color::ssim_db(r.ssim(&e.planes[0]))
+                color::ssim_db(r.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]))
             } else {
                 color::psnr(color::rgb_mse(&mo, &e.to_rgb()))
             }
@@ -1125,7 +1136,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
             } else if by_psnr {
                 (color::psnr(color::rgb_mse(&img, &e.to_rgb())), None)
             } else {
-                let s = sref.ssim(&e.planes[0]);
+                let s = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]);
                 (color::ssim_db(s), Some(s))
             }
         };
@@ -1182,7 +1193,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
             if by_psnr {
                 color::psnr(color::rgb_mse(&img, &e.to_rgb()))
             } else {
-                color::ssim_db(sref.ssim(&e.planes[0]))
+                color::ssim_db(sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]))
             }
         }, target, rounds, false);
         (Some((m.q, Some((m.enc, None, m.ms)))), m.tries)
@@ -1196,7 +1207,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
         } else if by_psnr {
             (color::psnr(color::rgb_mse(&img, &e.to_rgb())) >= jpsnr, None)
         } else {
-            let s = sref.ssim(&e.planes[0]);
+            let s = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]);
             (s >= jssim, Some(s))
         };
         // failing tries are dropped right away (a 12 MP encode holds ~75 MB)
@@ -1205,7 +1216,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
     };
     let (aq, ai, assim, ai_ms) = match found {
         Some((q, Some((e, s, ms)))) => {
-            let s = s.unwrap_or_else(|| sref.ssim(&e.planes[0]));
+            let s = s.unwrap_or_else(|| sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]));
             (q, e, s, ms)
         }
         _ => {
@@ -1213,7 +1224,7 @@ pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, spe
             let t = Instant::now();
             let e = enc(q);
             let ms = t.elapsed().as_secs_f64() * 1000.0;
-            let s = sref.ssim(&e.planes[0]);
+            let s = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]);
             (q, e, s, ms)
         }
     };
@@ -1319,7 +1330,7 @@ fn compress(
 
     let json = format!(
         concat!(
-            "{{\"id\":{id},\"w\":{w},\"h\":{h},\"mp\":{mp:.2},\"upload_bytes\":{ub},\"mode\":\"{mode}\",\"speed\":\"{speed}\",\"metric\":\"{qmetric}\",",
+            "{{\"id\":{id},\"w\":{w},\"h\":{h},\"mp\":{mp:.2},\"upload_bytes\":{ub},\"mode\":\"{mode}\",\"speed\":\"{speed}\",\"metric\":\"{qmetric}\",\"chroma\":\"{chroma}\",",
             "\"ref\":{{\"id\":\"{rid}\",\"name\":\"{rname}\",\"file\":\"{rfile}\",\"view\":\"{rview}\"}},",
             "\"jpeg\":{{\"q\":{jq},\"bytes\":{jbytes},\"ssim\":{jssim:.5},\"psnr\":{jpsnr:.3},\"ms\":{jms:.1}}},",
             "\"ai\":{{\"q\":{aq},\"bytes\":{abytes},\"ssim\":{assim:.5},\"psnr\":{apsnr:.3},\"ms\":{ams:.1},\"search_steps\":{steps},\"probes\":{probes},\"probe_share\":{pshare:.3},\"ms_alone\":{alone},\"full_encodes\":{fulls},\"one_shot\":{one_shot}}},",
@@ -1340,6 +1351,7 @@ fn compress(
         speed = speed_name,
         one_shot = one_shot,
         qmetric = metric,
+        chroma = if cfg.full_chroma { "444" } else { "420" },
         rid = codec_id,
         rname = ref_name,
         rfile = ref_file,
@@ -1400,11 +1412,11 @@ pub fn match_jpeg(img: &RgbImage, jq: u8, cfg: &Config, strat: &Strategy, guess:
     }
     // full-size JPEG and SSIM reference, and (in parallel) the quality found on the sample
     let ((refo, sref), q_probe) = rayon::join(
-        || rayon::join(|| encode_reference("jpeg", img, jq), || color::SsimRef::new(&color::rgb_to_y(img))),
+        || rayon::join(|| encode_reference("jpeg", img, jq), || color::ColorSsimRef::new(img, cfg.full_chroma)),
         || if fast { probe_q(img, "jpeg", jq, cfg, strat) } else { Ok(None) },
     );
     let (refo, q_probe) = (refo?, q_probe?);
-    let jssim = sref.ssim(&color::rgb_to_y(&refo.decoded));
+    let jssim = sref.ssim_rgb(&refo.decoded);
     let jpeg_psnr = color::psnr(color::rgb_mse(img, &refo.decoded));
     let (q, e, full_encodes) = match q_probe {
         Some(qp) => {
@@ -1425,16 +1437,16 @@ pub fn match_jpeg(img: &RgbImage, jq: u8, cfg: &Config, strat: &Strategy, guess:
 fn encode_app(img: &RgbImage, q: u8, cfg: &Config, strat: &Strategy) -> Encoded {
     encode_image(
         img,
-        &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, big32: cfg.big32, dcmed: cfg.dcmed, epf: cfg.epf, grad: cfg.grad, dcfine: cfg.dcfine, strip: cfg.strip },
+        &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, big32: cfg.big32, dcmed: cfg.dcmed, epf: cfg.epf, grad: cfg.grad, dcfine: cfg.dcfine, full_chroma: cfg.full_chroma, strip: cfg.strip },
     )
 }
 
 /// Exact search: the smallest q whose SSIM reaches `jssim` (100 if none does); also
 /// returns the number of encodes.
-fn search_ssim(img: &RgbImage, sref: &color::SsimRef, jssim: f64, guess: Option<u8>, cfg: &Config, strat: &Strategy) -> (u8, Encoded, usize) {
+fn search_ssim(img: &RgbImage, sref: &color::ColorSsimRef, jssim: f64, guess: Option<u8>, cfg: &Config, strat: &Strategy) -> (u8, Encoded, usize) {
     let (found, tries) = search_q(false, guess, |q| {
         let e = encode_app(img, q, cfg, strat);
-        let ok = sref.ssim(&e.planes[0]) >= jssim;
+        let ok = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]) >= jssim;
         (ok, ok.then_some(e))
     });
     match found {
@@ -1446,15 +1458,15 @@ fn search_ssim(img: &RgbImage, sref: &color::SsimRef, jssim: f64, guess: Option<
 /// One-shot "same quality": the whole photo encoded once at `q0` (from [`probe_q`]), then
 /// one step higher at a time only while it falls short of `target` SSIM. Returns quality,
 /// file, its SSIM and the number of full encodes.
-fn one_shot(img: &RgbImage, sref: &color::SsimRef, target: f64, q0: u8, cfg: &Config, strat: &Strategy) -> (u8, Encoded, f64, usize) {
+fn one_shot(img: &RgbImage, sref: &color::ColorSsimRef, target: f64, q0: u8, cfg: &Config, strat: &Strategy) -> (u8, Encoded, f64, usize) {
     let mut q = q0;
     let mut e = encode_app(img, q, cfg, strat);
-    let mut s = sref.ssim(&e.planes[0]);
+    let mut s = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]);
     let mut n = 1;
     while q < 100 && s < target {
         q += 1;
         e = encode_app(img, q, cfg, strat);
-        s = sref.ssim(&e.planes[0]);
+        s = sref.ssim_planes(&e.planes[0], &e.planes[1], &e.planes[2]);
         n += 1;
     }
     (q, e, s, n)
@@ -1504,8 +1516,8 @@ fn typical_q(jq: u8) -> u8 {
 /// None if the photo is too small to sample.
 pub fn probe_q(img: &RgbImage, refc: &str, jq: u8, cfg: &Config, strat: &Strategy) -> Result<Option<u8>, String> {
     let Some(m) = sample_mosaic(img) else { return Ok(None) };
-    let (r, mref) = rayon::join(|| encode_reference(refc, &m, jq), || color::SsimRef::new(&color::rgb_to_y(&m)));
-    let js = mref.ssim(&color::rgb_to_y(&r?.decoded));
+    let (r, mref) = rayon::join(|| encode_reference(refc, &m, jq), || color::ColorSsimRef::new(&m, cfg.full_chroma));
+    let js = mref.ssim_rgb(&r?.decoded);
     Ok(Some(search_ssim(&m, &mref, js, Some(typical_q(jq)), cfg, strat).0))
 }
 

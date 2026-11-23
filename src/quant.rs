@@ -186,6 +186,9 @@ pub fn tables(set: &TableSet, kind: PlaneKind, q: u8, k_lambda: f32) -> Tables {
     };
     let step = set.modes.iter().map(|m| scaled(&pick(&BASE_TABLES[m.table as usize]), s, m.scale)).collect();
     let ref_step = scaled(&pick(&BASE_TABLES[0]), s, 1.0);
-    let ms: f32 = ref_step.iter().map(|v| v * v).sum::<f32>() / 64.0;
+    // Use luma's mean-square step for lambda on both luma and chroma: annexk.chroma is mostly 99,
+    // which otherwise penalises chroma bits ~2.5x harder than luma and washes out subtle colours.
+    let lam_step = scaled(&BASE_TABLES[0].luma, s, 1.0);
+    let ms: f32 = lam_step.iter().map(|v| v * v).sum::<f32>() / 64.0;
     Tables { step, ref_step, lambda: k_lambda * ms }
 }

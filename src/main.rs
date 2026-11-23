@@ -179,6 +179,7 @@ fn app_config(open_browser: bool) -> server::Config {
         epf: true,
         grad: true,
         dcfine: true,
+        full_chroma: false,
         strip: RELEASE_STRIP,
         open_browser,
     }
@@ -385,16 +386,27 @@ fn jpeg_decode(bytes: &[u8]) -> Result<image::RgbImage, String> {
     image::RgbImage::from_raw(info.width as u32, info.height as u32, px).ok_or_else(|| "bad JPEG buffer".into())
 }
 
-/// Decodes a PNG / JPEG upright: phone and camera photos are often stored sideways with an
-/// EXIF "orientation" tag that viewers apply; without it they would be compressed sideways.
+/// Decodes a PNG / JPEG upright and converts embedded ICC colour profiles (Display P3,
+/// Adobe RGB, etc.) to sRGB so phone and camera photos keep their colours instead of looking
+/// washed out.
 pub fn decode_upright(bytes: &[u8]) -> Result<image::RgbImage, String> {
     use image::ImageDecoder;
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut dec = reader.into_decoder().map_err(|e| e.to_string())?;
     let orientation = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let icc = dec.icc_profile().ok().flatten();
     let mut img = image::DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?;
     img.apply_orientation(orientation);
-    Ok(img.to_rgb8())
+    let mut rgb = img.to_rgb8();
+    if let Some(icc) = icc {
+        if let Some(src) = qcms::Profile::new_from_slice(&icc, false) {
+            let dst = qcms::Profile::new_sRGB();
+            if let Some(xform) = qcms::Transform::new(&src, &dst, qcms::DataType::RGB8, qcms::Intent::Perceptual) {
+                xform.apply(rgb.as_mut());
+            }
+        }
+    }
+    Ok(rgb)
 }
 
 fn load_rgb(p: &std::path::Path) -> Result<image::RgbImage, String> {
@@ -422,6 +434,7 @@ fn cmd_encode(inp: &str, out: &str, o: &Opts) -> Result<(), String> {
         epf: o.contains_key("epf"),
         grad: o.contains_key("grad"),
         dcfine: o.contains_key("dcfine"),
+        full_chroma: o.contains_key("444"),
         strip: get(o, "strip", 0usize)?,
     };
     let t = Instant::now();
@@ -600,6 +613,7 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
                         epf: epfs[si],
                         grad: grads[si],
                         dcfine: dcfs[si],
+                        full_chroma: false,
                         strip: 0,
                     };
                     let t = Instant::now();
@@ -836,6 +850,7 @@ fn cmd_serve(o: &Opts) -> Result<(), String> {
         epf: !o.contains_key("no-epf"),
         grad: !o.contains_key("no-grad"),
         dcfine: !o.contains_key("no-dcfine"),
+        full_chroma: o.contains_key("444"),
         strip: get(o, "strip", RELEASE_STRIP)?,
         open_browser: !o.contains_key("no-browser"),
     })
@@ -861,7 +876,7 @@ fn cmd_calib(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
         let a: Vec<(u8, usize, f64)> = aq
             .par_iter()
             .map(|&q| {
-                let e = encode_image(&img, &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, big32: cfg.big32, dcmed: cfg.dcmed, epf: cfg.epf, grad: cfg.grad, dcfine: cfg.dcfine, strip: cfg.strip });
+                let e = encode_image(&img, &EncodeParams { q, k_lambda: cfg.k, metric: Metric::Ssim, set: &cfg.set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: cfg.deblock, big: cfg.big, big32: cfg.big32, dcmed: cfg.dcmed, epf: cfg.epf, grad: cfg.grad, dcfine: cfg.dcfine, full_chroma: cfg.full_chroma, strip: cfg.strip });
                 (q, e.bytes.len(), sref.ssim(&e.planes[0]))
             })
             .collect();
@@ -930,7 +945,7 @@ fn cmd_sitepics(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         let encs: Vec<(codec::Encoded, f64)> = (1..=100u8)
             .into_par_iter()
             .map(|q| {
-                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), strip: 0 });
+                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), full_chroma: o.contains_key("444"), strip: 0 });
                 let s = color::ssim(&orig_y, &e.planes[0]);
                 (e, s)
             })
@@ -982,7 +997,7 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
 
     let ad = encode_image(
         &img,
-        &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), strip: 0 },
+        &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), full_chroma: o.contains_key("444"), strip: 0 },
     );
     // baseline: one fixed table (--baseline, default Annex K) at the quality whose file size
     // is closest to the adaptive file
@@ -993,7 +1008,7 @@ fn cmd_demo(inp: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         .map(|fq| {
             encode_image(
                 &img,
-                &EncodeParams { q: fq, k_lambda: k, metric: met, set: &base_set, strategy: &fixed, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), strip: 0 },
+                &EncodeParams { q: fq, k_lambda: k, metric: met, set: &base_set, strategy: &fixed, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), full_chroma: o.contains_key("444"), strip: 0 },
             )
         })
         .min_by_key(|e| (e.bytes.len() as i64 - ad.bytes.len() as i64).abs())
@@ -1109,7 +1124,7 @@ fn cmd_abtest(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("img").to_string();
         let orig_y = color::rgb_to_ycc(&img).y;
         let enc = |s: &Strategy, set: &quant::TableSet, q: u8| {
-            encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set, strategy: s, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), strip: 0 })
+            encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set, strategy: s, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), full_chroma: o.contains_key("444"), strip: 0 })
         };
         let ai = enc(&strat, &set, q);
         let target = ai.bytes.len() as i64;
@@ -1193,7 +1208,7 @@ fn cmd_origtest(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         // our encodes for every quality once, then pick the closest size per ratio
         let encs: Vec<codec::Encoded> = (1..=100u8)
             .into_par_iter()
-            .map(|q| encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), strip: 0 }))
+            .map(|q| encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), full_chroma: o.contains_key("444"), strip: 0 }))
             .collect();
         for &r in &ratios {
             let target = (jb.len() as f64 * r) as i64;
@@ -1266,6 +1281,7 @@ fn cmd_gen_data(dir: &str, out: &str, o: &Opts) -> Result<(), String> {
                         epf: false,
                         grad: false,
                         dcfine: false,
+                        full_chroma: false,
                         strip: 0,
                     };
                     v.extend(encode_image(&img, &prm).samples);

@@ -117,13 +117,14 @@ struct Settings {
     same_size: bool,
     speed: &'static str,
     psnr: bool,
+    full_chroma: bool,
     refc: &'static str,
 }
 
 impl Settings {
     /// same photo + same everything but the quality: the previous answer is a good start
     fn same_kind(&self, o: &Settings) -> bool {
-        self.same_size == o.same_size && self.speed == o.speed && self.psnr == o.psnr && self.refc == o.refc
+        self.same_size == o.same_size && self.speed == o.speed && self.psnr == o.psnr && self.full_chroma == o.full_chroma && self.refc == o.refc
     }
 }
 
@@ -205,6 +206,7 @@ struct App {
     same_size: bool,
     speed: &'static str,
     psnr: bool,
+    full_chroma: bool,
     refc: &'static str,
     /// reference codecs this build offers: (id, name, file name)
     refs: Vec<(&'static str, &'static str, &'static str)>,
@@ -238,6 +240,7 @@ impl App {
             same_size: false,
             speed: "oneshot",
             psnr: false,
+            full_chroma: false,
             refc: "jpeg",
             refs,
             // AIQ_TEST_VIEW=map|orig: start in that view (for the automated UI screenshots)
@@ -274,7 +277,7 @@ impl App {
     }
 
     fn settings(&self) -> Settings {
-        Settings { level: self.level, same_size: self.same_size, speed: self.speed, psnr: self.psnr && !self.same_size, refc: self.refc }
+        Settings { level: self.level, same_size: self.same_size, speed: self.speed, psnr: self.psnr && !self.same_size, full_chroma: self.full_chroma, refc: self.refc }
     }
 
     fn ref_name(&self, id: &str) -> &'static str {
@@ -333,7 +336,9 @@ impl App {
             let t = Instant::now();
             let mode = if set.same_size { "same_size" } else { "same_quality" };
             let metric = if set.psnr { "psnr" } else { "ssim" };
-            match server::compare((*img).clone(), set.level, mode, set.refc, metric, set.speed, &eng.strat, &eng.cfg, guess) {
+            let mut cfg = eng.cfg.clone();
+            cfg.full_chroma = set.full_chroma;
+            match server::compare((*img).clone(), set.level, mode, set.refc, metric, set.speed, &eng.strat, &cfg, guess) {
                 Ok(c) => {
                     let map = c.map();
                     Msg::Encoded { job, set, c: Box::new(c), map, secs: t.elapsed().as_secs_f64() }
@@ -392,7 +397,7 @@ impl App {
                             Hist {
                                 name: file_name(&p.path),
                                 level: set.level,
-                                mode: mode_text(set.same_size, set.psnr, c.speed_name),
+                                mode: format!("{}{}", mode_text(set.same_size, set.psnr, c.speed_name), if set.full_chroma { " · 4:4:4" } else { "" }),
                                 refname,
                                 ref_bytes: c.ref_file.len(),
                                 ai_bytes: c.ai.bytes.len(),
@@ -713,9 +718,19 @@ impl App {
             if !self.same_size {
                 ui.separator();
                 ui.label("Eşitle:");
-                ui.add(egui::Button::new("SSIM").selected(!self.psnr)).on_hover_text("Yapısal benzerlik: kaliteyi göze daha yakın ölçer").clicked().then(|| self.psnr = false);
+                ui.add(egui::Button::new("SSIM").selected(!self.psnr)).on_hover_text("Renkli yapısal benzerlik (Y+Cb+Cr): kaliteyi göze daha yakın ölçer").clicked().then(|| self.psnr = false);
                 ui.add(egui::Button::new("PSNR").selected(self.psnr)).on_hover_text("Düz piksel hatası: her piksel farkı eşit sayılır").clicked().then(|| self.psnr = true);
             }
+            ui.separator();
+            ui.label("Renk:");
+            ui.add(egui::Button::new("Standart (4:2:0)").selected(!self.full_chroma))
+                .on_hover_text("Küçük dosya · renk koruma açık (chroma 32×32 kapalı, yumuşak kuantalama)")
+                .clicked()
+                .then(|| self.full_chroma = false);
+            ui.add(egui::Button::new("Tam renk (4:4:4)").selected(self.full_chroma))
+                .on_hover_text("Renk çözünürlüğü hiç düşürülmez — ince detaylarda ve canlı renklerde sıfır soluklaşma (dosya biraz daha büyük)")
+                .clicked()
+                .then(|| self.full_chroma = true);
             if self.refs.len() > 1 {
                 ui.separator();
                 ui.label("Karşılaştır:");

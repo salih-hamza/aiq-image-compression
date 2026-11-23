@@ -946,6 +946,8 @@ pub struct EncodeParams<'a> {
     pub grad: bool,
     /// Finer DC steps for 16x16 / 32x32 blocks (AIQ5, feature bit 1; see dc_factor).
     pub dcfine: bool,
+    /// Full-resolution 4:4:4 chroma (AIQ6, feature bit 2): no 2x chroma subsampling.
+    pub full_chroma: bool,
     /// AIQ4/AIQ6 strips (2026-11-21): luma pixel rows per horizontal strip (a multiple of 32;
     /// 0 = whole planes). Every strip of every plane is coded on its own (own range coder and
     /// contexts, no prediction from the strip above), so encoder and decoder can work on all
@@ -1313,6 +1315,8 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
     let t: Tables = tables(prm.set, kind, prm.q, prm.k_lambda);
     let n = prm.set.n();
     let nb = mode_bits(n);
+    // Keep chroma from collapsing into the coarsest strength tables (3.7x washes out subtle colours).
+    let model_cap = if kind == PlaneKind::Chroma { (n / 2).min(n - 1) } else { n - 1 };
     let (bw, bh) = ((p.w + 7) / 8, (p.h + 7) / 8);
     let v4 = prm.strip > 0;
     let mut enc = Encoder::with_fast(v4);
@@ -1380,7 +1384,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                     let tries: Vec<usize> = match prm.strategy {
                         Strategy::Model(net) => {
                             let f = block_features(c8, &t.ref_step, sp);
-                            vec![net.pick(&model_input(&f, block_mean(c8), gfeat, kind, prm.q, lm, am)).min(n - 1)]
+                            vec![net.pick(&model_input(&f, block_mean(c8), gfeat, kind, prm.q, lm, am)).min(model_cap)]
                         }
                         Strategy::Rule(r) => vec![r.pick(kind, &block_features(c8, &t.ref_step, sp)).min(n - 1)],
                         Strategy::Fixed(m) => vec![(*m).min(n - 1)],
@@ -1409,14 +1413,20 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                     match prm.strategy {
                         Strategy::Oracle(_) => (0..n).collect(),
                         Strategy::Model(_) => {
-                            let avg = ((picks.iter().sum::<usize>() + picks.len() / 2) / picks.len().max(1)).min(n - 1);
-                            if avg + 1 < n { vec![avg, avg + 1] } else { vec![avg] }
+                            let avg = ((picks.iter().sum::<usize>() + picks.len() / 2) / picks.len().max(1)).min(model_cap);
+                            if avg + 1 <= model_cap { vec![avg, avg + 1] } else { vec![avg] }
                         }
                         // no-AI baseline: big blocks allowed, but always with its one table
                         Strategy::Fixed(m) => vec![(*m).min(n - 1)],
                         _ => vec![],
                     }
                 };
+                // In 4:2:0 a 32x32 chroma block covers 64x64 image pixels and smears small colours;
+                // skip 32x32 on 4:2:0 chroma (still writing the 0 flag bit so AIQ6 stays compatible).
+                let allow_big32 = kind == PlaneKind::Luma || prm.full_chroma;
+                let choice: Option<(usize, QBlock32)> = if !allow_big32 {
+                    None
+                } else {
                 // --- not 32x32: the four 2x2 groups in Z order, each the cheaper of four
                 // 8x8 blocks and one 16x16 block (neighbours: simulated inside, real outside)
                 // Cheap first check: AC coefficients that would survive even the coarsest
@@ -1436,7 +1446,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                         detail += (1..64).filter(|&k| c8[k].abs() > 0.5 * coarse[k]).count();
                     }
                 }
-                let choice: Option<(usize, QBlock32)> = if detail <= big32_max_detail() {
+                if detail <= big32_max_detail() {
                 let mut lmode = [[None::<u8>; 4]; 4];
                 let mut ldc = [[0f32; 4]; 4];
                 let nbr = |lx: usize, ly: usize, lmode: &[[Option<u8>; 4]; 4], ldc: &[[f32; 4]; 4]| {
@@ -1564,6 +1574,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                 }
                 } else {
                     None
+                }
                 };
                 let mut e = CostEst::new();
                 e.bit(&mut cx.big32[c32], choice.is_some() as u32);
@@ -1718,7 +1729,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                             let m = match (prm.strategy, fixed) {
                                 (Strategy::Model(net), _) => {
                                     let f = block_features(c8, &t.ref_step, sp);
-                                    net.pick(&model_input(&f, block_mean(c8), gfeat, kind, prm.q, lm, am)).min(n - 1)
+                                    net.pick(&model_input(&f, block_mean(c8), gfeat, kind, prm.q, lm, am)).min(model_cap)
                                 }
                                 (_, Some(fm)) => fm,
                                 _ => 0,
@@ -1739,13 +1750,13 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                         } else {
                             let mut flag0 = CostEst::new();
                             flag0.bit(&mut cx.big[bctx], 0);
-                            let avg = ((sm.iter().map(|&v| v as usize).sum::<usize>() + 2) / 4).min(n - 1);
+                            let avg = ((sm.iter().map(|&v| v as usize).sum::<usize>() + 2) / 4).min(model_cap);
                             let coef16 = d16.forward(&blk16);
                             let mut best16: Option<(usize, QBlock16)> = None;
                             let mut j16 = f32::MAX;
                             let tries = match fixed {
                                 Some(fm) => vec![fm],
-                                None => vec![avg, (avg + 1).min(n - 1)],
+                                None => vec![avg, (avg + 1).min(model_cap)],
                             };
                             for m in tries {
                                 if best16.as_ref().is_some_and(|b| b.0 == m) {
@@ -1908,7 +1919,7 @@ fn encode_pass(p: &Plane, kind: PlaneKind, prm: &EncodeParams, prior: Option<&[u
                 Strategy::Model(net) => {
                     let f = block_features(&coef, &t.ref_step, pred);
                     let x = model_input(&f, block_mean(&coef), gfeat, kind, prm.q, left, above);
-                    let m = net.pick(&x).min(n - 1);
+                    let m = net.pick(&x).min(model_cap);
                     (m, quantize(&coef, &t.step[m], pred))
                 }
             };
@@ -2066,6 +2077,8 @@ pub struct Encoded {
     pub luma_units: Vec<u8>,
     /// estimated bits of all strength choices and all block-size flags (all planes)
     pub signal_bits: [f64; 2],
+    /// true = 4:4:4 full-resolution chroma, false = 4:2:0
+    pub full_chroma: bool,
 }
 
 impl Encoded {
@@ -2080,7 +2093,7 @@ impl Encoded {
         color::psnr(self.mse_y)
     }
     pub fn to_rgb(&self) -> RgbImage {
-        color::ycc_to_rgb(&self.planes[0], &self.planes[1], &self.planes[2], self.w, self.h)
+        color::ycc_to_rgb_mode(&self.planes[0], &self.planes[1], &self.planes[2], self.w, self.h, self.full_chroma)
     }
 }
 
@@ -2114,7 +2127,7 @@ fn encode_strips(srcs: &[&Plane; 3], prm: &EncodeParams, strip: usize) -> (Vec<P
         .par_iter()
         .map(|&(i, s)| {
             let kind = if i == 0 { PlaneKind::Luma } else { PlaneKind::Chroma };
-            let rows = if i == 0 { strip } else { strip / 2 };
+            let rows = if i == 0 || prm.full_chroma { strip } else { strip / 2 };
             let (y0, y1) = strip_range(s, rows, srcs[i].h);
             let sub = sub_plane(srcs[i], y0, y1);
             let p = EncodeParams { seed: prm.seed.wrapping_add((i * 1000 + s) as u64 * 7919), strip, ..*prm };
@@ -2155,12 +2168,12 @@ fn encode_strips(srcs: &[&Plane; 3], prm: &EncodeParams, strip: usize) -> (Vec<P
 }
 
 pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
-    let ycc = color::rgb_to_ycc(img);
+    let ycc = if prm.full_chroma { color::rgb_to_ycc_444(img) } else { color::rgb_to_ycc(img) };
     let (w, h) = (img.width() as usize, img.height() as usize);
     let srcs = [&ycc.y, &ycc.cb, &ycc.cr];
     // The tools of the v0.5-v0.7 line only exist in AIQ6, which is always strip-coded: without
     // a strip height there is one strip per plane.
-    let tools = prm.big32 || prm.dcmed || prm.epf || prm.grad || prm.dcfine;
+    let tools = prm.big32 || prm.dcmed || prm.epf || prm.grad || prm.dcfine || prm.full_chroma;
     let strip = if prm.strip > 0 {
         ((prm.strip + 31) / 32 * 32).min(1 << 16)
     } else if tools {
@@ -2265,7 +2278,7 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
     // levels and/or 16x16 blocks, otherwise exactly AIQ2 (older readers refuse what they
     // can't read).
     let epf_on = ey > 0 || ec > 0;
-    let v6 = strip > 0 && (grad_used || prm.dcfine || prm.big32 || prm.dcmed || epf_on);
+    let v6 = strip > 0 && (grad_used || prm.dcfine || prm.big32 || prm.dcmed || epf_on || prm.full_chroma);
     let v4 = strip > 0 && !v6;
     let v3 = v6 || v4 || ly > 0 || lc > 0 || prm.big;
     bytes.extend_from_slice(if v6 { MAGIC6 } else if v4 { MAGIC4 } else if v3 { MAGIC3 } else { MAGIC });
@@ -2287,8 +2300,8 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
         if epf_on {
             bytes.push(ey << 4 | ec); // AIQ6 flags bit 7: EPF levels
         }
-        // AIQ6 feature byte: bit 0 = gradient restoration, bit 1 = fine DC for big blocks
-        bytes.push(grad_used as u8 | (prm.dcfine as u8) << 1);
+        // AIQ6 feature byte: bit 0 = gradient restoration, bit 1 = fine DC, bit 2 = 4:4:4 full chroma
+        bytes.push(grad_used as u8 | (prm.dcfine as u8) << 1 | (prm.full_chroma as u8) << 2);
     }
     if strip > 0 {
         bytes.extend_from_slice(&((strip / 32) as u16).to_le_bytes());
@@ -2330,7 +2343,7 @@ pub fn encode_image(img: &RgbImage, prm: &EncodeParams) -> Encoded {
         signal_bits[1] += o.flag_bits;
     }
     let planes: [Plane; 3] = planes.try_into().ok().unwrap();
-    Encoded { bytes, w, h, planes, mode_hist, samples, mse_y, mse_cb, mse_cr, luma_modes, luma_units, signal_bits }
+    Encoded { bytes, w, h, planes, mode_hist, samples, mse_y, mse_cb, mse_cr, luma_modes, luma_units, signal_bits, full_chroma: prm.full_chroma }
 }
 
 pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
@@ -2373,9 +2386,10 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
         0
     };
     // refuse features this decoder does not know (a newer encoder's step would be missing)
-    if features & !3 != 0 {
-        return Err(format!("unsupported AIQ6 feature bits {:#04x} (made by a newer AIQ)", features & !3));
+    if features & !7 != 0 {
+        return Err(format!("unsupported AIQ6 feature bits {:#04x} (made by a newer AIQ)", features & !7));
     }
+    let full_chroma = features & 4 != 0;
     let tools = Tools { big, big32, med, grad: features & 1 != 0, dcfine: features & 2 != 0, levels, epf_levels };
     let strip = if v4 || v6 {
         if bytes.len() < hdr + 2 {
@@ -2392,7 +2406,7 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
     };
     let (set, used) = TableSet::read(&bytes[hdr..])?;
     let mut pos = hdr + used;
-    let (cw, ch) = ((w + 1) / 2, (h + 1) / 2);
+    let (cw, ch) = if full_chroma { (w, h) } else { ((w + 1) / 2, (h + 1) / 2) };
     let dims = [(w, h, PlaneKind::Luma), (cw, ch, PlaneKind::Chroma), (cw, ch, PlaneKind::Chroma)];
     use rayon::prelude::*;
     let mut planes: Vec<(Plane, Vec<u8>, Vec<u8>)> = if strip == 0 {
@@ -2418,7 +2432,7 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
         let ns = (h + strip - 1) / strip;
         let mut jobs = Vec::new();
         for i in 0..3 {
-            let rows = if i == 0 { strip } else { strip / 2 };
+            let rows = if i == 0 || full_chroma { strip } else { strip / 2 };
             for s in 0..ns {
                 if pos + 4 > bytes.len() {
                     return Err("truncated file".into());
@@ -2462,7 +2476,7 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, String> {
     };
     // whole-plane steps after the blocks, in the encoder's order
     planes.par_iter_mut().enumerate().for_each(|(i, (p, modes, units))| post_filter(p, modes, units, &set, dims[i].2, q, i, &tools));
-    Ok(color::ycc_to_rgb(&planes[0].0, &planes[1].0, &planes[2].0, w, h))
+    Ok(color::ycc_to_rgb_mode(&planes[0].0, &planes[1].0, &planes[2].0, w, h, full_chroma))
 }
 
 /// The decoder-side tools of a file (what the header says).
@@ -2522,7 +2536,7 @@ mod tests_grad {
         let strat = Strategy::Fixed(7);
         encode_image(
             img,
-            &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad, dcfine: false, strip: 256 },
+            &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad, dcfine: false, full_chroma: false, strip: 256 },
         )
     }
 
@@ -2567,12 +2581,31 @@ mod tests_grad {
                     let img = photo(w, h);
                     let e = encode_image(
                         &img,
-                        &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad, dcfine: true, strip: 256 },
+                        &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad, dcfine: true, full_chroma: false, strip: 256 },
                     );
                     assert_eq!(&e.bytes[0..4], MAGIC6);
                     let dec = decode_image(&e.bytes).unwrap();
                     assert_eq!(dec.as_raw(), e.to_rgb().as_raw(), "{w}x{h} q{q} grad {grad}");
                 }
+            }
+        }
+    }
+
+    /// Full chroma 4:4:4 (feature bit 2) decodes bit-exactly for odd sizes and multiple strips.
+    #[test]
+    fn full_chroma_444_round_trips_bit_exactly() {
+        let set = TableSet::parse("flat:0.5,flat:0.7,flat:0.9,flat:1.2,flat:1.6,flat:2.1,flat:2.8,flat:3.7").unwrap();
+        let strat = Strategy::Fixed(4);
+        for &(w, h) in &[(1, 1), (17, 33), (65, 31), (100, 75), (300, 200)] {
+            for &q in &[15u8, 60, 90] {
+                let img = photo(w, h);
+                let e = encode_image(
+                    &img,
+                    &EncodeParams { q, k_lambda: 0.08, metric: Metric::Ssim, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: true, big: true, big32: true, dcmed: false, epf: true, grad: true, dcfine: true, full_chroma: true, strip: 64 },
+                );
+                assert_eq!(&e.bytes[0..4], MAGIC6);
+                let dec = decode_image(&e.bytes).unwrap();
+                assert_eq!(dec.as_raw(), e.to_rgb().as_raw(), "444 {w}x{h} q{q}");
             }
         }
     }
@@ -2585,7 +2618,7 @@ mod tests_grad {
         // feature byte: after magic, w, h, q, flags, levels and (flags bit 7) the EPF byte
         let at = 15 + (b[13] & 128 != 0) as usize;
         assert_eq!(b[at], 1);
-        b[at] |= 4;
+        b[at] |= 8;
         assert!(decode_image(&b).is_err());
     }
 }
@@ -2627,6 +2660,7 @@ mod tests {
                     epf: false,
                     grad: false,
                     dcfine: false,
+                    full_chroma: false,
                     strip,
                 };
                 let enc = encode_image(&img, &prm);

@@ -135,7 +135,8 @@
     <div class="row">
       <div class="seg" id="mode"><button aria-pressed="true" data-m="same_quality" data-i18n="m_q" data-i18n-title="m_q_t" title="AIQ reaches the JPEG's quality with the smallest file. Large photos: the setting is found on small sample tiles, then the photo is compressed once (once more if the sample was a little off)">Same quality, smallest file</button><button data-m="same_size" data-i18n="m_s" data-i18n-title="m_s_t" title="AIQ gives the best quality that still fits in the JPEG's file size. Large photos: found on small sample tiles, then the photo is compressed once (once more if it would not fit)">Same size, best quality</button></div>
       <span style="display:inline-flex;align-items:center;gap:8px"><span class="note" data-i18n="sp_lbl">Search:</span><span class="seg" id="speed"><button aria-pressed="true" data-s="oneshot" data-i18n="sp_o" data-i18n-title="sp_o_t" title="Fastest: the setting is found on a small sample of the photo (about 160 small tiles), then the whole photo is compressed once (again only if it falls short). Files about 1 % larger than the exact search, never below the JPEG's quality. Equal by PSNR runs as Fast.">Very fast</button><button data-s="fast" data-i18n="sp_f" data-i18n-title="sp_f_t" title="Rounds of tries on larger sample tiles until the target is bracketed, never compresses twice: usually the exact answer at about half the time; the quality can end up slightly below the JPEG's (the card shows the difference)">Fast</button><button data-s="exact" data-i18n="sp_e" data-i18n-title="sp_e_t" title="Tries until the exact answer is known, then checks it on the whole photo and corrects it: the smallest file, takes the longest">Exact</button></span></span>
-      <span id="qmbox" style="display:inline-flex;align-items:center;gap:8px"><span class="note" data-i18n="qm_lbl">Equal by:</span><span class="seg" id="qmetric"><button aria-pressed="true" data-k="ssim" data-i18n-title="qm_ssim_t" title="SSIM: structural similarity, closer to how the eye judges quality">SSIM</button><button data-k="psnr" data-i18n-title="qm_psnr_t" title="PSNR: plain pixel error, every pixel difference counts the same">PSNR</button></span></span>
+      <span id="qmbox" style="display:inline-flex;align-items:center;gap:8px"><span class="note" data-i18n="qm_lbl">Equal by:</span><span class="seg" id="qmetric"><button aria-pressed="true" data-k="ssim" data-i18n-title="qm_ssim_t" title="Color-aware SSIM (Y+Cb+Cr): closer to how the eye judges quality">SSIM</button><button data-k="psnr" data-i18n-title="qm_psnr_t" title="PSNR: plain pixel error, every pixel difference counts the same">PSNR</button></span></span>
+      <span id="chromabox" style="display:inline-flex;align-items:center;gap:8px"><span class="note" data-i18n="ch_lbl">Color:</span><span class="seg" id="chroma"><button aria-pressed="true" data-c="420" data-i18n="ch_420" data-i18n-title="ch_420_t" title="Smaller file with chroma protection">Standard (4:2:0)</button><button data-c="444" data-i18n="ch_444" data-i18n-title="ch_444_t" title="Full color resolution, zero chroma subsampling (slightly larger file)">Full color (4:4:4)</button></span></span>
       <span id="refbox" style="display:none;align-items:center;gap:8px"><span class="note" data-i18n="cmp_with">Compare with:</span><span class="seg" id="refsel"></span></span>
       <button class="btn" id="go" disabled style="margin-left:auto;background:var(--acc-fill);color:#fff;border-color:var(--acc-fill);font-weight:650;padding:9px 22px;font-size:15px">Create</button>
       <span class="note" id="goNote"></span>
@@ -208,7 +209,8 @@
     auto_note: 'Fotoğraf yüklüyken kaliteyi ya da modu değiştirdiğin an yeniden üretilir.',
     v_orig: 'Orijinal ↔ AI', v_map: 'AI\'nın kararları', drag_note: 'Ayırıcıyı sürükle · 2× / 4× bir parça seçer · − / +, fare tekerleği ya da iki parmak daha da yaklaştırır; çift tıklama yaklaştırır / sığdırır; yakınlaşınca fotoğrafı sürükleyerek gezin · Boşluk tuşunu basılı tut: AI yerine orijinal',
     mag_out: 'Uzaklaştır', mag_in: 'Yakınlaştır', mag_reset: 'Tüm görünüme dön',
-    qm_lbl: 'Eşitle:', qm_ssim_t: 'SSIM: yapısal benzerlik, kaliteyi göze daha yakın ölçer', qm_psnr_t: 'PSNR: düz piksel hatası, her piksel farkı eşit sayılır',
+    qm_lbl: 'Eşitle:', qm_ssim_t: 'Renkli SSIM (Y+Cb+Cr): kaliteyi göze daha yakın ölçer', qm_psnr_t: 'PSNR: düz piksel hatası, her piksel farkı eşit sayılır',
+    ch_lbl: 'Renk:', ch_420: 'Standart (4:2:0)', ch_420_t: 'Küçük dosya, renk koruma açık', ch_444: 'Tam renk (4:4:4)', ch_444_t: 'Renk çözünürlüğü hiç düşürülmez — canlı renkler ve keskin renk kenarları (dosya biraz daha büyük)',
     aiq_file: 'AIQ dosyası', hist_h: 'Bu oturumdaki sonuçlar',
     samples_t: 'Fotoğraf deneme alanı:',
     cmp_with: 'Karşılaştır:',
@@ -333,8 +335,11 @@
   let refc = 'jpeg';
   // what "same quality" means: equal SSIM or equal PSNR (ignored in same-size mode)
   let qmetric = 'ssim';
+  let chroma = localStorage.getItem('aiqChroma') === '444' ? '444' : '420';
   const qmKey = m => m === 'same_size' ? '-' : qmetric;
   seg('#qmetric', 'k', k => { qmetric = k; updateGo(); });
+  seg('#chroma', 'c', c => { chroma = c; localStorage.setItem('aiqChroma', c); updateGo(); });
+  document.querySelectorAll('#chroma button').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === chroma));
   const key = () => `${$('#level').value}|${mode}|${refc}`;
   const rn = r => (r && r.ref && r.ref.name) || 'JPEG';
   fetch('/api/refs').then(r => r.ok ? r.json() : []).then(list => {
@@ -358,7 +363,7 @@
   // created yet; says so when the result on screen belongs to an older setting
   function updateGo() {
     const go = $('#go'), note = $('#goNote');
-    const cur = `${fileSeq}|${$('#level').value}|${mode}|${refc}|${qmKey(mode)}|${speed}`;
+    const cur = `${fileSeq}|${$('#level').value}|${mode}|${refc}|${qmKey(mode)}|${speed}|${chroma}`;
     const fresh = !!lastFile && cur !== done;
     go.disabled = !lastFile || running || !fresh;
     go.textContent = running ? L('Creating…', 'Oluşturuluyor…') : (res && fresh && done.split('|')[0] === String(fileSeq)) ? L('Create again', 'Yeniden oluştur') : L('Create', 'Oluştur');
@@ -377,20 +382,20 @@
     if (!lastFile) return;
     if (running) { again = true; return; }       // run the latest setting when the current one ends
     running = true; updateGo();
-    const seq = fileSeq, f = lastFile, q = $('#level').value, m = mode, rc = refc, qm = qmKey(mode), sp = speed;
-    const ms = (m === 'same_size' ? L('same size', 'aynı boyut') : L(`same quality (${qm.toUpperCase()})`, `aynı kalite (${qm.toUpperCase()})`)) + ', ' + spName(sp);
+    const seq = fileSeq, f = lastFile, q = $('#level').value, m = mode, rc = refc, qm = qmKey(mode), sp = speed, ch = chroma;
+    const ms = (m === 'same_size' ? L('same size', 'aynı boyut') : L(`same quality (${qm.toUpperCase()})`, `aynı kalite (${qm.toUpperCase()})`)) + ', ' + spName(sp) + (ch === '444' ? ', 4:4:4' : '');
     const rname = (document.querySelector(`#refsel button[data-r="${rc}"]`) || {}).textContent || 'JPEG';
     busy(true, L(`Compressing (quality ${pctS(q)}, ${ms}: ${rname} + AI search)… large photos take about 5–15 seconds ·`,
                  `Sıkıştırılıyor (kalite ${pctS(q)}, ${ms}: ${rname} + AI arıyor)… büyük fotoğraflarda yaklaşık 5–15 saniye sürer ·`));
     try {
-      const r = await fetch(`/api/compress?q=${q}&mode=${m}&speed=${sp}&ref=${encodeURIComponent(rc)}${qm === 'psnr' ? '&metric=psnr' : ''}`, { method: 'POST', body: f });
+      const r = await fetch(`/api/compress?q=${q}&mode=${m}&speed=${sp}&ref=${encodeURIComponent(rc)}&chroma=${ch}${qm === 'psnr' ? '&metric=psnr' : ''}`, { method: 'POST', body: f });
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || r.statusText);
       if (seq === fileSeq) {
         const out = { ...j, name: f.name };
         history.unshift(out);
         // show what was asked for with Create (the button says when the settings changed since)
-        res = out; render(true); done = `${seq}|${q}|${m}|${rc}|${qm}|${sp}`;
+        res = out; render(true); done = `${seq}|${q}|${m}|${rc}|${qm}|${sp}|${ch}`;
       }
     } catch (e) { $('#err').textContent = L('Error: ', 'Hata: ') + e.message; }
     finally {
