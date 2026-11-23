@@ -1,9 +1,13 @@
 //! Desktop app (cargo feature "gui"): a native window that shows .aiq files and compresses
-//! photos to .aiq. Opened by double-clicking the program or an .aiq file, or by dropping a
-//! file on it. The heavy work runs on background threads; the window stays responsive.
+//! photos to .aiq, with the same comparison as the browser version: the reference codec (JPEG,
+//! or JPEG XL when its tools are installed) against AIQ at the same quality (SSIM or PSNR) or
+//! the same file size, three search speeds, cards with sizes / times / quality, a split view
+//! (reference | AI, original | AI, the AI's decisions), zoom buttons and the session's results.
+//! Opened by double-clicking the program or an .aiq file, or by dropping a file on it. The
+//! heavy work runs on background threads; the window stays responsive.
 
 use crate::select::{Mlp, Strategy};
-use crate::server::{self, Matched};
+use crate::server::{self, Compared};
 use eframe::egui;
 use image::RgbImage;
 use std::path::{Path, PathBuf};
@@ -14,6 +18,17 @@ use std::time::Instant;
 const ICON: &[u8] = include_bytes!("../assets/aiq-256.png");
 const IMAGE_EXT: [&str; 3] = ["png", "jpg", "jpeg"];
 const DEFAULT_LEVEL: u8 = 85;
+/// Quality presets (as in the browser version)
+const PRESETS: [(u8, &str); 4] = [(70, "Web"), (85, "Telefon fotoğrafı"), (90, "Yüksek"), (95, "Neredeyse kayıpsız")];
+/// Extra magnification steps over "fit" (− / + buttons)
+const MAGS: [f32; 9] = [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0];
+/// Colours of the 8 strengths in the decision map (light = gentle, dark = strong), as server::RAMP
+const SHADES: [[u8; 3]; 8] = [
+    [0xcd, 0xe2, 0xfb], [0x9e, 0xc5, 0xf4], [0x6d, 0xa7, 0xec], [0x39, 0x87, 0xe5],
+    [0x2a, 0x78, 0xd6], [0x1c, 0x5c, 0xab], [0x10, 0x42, 0x81], [0x0d, 0x36, 0x6b],
+];
+const GOOD: egui::Color32 = egui::Color32::from_rgb(60, 180, 75);
+const BAD: egui::Color32 = egui::Color32::from_rgb(230, 90, 80);
 
 /// Opens the window (blocks until it is closed). `first` = file to show right away.
 /// Draws with wgpu (DirectX 12 / Metal / Vulkan) unless AIQ_RENDERER=glow (OpenGL), which
@@ -22,8 +37,8 @@ pub fn run(first: Option<PathBuf>) -> Result<(), String> {
     let mut vp = egui::ViewportBuilder::default()
         .with_title("AIQ")
         .with_app_id("aiq")
-        .with_inner_size([1120.0, 780.0])
-        .with_min_inner_size([560.0, 380.0])
+        .with_inner_size([1240.0, 860.0])
+        .with_min_inner_size([640.0, 420.0])
         .with_drag_and_drop(true);
     if let Ok(img) = image::load_from_memory(ICON) {
         let img = img.to_rgba8();
@@ -90,15 +105,34 @@ struct Photo {
     file_bytes: u64,
     orig: Arc<RgbImage>,
     shown: Shown,
-    result: Option<Compressed>,
-    /// AIQ quality found last time (search hint)
-    guess: Option<u8>,
+    result: Option<Done>,
+    /// AIQ quality found last time for the same settings (search hint), keyed by settings
+    guess: Option<(Settings, u8)>,
 }
 
-struct Compressed {
+/// The settings one result was made with ("Oluştur" is enabled when they change).
+#[derive(Clone, PartialEq)]
+struct Settings {
     level: u8,
-    m: Matched,
-    shown: Shown,
+    same_size: bool,
+    speed: &'static str,
+    psnr: bool,
+    refc: &'static str,
+}
+
+impl Settings {
+    /// same photo + same everything but the quality: the previous answer is a good start
+    fn same_kind(&self, o: &Settings) -> bool {
+        self.same_size == o.same_size && self.speed == o.speed && self.psnr == o.psnr && self.refc == o.refc
+    }
+}
+
+struct Done {
+    set: Settings,
+    c: Compared,
+    ai: Shown,
+    refv: Shown,
+    map: Shown,
     secs: f64,
 }
 
@@ -111,21 +145,46 @@ enum Doc {
 enum Msg {
     Viewed { path: PathBuf, file_bytes: u64, img: RgbImage },
     Photo { path: PathBuf, file_bytes: u64, img: RgbImage },
-    Encoded { job: u64, level: u8, m: Matched, secs: f64 },
+    Encoded { job: u64, set: Settings, c: Box<Compared>, map: RgbImage, secs: f64 },
     Failed { job: Option<u64>, err: String },
 }
 
-/// Zoom and pan of the image view. zoom 1 = whole image fits.
+/// What the viewer compares.
+#[derive(Clone, Copy, PartialEq)]
+enum ViewKind {
+    RefAi,
+    OrigAi,
+    Map,
+}
+
+/// Zoom and pan of the image view. zoom 1 = whole image fits; split = divider position 0..1.
 #[derive(Clone, Copy)]
 struct ViewState {
     zoom: f32,
     pan: egui::Vec2,
+    split: f32,
+    /// the divider is being dragged
+    moving: bool,
+    /// fit scale of the last frame (screen px per image px at zoom 1)
+    fit: f32,
 }
 
 impl Default for ViewState {
     fn default() -> Self {
-        ViewState { zoom: 1.0, pan: egui::Vec2::ZERO }
+        ViewState { zoom: 1.0, pan: egui::Vec2::ZERO, split: 0.5, moving: false, fit: 1.0 }
     }
+}
+
+/// One row of the session's results.
+struct Hist {
+    name: String,
+    level: u8,
+    mode: String,
+    refname: &'static str,
+    ref_bytes: usize,
+    ai_bytes: usize,
+    jssim: f64,
+    assim: f64,
 }
 
 struct App {
@@ -134,7 +193,13 @@ struct App {
     rx: Receiver<Msg>,
     doc: Doc,
     level: u8,
-    show_orig: bool,
+    same_size: bool,
+    speed: &'static str,
+    psnr: bool,
+    refc: &'static str,
+    /// reference codecs this build offers: (id, name, file name)
+    refs: Vec<(&'static str, &'static str, &'static str)>,
+    viewk: ViewKind,
     view: ViewState,
     /// jobs running (opening a file, compressing)
     busy: usize,
@@ -142,29 +207,45 @@ struct App {
     job: u64,
     status: String,
     error: Option<String>,
+    history: Vec<Hist>,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, first: Option<PathBuf>) -> Self {
         let (tx, rx) = channel();
         let engine = Arc::new(Engine { cfg: crate::app_config(false), strat: Strategy::Model(Mlp::builtin()) });
+        let refs = server::reference_codecs().into_iter().map(|c| (c.0, c.1, c.2)).collect();
         let mut app = App {
             engine,
             tx,
             rx,
             doc: Doc::Empty,
             level: DEFAULT_LEVEL,
-            show_orig: false,
+            same_size: false,
+            speed: "oneshot",
+            psnr: false,
+            refc: "jpeg",
+            refs,
+            viewk: ViewKind::RefAi,
             view: ViewState::default(),
             busy: 0,
             job: 0,
             status: String::new(),
             error: None,
+            history: Vec::new(),
         };
         if let Some(p) = first {
             app.open(&cc.egui_ctx, p);
         }
         app
+    }
+
+    fn settings(&self) -> Settings {
+        Settings { level: self.level, same_size: self.same_size, speed: self.speed, psnr: self.psnr && !self.same_size, refc: self.refc }
+    }
+
+    fn ref_name(&self, id: &str) -> &'static str {
+        self.refs.iter().find(|r| r.0 == id).map_or("JPEG", |r| r.1)
     }
 
     /// Runs `f` on a background thread; its message arrives in `update`.
@@ -201,14 +282,26 @@ impl App {
     }
 
     fn compress(&mut self, ctx: &egui::Context) {
+        let set = self.settings();
         let Doc::Photo(p) = &self.doc else { return };
         self.job += 1;
-        let (job, level, img, guess, eng) = (self.job, self.level, p.orig.clone(), p.guess, self.engine.clone());
-        self.status = format!("Sıkıştırılıyor (kalite {level})…");
+        let guess = p.guess.as_ref().filter(|(s, _)| s.same_kind(&set)).map(|(s, q)| (*q as i32 + set.level as i32 - s.level as i32).clamp(1, 100) as u8);
+        let (job, img, eng) = (self.job, p.orig.clone(), self.engine.clone());
+        self.status = format!(
+            "Sıkıştırılıyor (kalite %{}, {}, {} + AI arıyor)… büyük fotoğraflarda birkaç saniye sürer",
+            set.level,
+            mode_text(set.same_size, set.psnr, set.speed),
+            self.ref_name(set.refc)
+        );
         self.spawn(ctx, move || {
             let t = Instant::now();
-            match server::match_jpeg(&img, level, &eng.cfg, &eng.strat, guess, true) {
-                Ok(m) => Msg::Encoded { job, level, m, secs: t.elapsed().as_secs_f64() },
+            let mode = if set.same_size { "same_size" } else { "same_quality" };
+            let metric = if set.psnr { "psnr" } else { "ssim" };
+            match server::compare((*img).clone(), set.level, mode, set.refc, metric, set.speed, &eng.strat, &eng.cfg, guess) {
+                Ok(c) => {
+                    let map = c.map();
+                    Msg::Encoded { job, set, c: Box::new(c), map, secs: t.elapsed().as_secs_f64() }
+                }
                 Err(e) => Msg::Failed { job: Some(job), err: e },
             }
         });
@@ -223,31 +316,44 @@ impl App {
                     self.status = format!("{} açıldı", file_name(&path));
                     self.doc = Doc::View(Viewed { path, file_bytes, img: Arc::new(img), shown });
                     self.view = ViewState::default();
-                    self.show_orig = false;
                     set_title(ctx, &self.doc);
                 }
                 Msg::Photo { path, file_bytes, img } => {
                     let shown = show(ctx, "orig", &img);
                     self.doc = Doc::Photo(Photo { path, file_bytes, orig: Arc::new(img), shown, result: None, guess: None });
                     self.view = ViewState::default();
-                    self.show_orig = false;
                     set_title(ctx, &self.doc);
-                    // compressed only when the "Sıkıştır" button is pressed
+                    // compressed only when "Oluştur" is pressed
                     // (AIQ_COMPRESS_ON_OPEN=1: right away, for the automated UI tests)
-                    self.status = "Kaliteyi seç ve Sıkıştır'a bas".into();
+                    self.status = "Kaliteyi ve modu seç, sonra Oluştur'a bas".into();
                     if std::env::var_os("AIQ_COMPRESS_ON_OPEN").is_some() {
                         self.compress(ctx);
                     }
                 }
-                Msg::Encoded { job, level, m, secs } => {
+                Msg::Encoded { job, set, c, map, secs } => {
                     if job != self.job {
                         continue;
                     }
+                    let refname = self.ref_name(set.refc);
                     if let Doc::Photo(p) = &mut self.doc {
-                        let shown = show(ctx, "aiq", &m.rgb);
-                        p.guess = Some(m.q);
+                        let c = *c;
+                        let (ai, refv, mapv) = (show(ctx, "aiq", &c.ai_rgb), show(ctx, "ref", &c.ref_dec), show(ctx, "map", &map));
+                        p.guess = Some((set.clone(), c.aq));
+                        self.history.insert(
+                            0,
+                            Hist {
+                                name: file_name(&p.path),
+                                level: set.level,
+                                mode: mode_text(set.same_size, set.psnr, c.speed_name),
+                                refname,
+                                ref_bytes: c.ref_file.len(),
+                                ai_bytes: c.ai.bytes.len(),
+                                jssim: c.jssim,
+                                assim: c.assim,
+                            },
+                        );
                         self.status = format!("Hazır ({secs:.1} sn)");
-                        p.result = Some(Compressed { level, m, shown, secs });
+                        p.result = Some(Done { set, c, ai, refv, map: mapv, secs });
                     }
                 }
                 Msg::Failed { job, err } => {
@@ -283,105 +389,309 @@ impl App {
         }
     }
 
-    fn save_aiq(&mut self) {
-        let Doc::Photo(p) = &self.doc else { return };
-        let Some(r) = &p.result else { return };
-        let name = format!("{}.aiq", stem(&p.path));
-        let mut d = rfd::FileDialog::new().set_title(".aiq olarak kaydet").add_filter("AIQ", &["aiq"]).set_file_name(name);
-        if let Some(dir) = p.path.parent() {
+    /// Save dialog for `bytes` (or, with `img`, a PNG of it).
+    fn save(&mut self, title: &str, ext: &str, name: String, bytes: Option<&[u8]>, img: Option<&RgbImage>) {
+        let mut d = rfd::FileDialog::new().set_title(title).add_filter(ext.to_uppercase(), &[ext]).set_file_name(name);
+        if let Some(dir) = self.current_path().and_then(|p| p.parent()) {
             d = d.set_directory(dir);
         }
         if let Some(out) = d.save_file() {
-            let out = with_ext(out, "aiq");
-            match std::fs::write(&out, &r.m.bytes) {
+            let out = with_ext(out, ext);
+            let r = match (bytes, img) {
+                (Some(b), _) => std::fs::write(&out, b).map_err(|e| e.to_string()),
+                (None, Some(i)) => i.save(&out).map_err(|e| e.to_string()),
+                _ => return,
+            };
+            match r {
                 Ok(()) => self.status = format!("Kaydedildi: {}", out.display()),
                 Err(e) => self.error = Some(format!("{}: {e}", out.display())),
             }
         }
     }
 
+    fn save_aiq(&mut self) {
+        let Doc::Photo(p) = &self.doc else { return };
+        let Some(r) = &p.result else { return };
+        let (name, bytes) = (format!("{}.aiq", stem(&p.path)), r.c.ai.bytes.clone());
+        self.save(".aiq olarak kaydet", "aiq", name, Some(&bytes), None);
+    }
+
+    fn save_ref(&mut self) {
+        let Doc::Photo(p) = &self.doc else { return };
+        let Some(r) = &p.result else { return };
+        let ext = Path::new(r.c.codec.2).extension().and_then(|e| e.to_str()).unwrap_or("jpg").to_string();
+        let (name, bytes) = (format!("{}.{ext}", stem(&p.path)), r.c.ref_file.clone());
+        let title = format!("{} dosyasını kaydet", r.c.codec.1);
+        self.save(&title, &ext, name, Some(&bytes), None);
+    }
+
     fn save_png(&mut self) {
-        let (img, path): (&RgbImage, &Path) = match &self.doc {
-            Doc::View(v) => (v.img.as_ref(), v.path.as_path()),
+        let (img, name) = match &self.doc {
+            Doc::View(v) => (v.img.clone(), format!("{}.png", stem(&v.path))),
             Doc::Photo(p) => match &p.result {
-                Some(r) => (&r.m.rgb, p.path.as_path()),
+                Some(r) => (Arc::new(r.c.ai_rgb.clone()), format!("{}.png", stem(&p.path))),
                 None => return,
             },
             Doc::Empty => return,
         };
-        let mut d = rfd::FileDialog::new().set_title("PNG olarak kaydet").add_filter("PNG", &["png"]).set_file_name(format!("{}.png", stem(path)));
-        if let Some(dir) = path.parent() {
-            d = d.set_directory(dir);
-        }
-        if let Some(out) = d.save_file() {
-            let out = with_ext(out, "png");
-            match img.save(&out) {
-                Ok(()) => self.status = format!("Kaydedildi: {}", out.display()),
-                Err(e) => self.error = Some(format!("{}: {e}", out.display())),
-            }
-        }
+        self.save("PNG olarak kaydet", "png", name, None, Some(&img));
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.horizontal(|ui| {
+    /// First rows: open, quality, mode / speed / metric / reference, Create.
+    fn controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let mut compress = false;
+        ui.horizontal_wrapped(|ui| {
             if ui.button("🗁  Aç…").on_hover_text("Bir .aiq dosyası ya da fotoğraf (PNG, JPG) aç").clicked() {
                 self.open_dialog(ctx);
             }
-            let mut compress = false;
-            let mut save_aiq = false;
-            let mut save_png = false;
-            match &self.doc {
-                Doc::Empty => {}
-                Doc::View(_) => {
-                    ui.separator();
-                    save_png = ui.button("🖼  PNG olarak kaydet…").clicked();
+            if let Doc::View(_) = &self.doc {
+                ui.separator();
+                if ui.button("🖼  PNG olarak kaydet…").clicked() {
+                    self.save_png();
                 }
-                Doc::Photo(p) => {
-                    ui.separator();
-                    ui.label("Kalite");
-                    ui.add(egui::Slider::new(&mut self.level, 10..=100))
-                        .on_hover_text("JPEG kalitesi gibi: AIQ, bu kalitedeki bir JPEG kadar iyi görünen en küçük dosyayı üretir");
-                    // the button: compress at the chosen quality (again after a change)
-                    let done = p.result.as_ref().is_some_and(|r| r.level == self.level);
-                    let label = if self.busy > 0 {
-                        "Sıkıştırılıyor…"
-                    } else if done {
-                        "Sıkıştırıldı ✔"
-                    } else if p.result.is_some() {
-                        "Yeniden sıkıştır"
-                    } else {
-                        "Sıkıştır"
-                    };
-                    let ready = !done && self.busy == 0;
-                    let mut b = egui::Button::new(egui::RichText::new(label).strong()).min_size(egui::vec2(120.0, 0.0));
-                    if ready {
-                        b = b.fill(ui.visuals().selection.bg_fill);
-                    }
-                    compress = ui.add_enabled(ready, b).on_hover_text("Enter").clicked() || (ready && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                    ui.separator();
-                    let ready = p.result.is_some();
-                    save_aiq = ui.add_enabled(ready, egui::Button::new("💾  .aiq kaydet…")).clicked();
-                    save_png = ui.add_enabled(ready, egui::Button::new("🖼  PNG kaydet…")).clicked();
-                    if p.result.is_some() {
-                        ui.separator();
-                        ui.selectable_value(&mut self.show_orig, false, "AIQ");
-                        ui.selectable_value(&mut self.show_orig, true, "Orijinal").on_hover_text("Karşılaştırmak için (ya da Boşluk tuşunu basılı tut)");
+            }
+            if !matches!(self.doc, Doc::Photo(_)) {
+                return;
+            }
+            ui.separator();
+            ui.label("Kalite");
+            ui.add(egui::Slider::new(&mut self.level, 10..=100).suffix(" %"))
+                .on_hover_text("JPEG kalitesi gibi: AIQ, bu kalitedeki bir JPEG ile karşılaştırılır");
+            for (q, name) in PRESETS {
+                if ui.add(egui::Button::new(format!("{name} %{q}")).selected(self.level == q)).clicked() {
+                    self.level = q;
+                }
+            }
+        });
+        if !matches!(self.doc, Doc::Photo(_)) {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::Button::new("Aynı kalite, en küçük dosya").selected(!self.same_size))
+                .on_hover_text("AI, JPEG ile aynı kaliteye en küçük dosyayla ulaşır")
+                .clicked()
+                .then(|| self.same_size = false);
+            ui.add(egui::Button::new("Aynı boyut, en iyi kalite").selected(self.same_size))
+                .on_hover_text("AI, JPEG dosyasının boyutuna sığan en iyi kaliteyi verir")
+                .clicked()
+                .then(|| self.same_size = true);
+            ui.separator();
+            ui.label("Arama:");
+            for (id, name, tip) in [
+                ("oneshot", "Çok hızlı", "Ayar fotoğrafın küçük bir örneğinde bulunur, sonra fotoğraf bir kez sıkıştırılır (yalnızca hedefin altında kalırsa bir kez daha). Dosyalar tam aramadan ~%1 büyük. PSNR ile eşitlemede Hızlı gibi çalışır."),
+                ("fast", "Hızlı", "Örnek parçalarda hedef iki yandan çevrelenene kadar dener, fotoğrafı bir kez sıkıştırır; kalite JPEG'in biraz altında kalabilir (kart farkı gösterir)"),
+                ("exact", "Tam arama", "Tam sonuç bulunana kadar dener, sonra fotoğrafın tamamında kontrol edip düzeltir: en küçük dosya, en uzun süre"),
+            ] {
+                if ui.add(egui::Button::new(name).selected(self.speed == id)).on_hover_text(tip).clicked() {
+                    self.speed = id;
+                }
+            }
+            if !self.same_size {
+                ui.separator();
+                ui.label("Eşitle:");
+                ui.add(egui::Button::new("SSIM").selected(!self.psnr)).on_hover_text("Yapısal benzerlik: kaliteyi göze daha yakın ölçer").clicked().then(|| self.psnr = false);
+                ui.add(egui::Button::new("PSNR").selected(self.psnr)).on_hover_text("Düz piksel hatası: her piksel farkı eşit sayılır").clicked().then(|| self.psnr = true);
+            }
+            if self.refs.len() > 1 {
+                ui.separator();
+                ui.label("Karşılaştır:");
+                let refs = self.refs.clone();
+                for (id, name, _) in refs {
+                    if ui.add(egui::Button::new(name).selected(self.refc == id)).clicked() {
+                        self.refc = id;
                     }
                 }
+            }
+            ui.separator();
+            let set = self.settings();
+            let Doc::Photo(p) = &self.doc else { return };
+            let done = p.result.as_ref().is_some_and(|r| r.set == set);
+            let label = if self.busy > 0 {
+                "Oluşturuluyor…"
+            } else if done {
+                "Oluşturuldu ✔"
+            } else if p.result.is_some() {
+                "Yeniden oluştur"
+            } else {
+                "Oluştur"
+            };
+            let ready = !done && self.busy == 0;
+            let mut b = egui::Button::new(egui::RichText::new(label).strong().size(15.0)).min_size(egui::vec2(140.0, 28.0));
+            if ready {
+                b = b.fill(egui::Color32::from_rgb(0x23, 0x68, 0xc4));
+            }
+            compress = ui.add_enabled(ready, b).on_hover_text("Enter").clicked() || (ready && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+            if p.result.is_some() && !done && self.busy == 0 {
+                ui.weak("Ayarlar değişti: aşağıdaki sonuç önceki ayara ait");
             }
             if self.busy > 0 {
-                ui.separator();
                 ui.spinner();
             }
-            if compress {
-                self.compress(ctx);
+        });
+        if compress {
+            self.compress(ctx);
+        }
+    }
+
+    /// The three cards: original, reference, AI.
+    fn cards(&self, ui: &mut egui::Ui) {
+        let Doc::Photo(p) = &self.doc else { return };
+        let Some(r) = &p.result else { return };
+        let c = &r.c;
+        let raw = (p.shown.w * p.shown.h * 3).max(1) as f64;
+        let (jb, ab) = (c.ref_file.len() as f64, c.ai.bytes.len() as f64);
+        let max = jb.max(ab).max(p.file_bytes as f64).max(1.0);
+        let ext = p.path.extension().and_then(|e| e.to_str()).unwrap_or("").to_uppercase();
+        let w = ((ui.available_width() - 24.0) / 3.0).max(200.0);
+        ui.horizontal(|ui| {
+            card(ui, w, |ui| {
+                ui.weak(format!("Orijinal{}", if ext.is_empty() { String::new() } else { format!(" · {ext}") }));
+                ui.label(egui::RichText::new(size_text(p.file_bytes)).size(22.0).strong());
+                ui.weak(format!("{}×{} · {:.1} megapiksel · sıkıştırılmamış {}", p.shown.w, p.shown.h, raw / 3e6, size_text(raw as u64)));
+                ratio_bar(ui, p.file_bytes as f64, max, raw);
+            });
+            card(ui, w, |ui| {
+                ui.weak(format!("{} · kalite %{}", c.codec.1, c.jq));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(size_text(jb as u64)).size(22.0).strong());
+                    ui.weak(format!("· ⏱ {}", secs_text(c.ref_ms, false))).on_hover_text(format!("Fotoğrafı {} ile bir kez sıkıştırma süresi", c.codec.1));
+                });
+                ui.weak(format!("SSIM {:.4} · PSNR {:.2} dB", c.jssim, c.jpsnr));
+                ratio_bar(ui, jb, max, raw);
+            });
+            card(ui, w, |ui| {
+                ui.weak(format!("AI ({})", mode_text(c.same_size, c.metric == "psnr", c.speed_name)));
+                let saving = (1.0 - ab / jb.max(1.0)) * 100.0;
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(size_text(ab as u64)).size(22.0).strong());
+                    let col = if saving > 0.5 { GOOD } else if saving < -0.5 { BAD } else { ui.visuals().text_color() };
+                    ui.label(egui::RichText::new(format!("{}%{:.0}", if saving >= 0.0 { "−" } else { "+" }, saving.abs())).size(16.0).strong().color(col));
+                    ui.weak(format!("· ⏱ {}", secs_text(c.ai_ms, !c.ms_alone))).on_hover_text(if c.ms_alone {
+                        "Fotoğrafı seçilen ayarla AIQ ile bir kez sıkıştırma süresi"
+                    } else {
+                        "Fotoğrafı seçilen ayarla AIQ ile bir kez sıkıştırma süresi; aramada diğer denemelerle aynı anda ölçüldü (yani en fazla bu kadar)"
+                    });
+                });
+                let (ds, dp) = (c.assim - c.jssim, c.apsnr - c.jpsnr);
+                ui.weak(format!("SSIM {:.4} ({}) · PSNR {:.2} dB ({})", c.assim, signed(ds, 4), c.apsnr, signed(dp, 2)));
+                ratio_bar(ui, ab, max, raw);
+                if c.same_size && c.aq >= 100 && ab < 0.95 * jb {
+                    ui.weak(format!("Not: AIQ'nun en yüksek ayarı bile bu {} dosyasından küçük, \"aynı boyut\"a ulaşılamadı.", c.codec.1));
+                }
+            });
+        });
+        let how = if c.one_shot {
+            format!("örnekte arama + {} sıkıştırma", c.full_encodes)
+        } else if c.probes > 0 {
+            format!("{} örnek deneme + {} sıkıştırma", c.probes, c.full_encodes)
+        } else {
+            format!("{} deneme", c.steps)
+        };
+        ui.weak(format!("Toplam {:.1} sn · {how} · AIQ ayarı {}", r.secs, c.aq)).on_hover_text(if c.one_shot {
+            "Çok hızlı arama: ayar fotoğrafın küçük bir örneğinde (64×64 piksellik ~160 parça) bulundu, sonra fotoğraf sıkıştırıldı.".to_string()
+        } else if c.probes > 0 {
+            format!("Ayar küçük örnek parçalarda {} denemeyle bulundu (fotoğrafın %{:.0}'i), sonra fotoğraf {} kez sıkıştırıldı.", c.probes, 100.0 * c.probe_share, c.full_encodes)
+        } else {
+            "Küçük bir fotoğrafta ayarlar doğrudan fotoğrafın tamamında denenir.".to_string()
+        });
+    }
+
+    /// Row above the picture: what to compare, zoom, downloads.
+    fn view_bar(&mut self, ui: &mut egui::Ui) {
+        let has = matches!(&self.doc, Doc::Photo(p) if p.result.is_some());
+        let refname = match &self.doc {
+            Doc::Photo(p) => p.result.as_ref().map_or("JPEG", |r| r.c.codec.1),
+            _ => "JPEG",
+        };
+        let (mut save_aiq, mut save_ref, mut save_png) = (false, false, false);
+        ui.horizontal_wrapped(|ui| {
+            if has {
+                ui.selectable_value(&mut self.viewk, ViewKind::RefAi, format!("{refname} ↔ AI"));
+                ui.selectable_value(&mut self.viewk, ViewKind::OrigAi, "Orijinal ↔ AI");
+                ui.selectable_value(&mut self.viewk, ViewKind::Map, "AI'nın kararları");
+                ui.separator();
             }
-            if save_aiq {
-                self.save_aiq();
+            if !matches!(self.doc, Doc::Empty) {
+                let v = &mut self.view;
+                if ui.button("−").on_hover_text("Uzaklaştır").clicked() {
+                    let next = MAGS.iter().rev().find(|&&m| m < v.zoom - 1e-3).copied().unwrap_or(1.0);
+                    zoom_to(v, next);
+                }
+                ui.label(egui::RichText::new(format!("{:.0}%", 100.0 * v.fit * v.zoom)).monospace())
+                    .on_hover_text("Ekranda bir resim pikselinin boyutu (100% = bire bir)");
+                if ui.button("+").on_hover_text("Yakınlaştır").clicked() {
+                    let next = MAGS.iter().find(|&&m| m > v.zoom + 1e-3).copied().unwrap_or(16.0);
+                    zoom_to(v, next);
+                }
+                if ui.button("1:1").on_hover_text("Bire bir (100%)").clicked() {
+                    let z = (1.0 / v.fit).max(1.0);
+                    zoom_to(v, z);
+                }
+                if ui.button("Sığdır").on_hover_text("Tüm görünüme dön (çift tıklama da aynı)").clicked() {
+                    zoom_to(v, 1.0);
+                }
+                ui.weak("(?)").on_hover_text("Ayırıcıyı sürükle · tekerlek ya da iki parmak: yakınlaştır · yakınken sürükle: gez · çift tıkla: sığdır · Boşluk basılı: AI yerine orijinal");
             }
-            if save_png {
-                self.save_png();
+            if has {
+                ui.separator();
+                save_aiq = ui.button("💾  .aiq kaydet…").clicked();
+                save_ref = ui.button(format!("💾  {refname} kaydet…")).clicked();
+                save_png = ui.button("🖼  AI'ı PNG kaydet…").clicked();
             }
+        });
+        if save_aiq {
+            self.save_aiq();
+        }
+        if save_ref {
+            self.save_ref();
+        }
+        if save_png {
+            self.save_png();
+        }
+    }
+
+    /// Legend of the decision map.
+    fn legend(&self, ui: &mut egui::Ui) {
+        let Doc::Photo(p) = &self.doc else { return };
+        let Some(r) = &p.result else { return };
+        ui.horizontal(|ui| {
+            for (i, m) in self.engine.cfg.set.modes.iter().enumerate().take(8) {
+                let c = SHADES[i];
+                let bg = egui::Color32::from_rgb(c[0], c[1], c[2]);
+                let fg = if i < 3 { egui::Color32::from_gray(15) } else { egui::Color32::WHITE };
+                let share = r.c.share.get(i).copied().unwrap_or(0.0);
+                egui::Frame::new().fill(bg).corner_radius(4.0).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
+                    ui.label(egui::RichText::new(format!("×{:.1}  %{share:.1}", m.scale)).color(fg).size(12.0));
+                });
+            }
+        });
+        ui.weak("Açık renk = hafif sıkıştırma (ayrıntı korunur), koyu = güçlü sıkıştırma (göz fark etmeyeceği için bit tasarrufu). Sayı, blokların yüzde kaçında o gücün seçildiği.");
+    }
+
+    fn history_table(&self, ui: &mut egui::Ui) {
+        if self.history.is_empty() {
+            return;
+        }
+        egui::CollapsingHeader::new(format!("Bu oturumdaki sonuçlar ({})", self.history.len())).default_open(false).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                egui::Grid::new("hist").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
+                    for h in ["Dosya", "Kalite", "Mod", "Karşılaştırılan", "Referans", "AI", "Fark", "SSIM ref / AI"] {
+                        ui.strong(h);
+                    }
+                    ui.end_row();
+                    for h in &self.history {
+                        ui.label(&h.name);
+                        ui.label(format!("%{}", h.level));
+                        ui.label(&h.mode);
+                        ui.label(h.refname);
+                        ui.label(size_text(h.ref_bytes as u64));
+                        ui.label(size_text(h.ai_bytes as u64));
+                        ui.label(format!("%{:.0}", (1.0 - h.ai_bytes as f64 / h.ref_bytes.max(1) as f64) * 100.0));
+                        ui.label(format!("{:.4} / {:.4}", h.jssim, h.assim));
+                        ui.end_row();
+                    }
+                });
+            });
         });
     }
 
@@ -398,22 +708,8 @@ impl App {
                     ui.label(format!("{}  ({:.2} bit/piksel)", size_text(v.file_bytes), v.file_bytes as f64 * 8.0 / px));
                 }
                 Doc::Photo(p) => {
-                    let px = (p.shown.w * p.shown.h).max(1) as f64;
                     ui.strong(file_name(&p.path));
                     ui.label(format!("{} × {}", p.shown.w, p.shown.h));
-                    ui.label(format!("Orijinal {}", size_text(p.file_bytes)));
-                    if let Some(r) = &p.result {
-                        let a = r.m.bytes.len() as f64;
-                        let j = r.m.jpeg_bytes.max(1) as f64;
-                        ui.separator();
-                        ui.strong(format!("AIQ {}", size_text(r.m.bytes.len() as u64)));
-                        ui.label(format!("({:.2} bit/piksel)", a * 8.0 / px));
-                        ui.separator();
-                        let pct = 100.0 * (1.0 - a / j);
-                        let cmp = if pct >= 0.0 { format!("%{pct:.0} daha küçük") } else { format!("%{:.0} daha büyük", -pct) };
-                        ui.label(format!("aynı kalitedeki JPEG {}, AIQ {cmp}", size_text(r.m.jpeg_bytes as u64)))
-                            .on_hover_text(format!("JPEG kalite {}: PSNR {:.2} dB\nAIQ: PSNR {:.2} dB, {:.1} sn", r.level, r.m.jpeg_psnr, r.m.psnr, r.secs));
-                    }
                 }
             }
             if !self.status.is_empty() {
@@ -435,45 +731,58 @@ impl eframe::App for App {
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let space = ctx.input(|i| i.key_down(egui::Key::Space));
 
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+        egui::TopBottomPanel::top("controls").show(ctx, |ui| {
             ui.add_space(4.0);
-            self.toolbar(ui, ctx);
+            self.controls(ui, ctx);
+            ui.add_space(2.0);
+            self.cards(ui);
+            ui.add_space(2.0);
+            self.view_bar(ui);
+            if self.viewk == ViewKind::Map && matches!(&self.doc, Doc::Photo(p) if p.result.is_some()) {
+                self.legend(ui);
+            }
             ui.add_space(4.0);
         });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.add_space(2.0);
             if let Some(e) = &self.error {
-                ui.colored_label(egui::Color32::from_rgb(230, 80, 70), e);
+                ui.colored_label(BAD, e);
             }
+            self.history_table(ui);
             self.status_bar(ui);
             ui.add_space(2.0);
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_gray(24))).show(ctx, |ui| {
-            let shown = match &self.doc {
-                Doc::Empty => None,
-                Doc::View(v) => Some(&v.shown),
-                Doc::Photo(p) => match (&p.result, self.show_orig || space) {
-                    (Some(r), false) => Some(&r.shown),
-                    _ => Some(&p.shown),
-                },
-            };
-            match shown {
-                Some(s) => image_view(ui, s, &mut self.view),
-                None => {
+            match &self.doc {
+                Doc::Empty => {
                     ui.centered_and_justified(|ui| {
                         ui.label(
-                            egui::RichText::new("Bir .aiq dosyasını ya da fotoğrafı buraya sürükleyip bırak\nveya üstteki  Aç…  düğmesini kullan")
+                            egui::RichText::new("Bir fotoğrafı ya da .aiq dosyasını buraya sürükleyip bırak\nveya üstteki  Aç…  düğmesini kullan")
                                 .size(18.0)
                                 .color(egui::Color32::from_gray(170)),
                         );
                     });
                 }
+                Doc::View(v) => image_view(ui, &v.shown, None, &mut self.view),
+                Doc::Photo(p) => match &p.result {
+                    None => image_view(ui, &p.shown, None, &mut self.view),
+                    Some(r) => {
+                        // hold Space: the AI side shows the original
+                        let (a, b, ta, tb) = match self.viewk {
+                            ViewKind::RefAi => (&r.refv, &r.ai, format!("{} %{} · {}", r.c.codec.1, r.c.jq, size_text(r.c.ref_file.len() as u64)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
+                            ViewKind::OrigAi => (&p.shown, &r.ai, format!("Orijinal · {}", size_text(p.file_bytes)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
+                            ViewKind::Map => (&r.ai, &r.map, "AI".to_string(), "AI'nın seçtiği güç".to_string()),
+                        };
+                        let (b, tb) = if space && self.viewk != ViewKind::Map { (&p.shown, format!("Orijinal · {}", size_text(p.file_bytes))) } else { (b, tb) };
+                        image_view(ui, a, Some((b, &ta, &tb)), &mut self.view);
+                    }
+                },
             }
-            // label while the photo is still being compressed the first time
+            // label while the photo is being compressed the first time
             if let Doc::Photo(p) = &self.doc {
                 if p.result.is_none() && self.busy > 0 {
                     let r = ui.max_rect();
-                    ui.painter().text(r.center_top() + egui::vec2(0.0, 24.0), egui::Align2::CENTER_TOP, "Sıkıştırılıyor…", egui::FontId::proportional(18.0), egui::Color32::WHITE);
+                    ui.painter().text(r.center_top() + egui::vec2(0.0, 24.0), egui::Align2::CENTER_TOP, "Oluşturuluyor…", egui::FontId::proportional(18.0), egui::Color32::WHITE);
                 }
             }
             if hovering {
@@ -484,35 +793,119 @@ impl eframe::App for App {
     }
 }
 
+/// A card (rounded box) of width `w`.
+fn card(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::group(ui.style()).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.set_width(w - 26.0);
+        ui.vertical(add);
+    });
+}
+
+/// Bar of a file's size against the largest of the three, and its ratio to the raw size.
+fn ratio_bar(ui: &mut egui::Ui, b: f64, max: f64, raw: f64) {
+    ui.horizontal(|ui| {
+        let w = (ui.available_width() - 70.0).max(40.0);
+        let (r, _) = ui.allocate_exact_size(egui::vec2(w, 6.0), egui::Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(r, 3.0, ui.visuals().widgets.inactive.bg_fill);
+        let f = (b / max).clamp(0.015, 1.0) as f32;
+        p.rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(r.width() * f, r.height())), 3.0, egui::Color32::from_rgb(0x2a, 0x78, 0xd6));
+        ui.weak(format!("1:{:.0}", raw / b.max(1.0))).on_hover_text(format!("ham (sıkıştırılmamış) boyutun %{:.1}'i", 100.0 * b / raw));
+    });
+}
+
+/// Sets the extra magnification (1 = fit), keeping the centre of the view.
+fn zoom_to(v: &mut ViewState, z: f32) {
+    let z = z.clamp(1.0, (32.0 / v.fit).max(1.0));
+    v.pan *= z / v.zoom;
+    v.zoom = z;
+    if z <= 1.0 + 1e-4 {
+        v.pan = egui::Vec2::ZERO;
+    }
+}
+
 /// Fit-to-window image with mouse-wheel / pinch zoom around the pointer, drag to pan and
-/// double-click to reset.
-fn image_view(ui: &mut egui::Ui, s: &Shown, v: &mut ViewState) {
+/// double-click to reset. With `cmp` = (right image, left tag, right tag) a split view: the
+/// left image `a` on the left of the divider, the other on its right, both with the same
+/// zoom and pan (so the divider compares the same pixels). At fit, dragging anywhere moves
+/// the divider; when zoomed in, dragging near the divider moves it and elsewhere pans.
+fn image_view(ui: &mut egui::Ui, a: &Shown, cmp: Option<(&Shown, &str, &str)>, v: &mut ViewState) {
     let (rect, resp) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
-    let (iw, ih) = (s.w as f32, s.h as f32);
+    let (iw, ih) = (a.w as f32, a.h as f32);
     // small images are shown at 1:1, larger ones scaled down to fit
     let fit = (rect.width() / iw).min(rect.height() / ih).min(1.0).max(1e-4);
+    v.fit = fit;
     if resp.hovered() {
         let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
         let f = pinch * (scroll * 0.002).exp();
         if (f - 1.0).abs() > 1e-4 {
             let old = v.zoom;
-            v.zoom = (v.zoom * f).clamp(0.2, (32.0 / fit).max(1.0));
+            v.zoom = (v.zoom * f).clamp(1.0, (32.0 / fit).max(1.0));
             if let Some(p) = resp.hover_pos() {
                 let c = rect.center() + v.pan;
                 v.pan += (p - c) * (1.0 - v.zoom / old);
             }
+            if v.zoom <= 1.0 + 1e-4 {
+                v.pan = egui::Vec2::ZERO;
+            }
+        }
+    }
+    let scale = fit * v.zoom;
+    let size = egui::vec2(iw * scale, ih * scale);
+    // keep the picture over the view when zoomed in
+    let lim = ((size - rect.size()) * 0.5).max(egui::Vec2::ZERO);
+    v.pan = v.pan.clamp(-lim, lim);
+    let img_rect = egui::Rect::from_center_size(rect.center() + v.pan, size);
+    let shown = img_rect.intersect(rect);
+    let div_x = |v: &ViewState| shown.left() + v.split * shown.width();
+    if cmp.is_some() {
+        if resp.drag_started() {
+            let near = resp.interact_pointer_pos().is_some_and(|p| (p.x - div_x(v)).abs() < 14.0);
+            v.moving = v.zoom <= 1.0 + 1e-4 || near;
+        }
+        if resp.drag_stopped() {
+            v.moving = false;
         }
     }
     if resp.dragged() {
-        v.pan += resp.drag_delta();
+        if v.moving {
+            if let Some(p) = resp.interact_pointer_pos() {
+                v.split = ((p.x - shown.left()) / shown.width().max(1.0)).clamp(0.0, 1.0);
+            }
+        } else {
+            v.pan += resp.drag_delta();
+        }
     }
     if resp.double_clicked() {
-        *v = ViewState::default();
+        let split = v.split;
+        *v = ViewState { split, fit, ..ViewState::default() };
     }
-    let scale = fit * v.zoom;
-    let r = egui::Rect::from_center_size(rect.center() + v.pan, egui::vec2(iw * scale, ih * scale));
     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    ui.painter_at(rect).image(s.tex.id(), r, uv, egui::Color32::WHITE);
+    match cmp {
+        None => {
+            ui.painter_at(rect).image(a.tex.id(), img_rect, uv, egui::Color32::WHITE);
+        }
+        Some((b, ta, tb)) => {
+            let x = div_x(v);
+            let left = egui::Rect::from_min_max(rect.min, egui::pos2(x, rect.max.y));
+            let right = egui::Rect::from_min_max(egui::pos2(x, rect.min.y), rect.max);
+            ui.painter_at(left).image(a.tex.id(), img_rect, uv, egui::Color32::WHITE);
+            ui.painter_at(right).image(b.tex.id(), img_rect, uv, egui::Color32::WHITE);
+            let p = ui.painter_at(rect);
+            p.line_segment([egui::pos2(x, shown.top()), egui::pos2(x, shown.bottom())], egui::Stroke::new(2.0, egui::Color32::WHITE));
+            let c = egui::pos2(x, shown.center().y);
+            p.circle_filled(c, 16.0, egui::Color32::WHITE);
+            p.text(c, egui::Align2::CENTER_CENTER, "◀▶", egui::FontId::proportional(13.0), egui::Color32::from_gray(40));
+            let tag = |pos: egui::Pos2, align: egui::Align2, t: &str| {
+                let g = p.layout_no_wrap(t.to_string(), egui::FontId::proportional(13.0), egui::Color32::WHITE);
+                let r = align.anchor_size(pos, g.size()).expand2(egui::vec2(7.0, 3.0));
+                p.rect_filled(r, 5.0, egui::Color32::from_black_alpha(170));
+                p.galley(r.min + egui::vec2(7.0, 3.0), g, egui::Color32::WHITE);
+            };
+            tag(rect.left_top() + egui::vec2(16.0, 14.0), egui::Align2::LEFT_TOP, ta);
+            tag(rect.right_top() + egui::vec2(-16.0, 14.0), egui::Align2::RIGHT_TOP, tb);
+        }
+    }
     if (v.zoom - 1.0).abs() > 1e-3 {
         ui.painter_at(rect).text(
             rect.right_bottom() - egui::vec2(10.0, 8.0),
@@ -555,6 +948,28 @@ fn set_title(ctx: &egui::Context, doc: &Doc) {
         Doc::Photo(p) => format!("{} — AIQ", file_name(&p.path)),
     };
     ctx.send_viewport_cmd(egui::ViewportCommand::Title(t));
+}
+
+fn mode_text(same_size: bool, psnr: bool, speed: &str) -> String {
+    let sp = match speed {
+        "oneshot" => "çok hızlı",
+        "fast" => "hızlı",
+        _ => "tam arama",
+    };
+    if same_size {
+        format!("aynı boyut · {sp}")
+    } else {
+        format!("aynı kalite · {} · {sp}", if psnr { "PSNR" } else { "SSIM" })
+    }
+}
+
+fn secs_text(ms: f64, approx: bool) -> String {
+    let t = if ms >= 1000.0 { format!("{:.1} sn", ms / 1000.0) } else { format!("{ms:.0} ms") };
+    if approx { format!("≈ {t}") } else { t }
+}
+
+fn signed(v: f64, d: usize) -> String {
+    format!("{}{:.*}", if v >= 0.0 { "+" } else { "−" }, d, v.abs())
 }
 
 fn file_name(p: &Path) -> String {

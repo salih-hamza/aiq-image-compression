@@ -157,7 +157,7 @@ fn png_shows_as_decoded(b: &[u8]) -> bool {
     false
 }
 
-fn mode_map(img: &RgbImage, e: &Encoded) -> RgbImage {
+pub fn mode_map(img: &RgbImage, e: &Encoded) -> RgbImage {
     let (w, h) = (img.width(), img.height());
     let bw = (w as usize + 7) / 8;
     let mut m = RgbImage::new(w, h);
@@ -822,30 +822,64 @@ fn fast_match(
     Match { q, enc: e, ms, tries: n, estimate, slope }
 }
 
-fn compress(
-    body: &[u8],
-    jq: u8,
-    mode: &str,
-    refc: &str,
-    qmetric: &str,
-    speed: &str,
-    strat: &Strategy,
-    cfg: &Config,
-    id: u64,
-    guess: Option<u8>,
-) -> Result<(String, Job, u8), String> {
+/// Everything one comparison gives (the web app's /api/compress and the desktop window).
+pub struct Compared {
+    pub img: RgbImage,
+    /// the reference codec: (id, name, file name, mime type, view file name)
+    pub codec: RefCodec,
+    pub jq: u8,
+    pub ref_file: Vec<u8>,
+    pub ref_dec: RgbImage,
+    pub ref_ms: f64,
+    pub jssim: f64,
+    pub jpsnr: f64,
+    pub aq: u8,
+    pub ai: Encoded,
+    pub ai_rgb: RgbImage,
+    pub assim: f64,
+    pub apsnr: f64,
+    /// time of one full AIQ encode (`ms_alone` false: measured next to other tries, an upper bound)
+    pub ai_ms: f64,
+    pub ms_alone: bool,
+    pub steps: usize,
+    pub probes: usize,
+    pub probe_share: f64,
+    pub full_encodes: usize,
+    pub one_shot: bool,
+    pub same_size: bool,
+    pub mode_name: &'static str,
+    pub speed_name: &'static str,
+    pub metric: &'static str,
+    /// share of luma blocks per strength, percent
+    pub share: Vec<f64>,
+    /// ms for the reference and for the AI search
+    pub t_ref: f64,
+    pub t_search: f64,
+}
+
+impl Compared {
+    /// The colour map of the AI's per-block strengths.
+    pub fn map(&self) -> RgbImage {
+        mode_map(&self.img, &self.ai)
+    }
+    /// Full AIQ encodes (without probes every try was one).
+    pub fn fulls(&self) -> usize {
+        if self.probes > 0 || self.one_shot { self.full_encodes } else { self.steps }
+    }
+}
+
+/// Compares the reference codec `refc` at quality `jq` with AIQ: `mode` same_quality /
+/// same_size (hidden test modes exact, exact_size, table), `qmetric` ssim / psnr, `speed`
+/// oneshot / fast / exact (see compress). `guess`: the AIQ quality found last time.
+#[allow(clippy::too_many_arguments)]
+pub fn compare(img: RgbImage, jq: u8, mode: &str, refc: &str, qmetric: &str, speed: &str, strat: &Strategy, cfg: &Config, guess: Option<u8>) -> Result<Compared, String> {
     let codec = reference_codecs().into_iter().find(|c| c.0 == refc).ok_or(format!("unknown reference codec '{refc}'"))?;
-    let t_all = Instant::now();
-    // phone photos turned upright by their EXIF orientation
-    let img = crate::decode_upright(body).map_err(|e| format!("cannot read image: {e}"))?;
     if img.width() < 8 || img.height() < 8 || img.width() > 16384 || img.height() > 16384 {
         return Err("image must be between 8 and 16384 pixels per side".into());
     }
-    let t_load = t_all.elapsed().as_secs_f64() * 1000.0;
-    let mp = (img.width() * img.height()) as f64 / 1e6;
+    let t_all = Instant::now();
     // hidden test modes "exact" / "exact_size": the full-photo search, for measuring the probes
     let same_size = mode == "same_size" || mode == "exact_size";
-
     let by_psnr = qmetric == "psnr";
     // Speeds (same quality and same size): "oneshot" = the AIQ quality searched on a small
     // sample (sample_mosaic, ~160 tiles of 64x64) and the whole photo encoded once (stepped
@@ -877,7 +911,7 @@ fn compress(
     }
     let jssim = sref.ssim(&color::rgb_to_y(&jdec));
     let jpsnr = color::psnr(color::rgb_mse(&img, &jdec));
-    let t_ref = t_all.elapsed().as_secs_f64() * 1000.0 - t_load;
+    let t_ref = t_all.elapsed().as_secs_f64() * 1000.0;
 
     // AI: search on our quality knob. same_quality = smallest q that reaches the reference's
     // SSIM (or PSNR, qmetric = psnr); same_size = largest q that still fits in its size.
@@ -1064,13 +1098,10 @@ fn compress(
     // The time shown: with the probe search the single full encode ran alone (exact); with the
     // full-photo search it is the chosen try's time measured while the other tries of its round
     // ran too (an upper bound; the app marks it with "≈" when ms_alone is false).
-    let t_search = t_all.elapsed().as_secs_f64() * 1000.0 - t_load - t_ref;
+    let t_search = t_all.elapsed().as_secs_f64() * 1000.0 - t_ref;
     let arg = ai.to_rgb();
-    // safety check (the file must decode to exactly what we show) and the previews, in parallel
-    let (_, ref_name, ref_file, ref_mime, ref_view) = codec;
-    // (the other previews are made when the browser asks for them, see Stored)
-    let ((check, ai_png), map) = rayon::join(|| rayon::join(|| decode_image(&ai.bytes), || png_bytes(&arg)), || mode_map(&img, &ai));
-    if check?.as_raw() != arg.as_raw() {
+    // safety check: the file must decode to exactly what is shown
+    if decode_image(&ai.bytes)?.as_raw() != arg.as_raw() {
         return Err("internal error: decode mismatch".into());
     }
     let apsnr = color::psnr(color::rgb_mse(&img, &arg));
@@ -1080,8 +1111,68 @@ fn compress(
         hist[(m as usize).min(7)] += 1;
     }
     let tot: u64 = hist.iter().sum::<u64>().max(1);
-    let share: Vec<String> = hist[..cfg.set.n()].iter().map(|&c| format!("{:.1}", 100.0 * c as f64 / tot as f64)).collect();
+    let share: Vec<f64> = hist[..cfg.set.n()].iter().map(|&c| 100.0 * c as f64 / tot as f64).collect();
+    Ok(Compared {
+        mode_name: if same_size { "same_size" } else if exact_full { "exact" } else if table_only { "table" } else { "same_quality" },
+        speed_name: if q_probe.is_some() { "oneshot" } else if fast { "fast" } else { "exact" },
+        one_shot: q_probe.is_some(),
+        metric: if by_psnr { "psnr" } else { "ssim" },
+        img,
+        codec,
+        jq,
+        ref_file: jb,
+        ref_dec: jdec,
+        ref_ms: jpeg_ms,
+        jssim,
+        jpsnr,
+        aq,
+        ai,
+        ai_rgb: arg,
+        assim,
+        apsnr,
+        ai_ms,
+        ms_alone,
+        steps,
+        probes,
+        probe_share,
+        full_encodes,
+        same_size,
+        share,
+        t_ref,
+        t_search,
+    })
+}
 
+fn compress(
+    body: &[u8],
+    jq: u8,
+    mode: &str,
+    refc: &str,
+    qmetric: &str,
+    speed: &str,
+    strat: &Strategy,
+    cfg: &Config,
+    id: u64,
+    guess: Option<u8>,
+) -> Result<(String, Job, u8), String> {
+    let t_all = Instant::now();
+    // phone photos turned upright by their EXIF orientation
+    let img = crate::decode_upright(body).map_err(|e| format!("cannot read image: {e}"))?;
+    let t_load = t_all.elapsed().as_secs_f64() * 1000.0;
+    let r = compare(img, jq, mode, refc, qmetric, speed, strat, cfg, guess)?;
+    let mp = (r.img.width() * r.img.height()) as f64 / 1e6;
+    let (_, ref_name, ref_file, ref_mime, ref_view) = r.codec;
+    // the AI picture as PNG and the decision map in parallel (the other previews are made when
+    // the browser asks for them, see Stored)
+    let (ai_png, map) = rayon::join(|| png_bytes(&r.ai_rgb), || r.map());
+    let share: Vec<String> = r.share.iter().map(|v| format!("{v:.1}")).collect();
+    let fulls = r.fulls();
+    let (t_ref, t_search) = (r.t_ref, r.t_search);
+    let (mode_name, speed_name, one_shot, metric) = (r.mode_name, r.speed_name, r.one_shot, r.metric);
+    let (jssim, jpsnr, jpeg_ms, assim, apsnr, ai_ms, steps, probes, probe_share, ms_alone) =
+        (r.jssim, r.jpsnr, r.ref_ms, r.assim, r.apsnr, r.ai_ms, r.steps, r.probes, r.probe_share, r.ms_alone);
+    let codec_id = r.codec.0;
+    let Compared { img, ref_file: jb, ref_dec: jdec, ai, aq, .. } = r;
     let (w0, h0) = img.dimensions();
     let mut files: HashMap<&'static str, (Stored, &'static str)> = HashMap::new();
     // the original as uploaded when the browser shows that format itself (no PNG to make;
@@ -1123,11 +1214,11 @@ fn compress(
         h = h0,
         mp = mp,
         ub = body.len(),
-        mode = if same_size { "same_size" } else if exact_full { "exact" } else if table_only { "table" } else { "same_quality" },
-        speed = if q_probe.is_some() { "oneshot" } else if fast { "fast" } else { "exact" },
-        one_shot = q_probe.is_some(),
-        qmetric = qmetric,
-        rid = codec.0,
+        mode = mode_name,
+        speed = speed_name,
+        one_shot = one_shot,
+        qmetric = metric,
+        rid = codec_id,
         rname = ref_name,
         rfile = ref_file,
         rview = ref_view,
@@ -1146,7 +1237,7 @@ fn compress(
         pshare = probe_share,
         alone = ms_alone,
         // without probes every try was a full encode
-        fulls = if probes > 0 || q_probe.is_some() { full_encodes } else { steps },
+        fulls = fulls,
         strengths = strengths.join(","),
         share = share.join(","),
         tms = t_all.elapsed().as_secs_f64() * 1000.0,
