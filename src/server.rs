@@ -284,6 +284,17 @@ pub fn mode_map(img: &RgbImage, e: &Encoded) -> RgbImage {
     mode_map_with(img, e, true)
 }
 
+/// Grey copy of the photo (the backdrop of the decision map; the window lays the colours over
+/// it with an adjustable opacity).
+pub fn gray_copy(img: &RgbImage) -> RgbImage {
+    let mut m = RgbImage::new(img.width(), img.height());
+    for (d, p) in m.pixels_mut().zip(img.pixels()) {
+        let g = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).round().clamp(0.0, 255.0) as u8;
+        *d = Rgb([g, g, g]);
+    }
+    m
+}
+
 /// `photo` = false: the strength colours alone, without the photo behind them.
 pub fn mode_map_with(img: &RgbImage, e: &Encoded, photo: bool) -> RgbImage {
     let (w, h) = (img.width(), img.height());
@@ -1322,7 +1333,8 @@ fn compress(
     let (_, ref_name, ref_file, ref_mime, ref_view) = r.codec;
     // the AI picture as PNG and the decision map in parallel (the other previews are made when
     // the browser asks for them, see Stored)
-    let (ai_png, (map, map_plain)) = rayon::join(|| png_bytes(&r.ai_rgb), || rayon::join(|| r.map(), || r.map_plain()));
+    // (the page lays the colours over the photo itself, with the opacity from its slider)
+    let (ai_png, map_plain) = rayon::join(|| png_bytes(&r.ai_rgb), || r.map_plain());
     let share: Vec<String> = r.share.iter().map(|v| format!("{v:.1}")).collect();
     let fulls = r.fulls();
     let (t_ref, t_search) = (r.t_ref, r.t_search);
@@ -1349,7 +1361,6 @@ fn compress(
     files.insert(ref_file, (Stored::Bytes(jb.clone()), ref_mime));
     files.insert("ai.png", (Stored::Bytes(ai_png?), "image/png"));
     files.insert("ai.aiq", (Stored::Bytes(ai.bytes.clone()), "application/octet-stream"));
-    files.insert("map.png", (Stored::Png(map), "image/png"));
     files.insert("map_plain.png", (Stored::Png(map_plain), "image/png"));
     let strengths: Vec<String> = cfg.set.modes.iter().map(|m| format!("{}", m.scale)).collect();
     let t_finish = t_all.elapsed().as_secs_f64() * 1000.0 - t_load - t_ref - t_search;

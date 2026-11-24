@@ -24,6 +24,8 @@ const PRESETS: [(u8, &str); 4] = [(70, "Web"), (85, "Telefon fotoğrafı"), (90,
 const MAGS: [f32; 9] = [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0];
 /// Colours of the 8 strengths in the decision map, fine (blue) -> coarse (purple)
 const SHADES: [[u8; 3]; 8] = server::RAMP;
+/// Share of the grey photo behind the decision map when a result first opens (the old fixed mix)
+const MAP_PHOTO: f32 = 0.35;
 const GOOD: egui::Color32 = egui::Color32::from_rgb(60, 180, 75);
 const BAD: egui::Color32 = egui::Color32::from_rgb(230, 90, 80);
 
@@ -130,8 +132,9 @@ struct Done {
     c: Compared,
     ai: Shown,
     refv: Shown,
-    map: Shown,
-    /// the map without the photo behind it
+    /// grey copy of the photo, drawn behind the decision map
+    gray: Shown,
+    /// the strength colours alone (laid over `gray` with the chosen opacity)
     map_plain: Shown,
     secs: f64,
 }
@@ -145,7 +148,7 @@ enum Doc {
 enum Msg {
     Viewed { path: PathBuf, file_bytes: u64, img: RgbImage },
     Photo { path: PathBuf, file_bytes: u64, img: RgbImage },
-    Encoded { job: u64, set: Settings, c: Box<Compared>, map: RgbImage, map_plain: RgbImage, secs: f64 },
+    Encoded { job: u64, set: Settings, c: Box<Compared>, gray: RgbImage, map_plain: RgbImage, secs: f64 },
     Failed { job: Option<u64>, err: String },
     /// previews of the sample photos: (name, large, picture)
     Thumbs(Vec<(String, bool, RgbImage)>),
@@ -210,8 +213,8 @@ struct App {
     /// reference codecs this build offers: (id, name, file name)
     refs: Vec<(&'static str, &'static str, &'static str)>,
     viewk: ViewKind,
-    /// decision map drawn over a grey copy of the photo (false: the colours alone)
-    map_photo: bool,
+    /// how much of the grey photo shows through the decision map, 0..=1 (0 = colours alone)
+    map_photo: f32,
     view: ViewState,
     /// jobs running (opening a file, compressing)
     busy: usize,
@@ -250,8 +253,8 @@ impl App {
                 Ok("orig") => ViewKind::OrigAi,
                 _ => ViewKind::RefAi,
             },
-            // AIQ_TEST_MAP=plain: start with the map alone (for the automated UI screenshots)
-            map_photo: std::env::var("AIQ_TEST_MAP").map_or(true, |v| v != "plain"),
+            // AIQ_TEST_MAP=0..100: start with that much photo behind the map (automated screenshots)
+            map_photo: std::env::var("AIQ_TEST_MAP").ok().and_then(|v| v.parse::<f32>().ok()).map_or(MAP_PHOTO, |v| (v / 100.0).clamp(0.0, 1.0)),
             view: ViewState::default(),
             busy: 0,
             job: 0,
@@ -343,8 +346,8 @@ impl App {
             cfg.full_chroma = set.full_chroma;
             match server::compare((*img).clone(), set.level, mode, set.refc, metric, set.speed, &eng.strat, &cfg, guess) {
                 Ok(c) => {
-                    let (map, map_plain) = rayon::join(|| c.map(), || c.map_plain());
-                    Msg::Encoded { job, set, c: Box::new(c), map, map_plain, secs: t.elapsed().as_secs_f64() }
+                    let (gray, map_plain) = rayon::join(|| server::gray_copy(&c.img), || c.map_plain());
+                    Msg::Encoded { job, set, c: Box::new(c), gray, map_plain, secs: t.elapsed().as_secs_f64() }
                 }
                 Err(e) => Msg::Failed { job: Some(job), err: e },
             }
@@ -386,15 +389,15 @@ impl App {
                         self.compress(ctx);
                     }
                 }
-                Msg::Encoded { job, set, c, map, map_plain, secs } => {
+                Msg::Encoded { job, set, c, gray, map_plain, secs } => {
                     if job != self.job {
                         continue;
                     }
                     let refname = self.ref_name(set.refc);
                     if let Doc::Photo(p) = &mut self.doc {
                         let c = *c;
-                        let (ai, refv, mapv) = (show(ctx, "aiq", &c.ai_rgb), show(ctx, "ref", &c.ref_dec), show(ctx, "map", &map));
-                        let map_plain = show(ctx, "map_plain", &map_plain);
+                        let (ai, refv) = (show(ctx, "aiq", &c.ai_rgb), show(ctx, "ref", &c.ref_dec));
+                        let (gray, map_plain) = (show(ctx, "gray", &gray), show(ctx, "map_plain", &map_plain));
                         p.guess = Some((set.clone(), c.aq));
                         self.history.insert(
                             0,
@@ -410,7 +413,7 @@ impl App {
                             },
                         );
                         self.status = format!("Hazır ({secs:.1} sn)");
-                        p.result = Some(Done { set, c, ai, refv, map: mapv, map_plain, secs });
+                        p.result = Some(Done { set, c, ai, refv, gray, map_plain, secs });
                     }
                 }
                 Msg::Failed { job, err } => {
@@ -853,7 +856,10 @@ impl App {
                 ui.selectable_value(&mut self.viewk, ViewKind::OrigAi, "Orijinal ↔ AI");
                 ui.selectable_value(&mut self.viewk, ViewKind::Map, "AI'nın kararları");
                 if self.viewk == ViewKind::Map {
-                    ui.checkbox(&mut self.map_photo, "Fotoğraf arkada").on_hover_text("Kapalıyken harita sadece renklerden oluşur; ayırıcıyla yine fotoğrafla karşılaştırabilirsin");
+                    let mut pct = self.map_photo * 100.0;
+                    ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).step_by(5.0).fixed_decimals(0).prefix("Fotoğraf %"))
+                        .on_hover_text("Haritanın arkasındaki fotoğrafın ne kadar görüneceği. %0 = sadece renkler, %35 = ilk açılış, %100 = sadece fotoğraf. Ayırıcıyla yine karşılaştırabilirsin.");
+                    self.map_photo = pct / 100.0;
                 }
                 ui.separator();
             }
@@ -1045,18 +1051,20 @@ impl eframe::App for App {
             } else {
                 match &self.doc {
                     Doc::Empty => {}
-                    Doc::View(v) => image_view(ui, &v.shown, None, &mut self.view),
+                    Doc::View(v) => image_view(ui, &v.shown, None, None, &mut self.view),
                     Doc::Photo(p) => match &p.result {
-                        None => image_view(ui, &p.shown, None, &mut self.view),
+                        None => image_view(ui, &p.shown, None, None, &mut self.view),
                         Some(r) => {
                             // hold Space: the AI side shows the original
                             let (a, b, ta, tb) = match self.viewk {
                                 ViewKind::RefAi => (&r.refv, &r.ai, format!("{} %{} · {}", r.c.codec.1, r.c.jq, size_text(r.c.ref_file.len() as u64)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
                                 ViewKind::OrigAi => (&p.shown, &r.ai, format!("Orijinal · {}", size_text(p.file_bytes)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
-                                ViewKind::Map => (&r.ai, if self.map_photo { &r.map } else { &r.map_plain }, "AI".to_string(), "AI'nın seçtiği güç".to_string()),
+                                ViewKind::Map => (&r.ai, &r.gray, "AI".to_string(), "AI'nın seçtiği güç".to_string()),
                             };
                             let (b, tb) = if space && self.viewk != ViewKind::Map { (&p.shown, format!("Orijinal · {}", size_text(p.file_bytes))) } else { (b, tb) };
-                            image_view(ui, a, Some((b, &ta, &tb)), &mut self.view);
+                            // the decision map: strength colours over the grey photo, opacity from the slider
+                            let over = (self.viewk == ViewKind::Map).then(|| (&r.map_plain, 1.0 - self.map_photo));
+                            image_view(ui, a, Some((b, &ta, &tb)), over, &mut self.view);
                         }
                     },
                 }
@@ -1112,7 +1120,8 @@ fn zoom_to(v: &mut ViewState, z: f32) {
 /// left image `a` on the left of the divider, the other on its right, both with the same
 /// zoom and pan (so the divider compares the same pixels). At fit, dragging anywhere moves
 /// the divider; when zoomed in, dragging near the divider moves it and elsewhere pans.
-fn image_view(ui: &mut egui::Ui, a: &Shown, cmp: Option<(&Shown, &str, &str)>, v: &mut ViewState) {
+/// `over` = (layer, opacity 0..=1) drawn on top of the right-hand picture (the decision map).
+fn image_view(ui: &mut egui::Ui, a: &Shown, cmp: Option<(&Shown, &str, &str)>, over: Option<(&Shown, f32)>, v: &mut ViewState) {
     let (rect, resp) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
     let (iw, ih) = (a.w as f32, a.h as f32);
     // small images are shown at 1:1, larger ones scaled down to fit
@@ -1174,6 +1183,12 @@ fn image_view(ui: &mut egui::Ui, a: &Shown, cmp: Option<(&Shown, &str, &str)>, v
             let right = egui::Rect::from_min_max(egui::pos2(x, rect.min.y), rect.max);
             ui.painter_at(left).image(a.tex.id(), img_rect, uv, egui::Color32::WHITE);
             ui.painter_at(right).image(b.tex.id(), img_rect, uv, egui::Color32::WHITE);
+            if let Some((o, alpha)) = over {
+                let k = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+                if k > 0 {
+                    ui.painter_at(right).image(o.tex.id(), img_rect, uv, egui::Color32::from_white_alpha(k));
+                }
+            }
             let p = ui.painter_at(rect);
             p.line_segment([egui::pos2(x, shown.top()), egui::pos2(x, shown.bottom())], egui::Stroke::new(2.0, egui::Color32::WHITE));
             let c = egui::pos2(x, shown.center().y);

@@ -38,6 +38,7 @@
   .viewer { position:relative; overflow:hidden; border-radius:10px; background:#111; user-select:none; touch-action:none; cursor:ew-resize; }
   .viewer .layer { position:absolute; inset:0; }
   .viewer img { width:100%; height:100%; object-fit:contain; display:block; }
+  #imgM { pointer-events:none; }
   .viewer.zoomed img { image-rendering:pixelated; }
   .viewer .bar { position:absolute; top:0; bottom:0; width:2px; background:#fff; left:50%; box-shadow:0 0 0 1px #0006; }
   .viewer .knob { position:absolute; top:50%; left:50%; width:34px; height:34px; margin:-17px 0 0 -17px; border-radius:50%; background:#fff; box-shadow:0 2px 8px #0008; display:grid; place-items:center; color:#222; }
@@ -164,7 +165,7 @@
       </div>
       <div class="viewer" id="viewer">
         <div class="layer"><img id="imgA" alt=""></div>
-        <div class="layer" id="topLayer"><img id="imgB" alt=""></div>
+        <div class="layer" id="topLayer"><img id="imgB" alt=""><img id="imgM" alt="" style="display:none"></div>
         <div class="bar" id="vbar"></div><div class="knob" id="vknob"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
         <span class="tag" id="tagA" style="left:10px"></span><span class="tag" id="tagB" style="right:10px"></span>
         <div class="grid" id="grid"></div>
@@ -467,27 +468,32 @@
             `⏱ = bu bilgisayarda bir kez sıkıştırma süresi (diğer denemelerle aynı anda ölçüldü, yani ≈ en fazla bu kadar). Küçük (ya da çok dar) bir fotoğrafta uygulama ayarları doğrudan fotoğrafın tamamında dener: burada ${j.ai.search_steps} ayar, ${rn(j)} dosyasına ${j.speed === 'fast' ? 'yaklaşık (hızlı mod)' : 'tam'} denk gelmek için; toplam ${num(j.total_ms / 1000, 1)} sn.`)}</span></span></span>`;
     // fine (blue) -> coarse (purple); same colours as server.rs RAMP
     const shades = ['#286eff', '#28bee6', '#28c850', '#a0d728', '#fad21e', '#fa8c1e', '#eb3228', '#aa28a0'];
-    $('#mapLegend').innerHTML = `<label class="mapphoto"><input type="checkbox" id="mapPhoto"${mapPhoto ? ' checked' : ''}> ${L('Photo behind the map', 'Fotoğraf arkada')}</label><div class="ramp"><span class="end">${L('fine', 'ince')}</span>${j.strengths.map((s, i) => `<div style="background:${shades[i]}">${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}<span class="end">${L('coarse', 'kaba')}</span></div>
+    $('#mapLegend').innerHTML = `<label class="mapphoto">${L('Photo', 'Fotoğraf')} <input type="range" id="mapPhoto" min="0" max="100" step="5" value="${mapPhoto}"> <span id="mapPhotoVal">%${mapPhoto}</span></label><div class="ramp"><span class="end">${L('fine', 'ince')}</span>${j.strengths.map((s, i) => `<div style="background:${shades[i]}">${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}<span class="end">${L('coarse', 'kaba')}</span></div>
       <p class="note">${L('Blue = fine quantization (detail kept), purple = coarse quantization (bits saved where the eye will not notice). The number below is the share of blocks that got that strength.',
                           'Mavi = ince niceleme (ayrıntı korunur), mor = kaba niceleme (göz fark etmeyeceği için bit tasarrufu). Altındaki sayı, blokların yüzde kaçında o gücün seçildiği.')}</p>`;
-    $('#mapPhoto').onchange = e => { mapPhoto = e.target.checked; show(); };
+    $('#mapPhoto').oninput = e => { mapPhoto = +e.target.value; $('#mapPhotoVal').textContent = '%' + mapPhoto; $('#imgM').style.opacity = 1 - mapPhoto / 100; };
     show(); layout(); renderHistory(); placeTips();
     if (scroll) $('#result').scrollIntoView({ behavior: 'smooth' });
   }
 
-  // decision map over a grey copy of the photo (false: the colours alone)
-  let mapPhoto = true;
+  // decision map = strength colours over a grey copy of the photo; mapPhoto = % of photo showing
+  // through (35 = the look when a result first opens, 0 = colours alone)
+  let mapPhoto = 35;
   function show() {
     if (!res) return;
     const id = res.id;
     const pairs = {
       jpeg: [[`/r/${id}/${res.ref ? res.ref.view : 'reference.jpg'}`, `${rn(res)} q${res.jpeg.q} · ${KB(res.jpeg.bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
       orig: [[`/r/${id}/original.png`, `${L('Original', 'Orijinal')} · ${KB(res.upload_bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
-      map: [[`/r/${id}/ai.png`, 'AI'], [`/r/${id}/${mapPhoto ? 'map' : 'map_plain'}.png`, L('Strength chosen by the AI', 'AI\'nın seçtiği güç')]],
+      map: [[`/r/${id}/ai.png`, 'AI'], [`/r/${id}/original.png`, L('Strength chosen by the AI', 'AI\'nın seçtiği güç')]],
     }[view];
     // hold Space: the AI side shows the original
     if (peek && view !== 'map') pairs[1] = [`/r/${id}/original.png`, `${L('Original', 'Orijinal')} · ${KB(res.upload_bytes)}`];
     $('#imgA').src = pairs[0][0]; $('#imgB').src = pairs[1][0];
+    const isMap = view === 'map';
+    $('#imgB').style.filter = isMap ? 'grayscale(1)' : '';
+    $('#imgM').style.display = isMap ? 'block' : 'none';
+    if (isMap) { $('#imgM').src = `/r/${id}/map_plain.png`; $('#imgM').style.opacity = 1 - mapPhoto / 100; }
     $('#tagA').textContent = pairs[0][1]; $('#tagB').textContent = pairs[1][1];
     $('#mapLegend').style.display = view === 'map' ? 'block' : 'none';
     const vb = document.querySelector('#view button[data-v="jpeg"]'); if (vb) vb.textContent = `${rn(res)} ↔ AI`;
@@ -536,8 +542,9 @@
     clampPan();
     const vw = region.w / mag, vh = region.h / mag, vx = panX - vw / 2, vy = panY - vh / 2;
     const whole = region.w === 1 && mag === 1;
-    for (const im of [$('#imgA'), $('#imgB')]) Object.assign(im.style, whole
-      ? { position: '', width: '100%', height: '100%', left: '', top: '', objectFit: 'contain', maxWidth: '' }
+    for (const im of [$('#imgA'), $('#imgB'), $('#imgM')]) Object.assign(im.style, whole
+      // the map layer always sits exactly over imgB
+      ? { position: im.id === 'imgM' ? 'absolute' : '', width: '100%', height: '100%', left: im.id === 'imgM' ? '0' : '', top: im.id === 'imgM' ? '0' : '', objectFit: 'contain', maxWidth: '' }
       : { position: 'absolute', width: 100 / vw + '%', height: 100 / vh + '%', left: -vx / vw * 100 + '%', top: -vy / vh * 100 + '%', objectFit: 'fill', maxWidth: 'none' });
     const total = (region.w === 1 ? 1 : 1 / region.w) * mag;
     $('#magval').textContent = mag === 1 ? '1×' : `${num(mag, mag % 1 ? 1 : 0)}×`;
