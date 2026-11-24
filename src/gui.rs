@@ -131,6 +131,8 @@ struct Done {
     ai: Shown,
     refv: Shown,
     map: Shown,
+    /// the map without the photo behind it
+    map_plain: Shown,
     secs: f64,
 }
 
@@ -143,7 +145,7 @@ enum Doc {
 enum Msg {
     Viewed { path: PathBuf, file_bytes: u64, img: RgbImage },
     Photo { path: PathBuf, file_bytes: u64, img: RgbImage },
-    Encoded { job: u64, set: Settings, c: Box<Compared>, map: RgbImage, secs: f64 },
+    Encoded { job: u64, set: Settings, c: Box<Compared>, map: RgbImage, map_plain: RgbImage, secs: f64 },
     Failed { job: Option<u64>, err: String },
     /// previews of the sample photos: (name, large, picture)
     Thumbs(Vec<(String, bool, RgbImage)>),
@@ -208,6 +210,8 @@ struct App {
     /// reference codecs this build offers: (id, name, file name)
     refs: Vec<(&'static str, &'static str, &'static str)>,
     viewk: ViewKind,
+    /// decision map drawn over a grey copy of the photo (false: the colours alone)
+    map_photo: bool,
     view: ViewState,
     /// jobs running (opening a file, compressing)
     busy: usize,
@@ -246,6 +250,8 @@ impl App {
                 Ok("orig") => ViewKind::OrigAi,
                 _ => ViewKind::RefAi,
             },
+            // AIQ_TEST_MAP=plain: start with the map alone (for the automated UI screenshots)
+            map_photo: std::env::var("AIQ_TEST_MAP").map_or(true, |v| v != "plain"),
             view: ViewState::default(),
             busy: 0,
             job: 0,
@@ -337,8 +343,8 @@ impl App {
             cfg.full_chroma = set.full_chroma;
             match server::compare((*img).clone(), set.level, mode, set.refc, metric, set.speed, &eng.strat, &cfg, guess) {
                 Ok(c) => {
-                    let map = c.map();
-                    Msg::Encoded { job, set, c: Box::new(c), map, secs: t.elapsed().as_secs_f64() }
+                    let (map, map_plain) = rayon::join(|| c.map(), || c.map_plain());
+                    Msg::Encoded { job, set, c: Box::new(c), map, map_plain, secs: t.elapsed().as_secs_f64() }
                 }
                 Err(e) => Msg::Failed { job: Some(job), err: e },
             }
@@ -380,7 +386,7 @@ impl App {
                         self.compress(ctx);
                     }
                 }
-                Msg::Encoded { job, set, c, map, secs } => {
+                Msg::Encoded { job, set, c, map, map_plain, secs } => {
                     if job != self.job {
                         continue;
                     }
@@ -388,6 +394,7 @@ impl App {
                     if let Doc::Photo(p) = &mut self.doc {
                         let c = *c;
                         let (ai, refv, mapv) = (show(ctx, "aiq", &c.ai_rgb), show(ctx, "ref", &c.ref_dec), show(ctx, "map", &map));
+                        let map_plain = show(ctx, "map_plain", &map_plain);
                         p.guess = Some((set.clone(), c.aq));
                         self.history.insert(
                             0,
@@ -403,7 +410,7 @@ impl App {
                             },
                         );
                         self.status = format!("Hazır ({secs:.1} sn)");
-                        p.result = Some(Done { set, c, ai, refv, map: mapv, secs });
+                        p.result = Some(Done { set, c, ai, refv, map: mapv, map_plain, secs });
                     }
                 }
                 Msg::Failed { job, err } => {
@@ -845,6 +852,9 @@ impl App {
                 ui.selectable_value(&mut self.viewk, ViewKind::RefAi, format!("{refname} ↔ AI"));
                 ui.selectable_value(&mut self.viewk, ViewKind::OrigAi, "Orijinal ↔ AI");
                 ui.selectable_value(&mut self.viewk, ViewKind::Map, "AI'nın kararları");
+                if self.viewk == ViewKind::Map {
+                    ui.checkbox(&mut self.map_photo, "Fotoğraf arkada").on_hover_text("Kapalıyken harita sadece renklerden oluşur; ayırıcıyla yine fotoğrafla karşılaştırabilirsin");
+                }
                 ui.separator();
             }
             if !matches!(self.doc, Doc::Empty) {
@@ -1043,7 +1053,7 @@ impl eframe::App for App {
                             let (a, b, ta, tb) = match self.viewk {
                                 ViewKind::RefAi => (&r.refv, &r.ai, format!("{} %{} · {}", r.c.codec.1, r.c.jq, size_text(r.c.ref_file.len() as u64)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
                                 ViewKind::OrigAi => (&p.shown, &r.ai, format!("Orijinal · {}", size_text(p.file_bytes)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
-                                ViewKind::Map => (&r.ai, &r.map, "AI".to_string(), "AI'nın seçtiği güç".to_string()),
+                                ViewKind::Map => (&r.ai, if self.map_photo { &r.map } else { &r.map_plain }, "AI".to_string(), "AI'nın seçtiği güç".to_string()),
                             };
                             let (b, tb) = if space && self.viewk != ViewKind::Map { (&p.shown, format!("Orijinal · {}", size_text(p.file_bytes))) } else { (b, tb) };
                             image_view(ui, a, Some((b, &ta, &tb)), &mut self.view);

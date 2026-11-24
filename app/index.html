@@ -49,6 +49,7 @@
   .ramp { display:flex; gap:2px; margin-top:10px; }
   .ramp { align-items:center; }
   .ramp div { flex:1; font-size:11px; font-weight:700; color:#fff; text-align:center; padding:4px 0; border-radius:3px; }
+  .mapphoto { display:inline-flex; align-items:center; gap:6px; margin-top:10px; font-size:13px; color:var(--ink-2); cursor:pointer; }
   .ramp .end { flex:none; font-size:12px; color:var(--ink-2); padding:0 6px; }
   .busy { display:none; align-items:center; gap:10px; color:var(--ink-2); margin-top:14px; }
   .busy.on { display:flex; }
@@ -466,20 +467,23 @@
             `⏱ = bu bilgisayarda bir kez sıkıştırma süresi (diğer denemelerle aynı anda ölçüldü, yani ≈ en fazla bu kadar). Küçük (ya da çok dar) bir fotoğrafta uygulama ayarları doğrudan fotoğrafın tamamında dener: burada ${j.ai.search_steps} ayar, ${rn(j)} dosyasına ${j.speed === 'fast' ? 'yaklaşık (hızlı mod)' : 'tam'} denk gelmek için; toplam ${num(j.total_ms / 1000, 1)} sn.`)}</span></span></span>`;
     // fine (blue) -> coarse (purple); same colours as server.rs RAMP
     const shades = ['#286eff', '#28bee6', '#28c850', '#a0d728', '#fad21e', '#fa8c1e', '#eb3228', '#aa28a0'];
-    $('#mapLegend').innerHTML = `<div class="ramp"><span class="end">${L('fine', 'ince')}</span>${j.strengths.map((s, i) => `<div style="background:${shades[i]}">${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}<span class="end">${L('coarse', 'kaba')}</span></div>
+    $('#mapLegend').innerHTML = `<label class="mapphoto"><input type="checkbox" id="mapPhoto"${mapPhoto ? ' checked' : ''}> ${L('Photo behind the map', 'Fotoğraf arkada')}</label><div class="ramp"><span class="end">${L('fine', 'ince')}</span>${j.strengths.map((s, i) => `<div style="background:${shades[i]}">${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}<span class="end">${L('coarse', 'kaba')}</span></div>
       <p class="note">${L('Blue = fine quantization (detail kept), purple = coarse quantization (bits saved where the eye will not notice). The number below is the share of blocks that got that strength.',
                           'Mavi = ince niceleme (ayrıntı korunur), mor = kaba niceleme (göz fark etmeyeceği için bit tasarrufu). Altındaki sayı, blokların yüzde kaçında o gücün seçildiği.')}</p>`;
+    $('#mapPhoto').onchange = e => { mapPhoto = e.target.checked; show(); };
     show(); layout(); renderHistory(); placeTips();
     if (scroll) $('#result').scrollIntoView({ behavior: 'smooth' });
   }
 
+  // decision map over a grey copy of the photo (false: the colours alone)
+  let mapPhoto = true;
   function show() {
     if (!res) return;
     const id = res.id;
     const pairs = {
       jpeg: [[`/r/${id}/${res.ref ? res.ref.view : 'reference.jpg'}`, `${rn(res)} q${res.jpeg.q} · ${KB(res.jpeg.bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
       orig: [[`/r/${id}/original.png`, `${L('Original', 'Orijinal')} · ${KB(res.upload_bytes)}`], [`/r/${id}/ai.png`, `AI · ${KB(res.ai.bytes)}`]],
-      map: [[`/r/${id}/ai.png`, 'AI'], [`/r/${id}/map.png`, L('Strength chosen by the AI', 'AI\'nın seçtiği güç')]],
+      map: [[`/r/${id}/ai.png`, 'AI'], [`/r/${id}/${mapPhoto ? 'map' : 'map_plain'}.png`, L('Strength chosen by the AI', 'AI\'nın seçtiği güç')]],
     }[view];
     // hold Space: the AI side shows the original
     if (peek && view !== 'map') pairs[1] = [`/r/${id}/original.png`, `${L('Original', 'Orijinal')} · ${KB(res.upload_bytes)}`];
