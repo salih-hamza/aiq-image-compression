@@ -476,8 +476,8 @@
     if (scroll) $('#result').scrollIntoView({ behavior: 'smooth' });
   }
 
-  // decision map = strength colours over a grey copy of the photo; mapPhoto = % of photo showing
-  // through (35 = the look when a result first opens, 0 = colours alone)
+  // decision map = strength colours over the photo; mapPhoto = % of photo showing through
+  // (0 = colours alone, 100 = the photo alone)
   let mapPhoto = 35;
   function show() {
     if (!res) return;
@@ -491,7 +491,6 @@
     if (peek && view !== 'map') pairs[1] = [`/r/${id}/original.png`, `${L('Original', 'Orijinal')} · ${KB(res.upload_bytes)}`];
     $('#imgA').src = pairs[0][0]; $('#imgB').src = pairs[1][0];
     const isMap = view === 'map';
-    $('#imgB').style.filter = isMap ? 'grayscale(1)' : '';
     $('#imgM').style.display = isMap ? 'block' : 'none';
     if (isMap) { $('#imgM').src = `/r/${id}/map_plain.png`; $('#imgM').style.opacity = 1 - mapPhoto / 100; }
     $('#tagA').textContent = pairs[0][1]; $('#tagB').textContent = pairs[1][1];

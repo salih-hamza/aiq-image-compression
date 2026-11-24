@@ -132,9 +132,7 @@ struct Done {
     c: Compared,
     ai: Shown,
     refv: Shown,
-    /// grey copy of the photo, drawn behind the decision map
-    gray: Shown,
-    /// the strength colours alone (laid over `gray` with the chosen opacity)
+    /// the strength colours alone (laid over the photo with the chosen opacity)
     map_plain: Shown,
     secs: f64,
 }
@@ -148,7 +146,7 @@ enum Doc {
 enum Msg {
     Viewed { path: PathBuf, file_bytes: u64, img: RgbImage },
     Photo { path: PathBuf, file_bytes: u64, img: RgbImage },
-    Encoded { job: u64, set: Settings, c: Box<Compared>, gray: RgbImage, map_plain: RgbImage, secs: f64 },
+    Encoded { job: u64, set: Settings, c: Box<Compared>, map_plain: RgbImage, secs: f64 },
     Failed { job: Option<u64>, err: String },
     /// previews of the sample photos: (name, large, picture)
     Thumbs(Vec<(String, bool, RgbImage)>),
@@ -346,8 +344,8 @@ impl App {
             cfg.full_chroma = set.full_chroma;
             match server::compare((*img).clone(), set.level, mode, set.refc, metric, set.speed, &eng.strat, &cfg, guess) {
                 Ok(c) => {
-                    let (gray, map_plain) = rayon::join(|| server::gray_copy(&c.img), || c.map_plain());
-                    Msg::Encoded { job, set, c: Box::new(c), gray, map_plain, secs: t.elapsed().as_secs_f64() }
+                    let map_plain = c.map_plain();
+                    Msg::Encoded { job, set, c: Box::new(c), map_plain, secs: t.elapsed().as_secs_f64() }
                 }
                 Err(e) => Msg::Failed { job: Some(job), err: e },
             }
@@ -389,7 +387,7 @@ impl App {
                         self.compress(ctx);
                     }
                 }
-                Msg::Encoded { job, set, c, gray, map_plain, secs } => {
+                Msg::Encoded { job, set, c, map_plain, secs } => {
                     if job != self.job {
                         continue;
                     }
@@ -397,7 +395,7 @@ impl App {
                     if let Doc::Photo(p) = &mut self.doc {
                         let c = *c;
                         let (ai, refv) = (show(ctx, "aiq", &c.ai_rgb), show(ctx, "ref", &c.ref_dec));
-                        let (gray, map_plain) = (show(ctx, "gray", &gray), show(ctx, "map_plain", &map_plain));
+                        let map_plain = show(ctx, "map_plain", &map_plain);
                         p.guess = Some((set.clone(), c.aq));
                         self.history.insert(
                             0,
@@ -413,7 +411,7 @@ impl App {
                             },
                         );
                         self.status = format!("Hazır ({secs:.1} sn)");
-                        p.result = Some(Done { set, c, ai, refv, gray, map_plain, secs });
+                        p.result = Some(Done { set, c, ai, refv, map_plain, secs });
                     }
                 }
                 Msg::Failed { job, err } => {
@@ -858,7 +856,7 @@ impl App {
                 if self.viewk == ViewKind::Map {
                     let mut pct = self.map_photo * 100.0;
                     ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).step_by(5.0).fixed_decimals(0).prefix("Fotoğraf %"))
-                        .on_hover_text("Haritanın arkasındaki fotoğrafın ne kadar görüneceği. %0 = sadece renkler, %35 = ilk açılış, %100 = sadece fotoğraf. Ayırıcıyla yine karşılaştırabilirsin.");
+                        .on_hover_text("Haritanın arkasındaki fotoğrafın ne kadar görüneceği. %0 = sadece renkler, %100 = sadece fotoğraf (renkli). Ayırıcıyla yine karşılaştırabilirsin.");
                     self.map_photo = pct / 100.0;
                 }
                 ui.separator();
@@ -1059,10 +1057,10 @@ impl eframe::App for App {
                             let (a, b, ta, tb) = match self.viewk {
                                 ViewKind::RefAi => (&r.refv, &r.ai, format!("{} %{} · {}", r.c.codec.1, r.c.jq, size_text(r.c.ref_file.len() as u64)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
                                 ViewKind::OrigAi => (&p.shown, &r.ai, format!("Orijinal · {}", size_text(p.file_bytes)), format!("AI · {}", size_text(r.c.ai.bytes.len() as u64))),
-                                ViewKind::Map => (&r.ai, &r.gray, "AI".to_string(), "AI'nın seçtiği güç".to_string()),
+                                ViewKind::Map => (&r.ai, &p.shown, "AI".to_string(), "AI'nın seçtiği güç".to_string()),
                             };
                             let (b, tb) = if space && self.viewk != ViewKind::Map { (&p.shown, format!("Orijinal · {}", size_text(p.file_bytes))) } else { (b, tb) };
-                            // the decision map: strength colours over the grey photo, opacity from the slider
+                            // the decision map: strength colours over the photo, opacity from the slider
                             let over = (self.viewk == ViewKind::Map).then(|| (&r.map_plain, 1.0 - self.map_photo));
                             image_view(ui, a, Some((b, &ta, &tb)), over, &mut self.view);
                         }

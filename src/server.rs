@@ -284,17 +284,6 @@ pub fn mode_map(img: &RgbImage, e: &Encoded) -> RgbImage {
     mode_map_with(img, e, true)
 }
 
-/// Grey copy of the photo (the backdrop of the decision map; the window lays the colours over
-/// it with an adjustable opacity).
-pub fn gray_copy(img: &RgbImage) -> RgbImage {
-    let mut m = RgbImage::new(img.width(), img.height());
-    for (d, p) in m.pixels_mut().zip(img.pixels()) {
-        let g = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).round().clamp(0.0, 255.0) as u8;
-        *d = Rgb([g, g, g]);
-    }
-    m
-}
-
 /// `photo` = false: the strength colours alone, without the photo behind them.
 pub fn mode_map_with(img: &RgbImage, e: &Encoded, photo: bool) -> RgbImage {
     let (w, h) = (img.width(), img.height());
