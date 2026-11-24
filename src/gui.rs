@@ -230,6 +230,9 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, first: Option<PathBuf>) -> Self {
+        // light / dark theme as chosen last time (AIQ_TEST_THEME=light|dark for the screenshots)
+        let light = std::env::var("AIQ_TEST_THEME").map(|v| v == "light").unwrap_or_else(|_| load_light());
+        cc.egui_ctx.set_theme(if light { egui::Theme::Light } else { egui::Theme::Dark });
         let (tx, rx) = channel();
         let engine = Arc::new(Engine { cfg: crate::app_config(false), strat: Strategy::Model(Mlp::builtin()) });
         let refs = server::reference_codecs().into_iter().map(|c| (c.0, c.1, c.2)).collect();
@@ -465,7 +468,7 @@ impl App {
                 ui.add_space(16.0);
             }
             ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new(heading).size(13.0).strong().color(egui::Color32::from_gray(165)));
+                ui.label(egui::RichText::new(heading).size(13.0).strong().color(subtle(ui)));
             });
             ui.add_space(8.0);
 
@@ -500,9 +503,10 @@ impl App {
                     }
                     for (i, iw) in row {
                         let s = &self.samples[i];
+                        let dark = ui.visuals().dark_mode;
                         let frame = egui::Frame::new()
-                            .fill(egui::Color32::from_gray(34))
-                            .stroke(egui::Stroke::new(1.0, egui::Color32::from_gray(56)))
+                            .fill(if dark { egui::Color32::from_gray(34) } else { egui::Color32::WHITE })
+                            .stroke(egui::Stroke::new(1.0, if dark { egui::Color32::from_gray(56) } else { egui::Color32::from_gray(205) }))
                             .corner_radius(6.0)
                             .inner_margin(egui::Margin::same(pad as i8));
                         frame.show(ui, |ui| {
@@ -512,9 +516,10 @@ impl App {
                                 let img = egui::Image::from_texture(egui::load::SizedTexture::new(s.thumb.tex.id(), egui::vec2(iw, h)));
                                 let r = ui.add(egui::Button::image(img).frame(false));
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(sample_label(&s.name)).size(12.0).color(egui::Color32::from_gray(215)));
+                                    ui.label(egui::RichText::new(sample_label(&s.name)).size(12.0).color(ui.visuals().text_color()));
                                     if s.big {
-                                        ui.label(egui::RichText::new("4K").size(11.0).strong().color(egui::Color32::from_rgb(90, 200, 150)));
+                                        let c = if dark { egui::Color32::from_rgb(90, 200, 150) } else { egui::Color32::from_rgb(20, 130, 85) };
+                                        ui.label(egui::RichText::new("4K").size(11.0).strong().color(c));
                                     }
                                 });
                                 if r.on_hover_text("Aç ve karşılaştır").clicked() {
@@ -650,6 +655,11 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if ui.button("🗁  Aç…").on_hover_text("Bir .aiq dosyası ya da fotoğraf (PNG, JPG) aç").clicked() {
                 self.open_dialog(ctx);
+            }
+            let light = !ctx.style().visuals.dark_mode;
+            if ui.button(if light { "🌙  Koyu" } else { "☀  Açık" }).on_hover_text("Açık / koyu renk teması (seçim hatırlanır)").clicked() {
+                ctx.set_theme(if light { egui::Theme::Dark } else { egui::Theme::Light });
+                save_light(!light);
             }
             if ui
                 .add(egui::Button::new("🖼  Fotoğraf deneme alanı").selected(in_gallery))
@@ -1018,18 +1028,18 @@ impl eframe::App for App {
             self.status_bar(ui);
             ui.add_space(2.0);
         });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_gray(24))).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(canvas_fill(ctx))).show(ctx, |ui| {
             if in_gallery {
                 let open_name = self.current_path().map(file_name);
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.add_space(28.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(egui::RichText::new("Fotoğraf deneme alanı").size(22.0).strong().color(egui::Color32::from_gray(235)));
+                        ui.label(egui::RichText::new("Fotoğraf deneme alanı").size(22.0).strong().color(ui.visuals().strong_text_color()));
                         ui.add_space(6.0);
                         ui.label(
                             egui::RichText::new("Bir fotoğrafı ya da .aiq dosyasını buraya sürükleyip bırak, üstteki Aç… düğmesini kullan veya aşağıdan bir örnek seç")
                                 .size(14.0)
-                                .color(egui::Color32::from_gray(165)),
+                                .color(subtle(ui)),
                         );
                         if let Some(name) = open_name {
                             ui.add_space(10.0);
@@ -1208,7 +1218,7 @@ fn image_view(ui: &mut egui::Ui, a: &Shown, cmp: Option<(&Shown, &str, &str)>, o
             egui::Align2::RIGHT_BOTTOM,
             format!("%{:.0}", scale * 100.0),
             egui::FontId::proportional(13.0),
-            egui::Color32::from_gray(200),
+            ui.visuals().weak_text_color(),
         );
     }
 }
@@ -1235,6 +1245,36 @@ fn show(ctx: &egui::Context, name: &str, img: &RgbImage) -> Shown {
         ..egui::TextureOptions::LINEAR
     };
     Shown { tex: ctx.load_texture(name, ci, opts), w: w as usize, h: h as usize }
+}
+
+/// Where the window keeps its one setting (the theme): %APPDATA%\AIQ\tema.txt, else ~/.config/aiq/tema.txt.
+fn theme_file() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("AIQ"))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join("aiq")))?;
+    Some(base.join("tema.txt"))
+}
+
+fn load_light() -> bool {
+    theme_file().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|s| s.trim() == "light")
+}
+
+fn save_light(light: bool) {
+    if let Some(f) = theme_file() {
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, if light { "light" } else { "dark" });
+    }
+}
+
+/// Secondary text that stays readable in both themes (egui's weak colour is very pale when light).
+fn subtle(ui: &egui::Ui) -> egui::Color32 {
+    if ui.visuals().dark_mode { ui.visuals().weak_text_color() } else { egui::Color32::from_gray(100) }
+}
+
+/// Background of the picture area: near black in the dark theme, light grey in the light one.
+fn canvas_fill(ctx: &egui::Context) -> egui::Color32 {
+    if ctx.style().visuals.dark_mode { egui::Color32::from_gray(24) } else { egui::Color32::from_gray(232) }
 }
 
 fn set_title(ctx: &egui::Context, doc: &Doc) {
