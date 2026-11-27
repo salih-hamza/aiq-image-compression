@@ -191,6 +191,30 @@ table.matrix { border-collapse: collapse; width: 100%; font-size: .86rem; min-wi
 .mx-y { color: var(--ink); }
 .mx-n { color: var(--ink-3); }
 
+/* app options */
+.opts { max-width: 980px; border-top: 1px solid var(--line); margin: 1.2em 0 2em; }
+.opt { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 10px 32px; padding: 20px 0; border-bottom: 1px solid var(--line); }
+.opt h3 { margin: 0 0 8px; font-size: 1.12rem; }
+.opt p { margin: 0 0 .6em; font-size: .96rem; }
+.opt p:last-child { margin-bottom: 0; }
+.mock { display: inline-flex; flex-wrap: wrap; gap: 4px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
+.mock span { font-size: .8rem; padding: 3px 9px; border-radius: 6px; color: var(--ink-2); white-space: nowrap; }
+.mock span.on { background: var(--aiq-bg); color: var(--aiq-ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.when { color: var(--ink-2); }
+.when b { color: var(--ink); }
+@media (max-width: 760px) { .opt { grid-template-columns: 1fr; } }
+
+/* alternatives table */
+table.alt { border-collapse: collapse; width: 100%; min-width: 860px; font-size: .88rem; }
+.alt th, .alt td { padding: 11px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.alt thead th { background: var(--bg-2); font-size: .8rem; font-weight: 600; white-space: nowrap; position: sticky; top: 0; }
+.alt tbody th { font-family: var(--font-display); font-weight: 500; font-size: .98rem; width: 13%; }
+.alt td.mine { background: color-mix(in srgb, var(--aiq-bg) 70%, transparent); color: var(--aiq-ink); font-weight: 500; width: 15%; }
+.alt ul { margin: 0; padding-left: 1.05em; }
+.alt li { margin: 0 0 .45em; max-width: none; }
+.alt li:last-child { margin-bottom: 0; }
+.alt .tag { font-size: .7rem; padding: 1px 7px; margin-left: 4px; vertical-align: 1px; }
+
 /* glossary */
 dl.gloss { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 8px 22px; max-width: 900px; font-size: .95rem; }
 dl.gloss dt { font-weight: 600; }
@@ -219,7 +243,7 @@ footer { margin-top: 5em; padding-top: 1.4em; border-top: 1px solid var(--line);
 <body>
 <header class="top"><div class="in">
   <a class="logo" href="#ust"><svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="11" height="11" rx="3" fill="#286eff"/><rect x="14" y="1" width="11" height="11" rx="3" fill="#28c850"/><rect x="1" y="14" width="11" height="11" rx="3" fill="#fad21e"/><rect x="14" y="14" width="11" height="11" rx="3" fill="#aa28a0"/></svg>AIQ'nun içi</a>
-  <nav class="links" aria-label="Kısayollar"><a href="#dct">DCT</a><a href="#ai">Yapay zekâ</a><a href="#entropi">Entropi</a><a href="#tablo">Karşılaştırma</a></nav>
+  <nav class="links" aria-label="Kısayollar"><a href="#dct">DCT</a><a href="#ai">Yapay zekâ</a><a href="#entropi">Entropi</a><a href="#tablo">Karşılaştırma</a><a href="#secenek">Seçenekler</a><a href="#alternatif">Alternatifler</a></nav>
   <button id="theme" class="icon-btn" type="button" aria-label="Açık / koyu tema"><svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg><svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/></svg></button>
 </div></header>
 <div class="wrap">
@@ -227,7 +251,7 @@ footer { margin-top: 5em; padding-top: 1.4em; border-top: 1px solid var(--line);
   <ol>
     <li><a href="#akis">Büyük resim</a></li>
     <li><a href="#neden">Neden sıkıştırılabilir?</a></li>
-    <li><a href="#renk">Renk: YCbCr, 4:2:0, XYB</a></li>
+    <li><a href="#renk">Renk: YCbCr, 4:4:4 / 4:2:0, XYB</a></li>
     <li><a href="#dct">DCT ve frekanslar</a></li>
     <li><a href="#bloklar">Blok boyutları</a></li>
     <li><a href="#dalgacik">Dalgacıklar: LeGall 5/3</a></li>
@@ -241,6 +265,8 @@ footer { margin-top: 5em; padding-top: 1.4em; border-top: 1px solid var(--line);
     <li><a href="#olcut">Kalite ölçütleri ve BD-rate</a></li>
     <li><a href="#ogrenilmis">Uçtan uca öğrenen kodlayıcılar</a></li>
     <li><a href="#tablo">Hangisi nerede? (tablo)</a></li>
+    <li><a href="#secenek">Uygulamadaki seçenekler</a></li>
+    <li><a href="#alternatif">Neyin yerine ne?</a></li>
     <li><a href="#sozluk">Kısa sözlük</a></li>
   </ol>
 </nav>
@@ -268,7 +294,7 @@ footer { margin-top: 5em; padding-top: 1.4em; border-top: 1px solid var(--line);
   <div class="lane"><span>Kodlayıcı</span>
     <ol>
       <li><a href="#renk">RGB → YCbCr<small>renk ayrıştırma</small></a></li>
-      <li><a href="#renk">4:2:0<small>renk yarı çözünürlük</small></a></li>
+      <li><a href="#renk">4:2:0 / 4:4:4<small>renk örnekleme</small></a></li>
       <li><a href="#bloklar">Bloklara böl<small>8×8 · 16 · 32</small></a></li>
       <li><a href="#dct">DCT<small>piksel → frekans</small></a></li>
       <li><a class="ai" href="#ai">Yapay zekâ<small>8 güçten birini seç</small></a></li>
@@ -301,7 +327,7 @@ footer { margin-top: 5em; padding-top: 1.4em; border-top: 1px solid var(--line);
 </ul>
 <p>İlk ikisi <strong>kayıpsız</strong> kazançtır (bilgi atılmaz, sadece daha kısa yazılır). Üçüncüsü <strong>kayıplıdır</strong>: görülmeyecek bilgi bilerek atılır. Her kayıplı kodlayıcının işi, bir dosya boyutunda en az görünür bozulmayı ya da bir bozulma seviyesinde en küçük dosyayı bulmaktır. Bu dengeye <strong>hız–bozulma</strong> (rate–distortion) denir ve bütün sayfanın ana teması budur.</p>
 
-<h2 id="renk">Renk: YCbCr, 4:2:0, XYB</h2>
+<h2 id="renk">Renk: YCbCr, 4:4:4 / 4:2:0, XYB</h2>
 <h3>YCbCr: parlaklık ve iki renk farkı</h3>
 <div class="where"><span class="tag t-yes">AIQ'da var</span><span class="tag c-jpeg">JPEG</span><span class="tag c-av">WebP · AVIF</span><span class="tag c-heic">HEIC</span><span class="tag c-j2k">JPEG 2000 (benzeri: ICT)</span></div>
 <p class="sez"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V17h5v-1.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg><b>Günlük hayattan:</b> Eski renkli TV yayınları, siyah-beyaz televizyonlar da izleyebilsin diye parlaklığı ve rengi ayrı gönderirdi; siyah-beyaz TV yalnızca parlaklığı okurdu. Gözümüz de böyle çalışır: alacakaranlıkta renkleri seçemeyiz ama şekilleri görürüz, çünkü ayrıntıyı parlaklıktan okuruz.</p>
@@ -311,29 +337,32 @@ Cb = −0,1687·R − 0,3313·G + 0,5·B + 128
 Cr =  0,5·R − 0,4187·G − 0,0813·B + 128      <span class="c">(JPEG/JFIF ile aynı katsayılar; AIQ: src/color.rs)</span></div>
 <p>Dönüşüm doğrusal ve tersinirdir; tek başına bilgi atmaz. Kazanç bir sonraki adımdan gelir.</p>
 
-<h3>4:2:0: renkleri yarı çözünürlükte saklamak</h3>
+<h3>Renk örnekleme: 4:4:4, 4:2:2 ve 4:2:0</h3>
 <div class="where"><span class="tag t-yes">AIQ'da var (varsayılan; "Tam renk" ile 4:4:4)</span><span class="tag c-jpeg">JPEG</span><span class="tag c-av">WebP · AVIF</span><span class="tag c-heic">HEIC</span></div>
-<p>Cb ve Cr kanallarını yatayda da dikeyde de yarıya indiririz: her 2×2 piksel tek bir renk değeri paylaşır. Renk verisi dörtte birine iner, toplam veri yarıya düşer, göz ise farkı neredeyse hiç görmez. Görülebildiği yer, keskin ve doygun renkli kenarlardır (kırmızı yazı, ince renkli çizgiler); AIQ'daki "Tam renk (4:4:4)" seçeneği bu yüzden vardır.</p>
+<p><strong>4:2:0</strong> modunda Cb ve Cr kanalları yatayda da dikeyde de yarıya indirilir: her 2×2 piksel tek bir renk değeri paylaşır. Renk verisi dörtte birine iner, toplam ham veri yarıya düşer, göz ise farkı neredeyse hiç görmez. <strong>4:2:2</strong> renkleri yalnızca yatayda yarıya indirir (AIQ'da yok; yayıncılıkta ve profesyonel kameralarda yaygın). <strong>4:4:4</strong> ise renk çözünürlüğünü hiç düşürmez; kırmızı yazı, logo ve ince renkli kenarlarda solma olmaz. AIQ'daki "Tam renk (4:4:4)" seçeneği bu yüzden vardır.</p>
+<div class="note gray"><b>4:4:4, RGB ile aynı miktarda mı yer kaplar?</b> <strong>Ham (sıkıştırılmamış) veride evet, birebir aynı:</strong> her piksel için yine 3 sayı saklanır (Y, Cb, Cr = R, G, B; 16 pikselde 48 sayı, 4:2:2'de 32, 4:2:0'da 24 sayı). <strong>Ama sıkıştırılmış dosyada hayır — YCbCr 4:4:4, RGB'den çok daha küçüktür.</strong> Çünkü RGB'de parlaklık bilgisi üç kanalın üçünde de tekrarlanır; YCbCr'ye geçince keskin ayrıntının neredeyse tamamı tek başına Y'de toplanır, Cb ve Cr çok daha düz kalır. Üstüne 4:4:4'te bile renk kanallarına daha kaba niceleme tablosu uygulanır (AIQ'nun <code>msssim</code> renk tablosunda yüksek frekans adımları 96–99'a çıkar) ve CfL rengi parlaklıktan tahmin eder. Bu yüzden AIQ'da 4:4:4 dosyası ham RGB'nin yanına bile yaklaşmaz; 4:2:0'a göre yalnızca biraz büyür.</div>
 
 <figure>
 <svg class="svgfig" viewBox="0 0 760 215" role="img" aria-label="4:2:0 örnekleme: 16 parlaklık değeri, 4 Cb ve 4 Cr değeri">
   <g transform="translate(20,30)"><text class="lbl strong" x="0" y="-10">Y (parlaklık): her piksel</text><rect x="0" y="0" width="34" height="34" rx="4" fill="hsl(0,0%,30%)"/><rect x="36" y="0" width="34" height="34" rx="4" fill="hsl(0,0%,67%)"/><rect x="72" y="0" width="34" height="34" rx="4" fill="hsl(0,0%,54%)"/><rect x="108" y="0" width="34" height="34" rx="4" fill="hsl(0,0%,41%)"/><rect x="0" y="36" width="34" height="34" rx="4" fill="hsl(0,0%,78%)"/><rect x="36" y="36" width="34" height="34" rx="4" fill="hsl(0,0%,65%)"/><rect x="72" y="36" width="34" height="34" rx="4" fill="hsl(0,0%,52%)"/><rect x="108" y="36" width="34" height="34" rx="4" fill="hsl(0,0%,39%)"/><rect x="0" y="72" width="34" height="34" rx="4" fill="hsl(0,0%,76%)"/><rect x="36" y="72" width="34" height="34" rx="4" fill="hsl(0,0%,63%)"/><rect x="72" y="72" width="34" height="34" rx="4" fill="hsl(0,0%,50%)"/><rect x="108" y="72" width="34" height="34" rx="4" fill="hsl(0,0%,37%)"/><rect x="0" y="108" width="34" height="34" rx="4" fill="hsl(0,0%,74%)"/><rect x="36" y="108" width="34" height="34" rx="4" fill="hsl(0,0%,61%)"/><rect x="72" y="108" width="34" height="34" rx="4" fill="hsl(0,0%,48%)"/><rect x="108" y="108" width="34" height="34" rx="4" fill="hsl(0,0%,35%)"/></g>
   <g transform="translate(270,30)"><text class="lbl strong" x="0" y="-10">Cb: her 2×2 kare için bir değer</text><rect x="0" y="0" width="70" height="70" rx="6" fill="hsl(215,70%,52%)"/><rect x="72" y="0" width="70" height="70" rx="6" fill="hsl(215,70%,59%)"/><rect x="0" y="72" width="70" height="70" rx="6" fill="hsl(215,70%,66%)"/><rect x="72" y="72" width="70" height="70" rx="6" fill="hsl(215,70%,73%)"/></g>
   <g transform="translate(520,30)"><text class="lbl strong" x="0" y="-10">Cr: her 2×2 kare için bir değer</text><rect x="0" y="0" width="70" height="70" rx="6" fill="hsl(355,65%,52%)"/><rect x="72" y="0" width="70" height="70" rx="6" fill="hsl(355,65%,59%)"/><rect x="0" y="72" width="70" height="70" rx="6" fill="hsl(355,65%,66%)"/><rect x="72" y="72" width="70" height="70" rx="6" fill="hsl(355,65%,73%)"/></g>
-  <text class="lbl" x="20" y="205">16 piksel için 16 Y + 4 Cb + 4 Cr = 24 sayı. Renkleri tam saklasaydık (4:4:4) 48 sayı olurdu.</text>
+  <text class="lbl" x="20" y="205">16 piksel için 16 Y + 4 Cb + 4 Cr = 24 sayı. 4:2:2'de 32 sayı, 4:4:4'te (RGB gibi) 48 sayı olurdu.</text>
 </svg>
 <figcaption>4:2:0: parlaklık her pikselde, iki renk farkı her 2×2'lik karede bir kez saklanır.</figcaption>
 </figure>
 <div class="demo" id="demo-renk">
   <h3>Deney: renk kanalları</h3>
-  <p class="hint">Aynı fotoğrafın kanallarını tek tek görün. "4:2:0" renkleri dört kat az veriyle geri kurar; farkı görmek için yakından bakın.</p>
+  <p class="hint">Aynı fotoğrafın kanallarını tek tek görün ve 4:4:4, 4:2:2, 4:2:0 örneklemelerini yan yana karşılaştırın; farkı görmek için keskin renkli kenarlara yakından bakın.</p>
   <div class="pick" data-pick></div>
   <div class="seg" role="group" aria-label="Kanal seçimi">
     <button data-ch="rgb" aria-pressed="true">Orijinal</button>
     <button data-ch="y">Y (parlaklık)</button>
     <button data-ch="cb">Cb</button>
     <button data-ch="cr">Cr</button>
-    <button data-ch="420">4:2:0 ile geri kurulmuş</button>
+    <button data-ch="444">4:4:4</button>
+    <button data-ch="422">4:2:2</button>
+    <button data-ch="420">4:2:0</button>
     <button data-ch="xx">XYB: X</button>
     <button data-ch="xb">XYB: B</button>
   </div>
@@ -622,6 +651,40 @@ SSIM = [(2μₓμᵧ + C₁)(2σₓᵧ + C₂)] / [(μₓ² + μᵧ² + C₁)(σ
 </table>
 </div>
 
+<h2 id="secenek">Uygulamadaki seçenekler</h2>
+<p>AIQ'nun masaüstü ve tarayıcı uygulamasındaki her ayar ne yapar, ne zaman hangisini seçmelisin? Koyu yeşil olan seçenekler varsayılandır.</p>
+<div class="opts">
+<div class="opt"><div><h3>Kalite</h3><div class="mock"><span class="">Web %70</span><span class="on">Telefon fotoğrafı %85</span><span class="">Yüksek %90</span><span class="">Neredeyse kayıpsız %95</span></div></div><div><p>JPEG'in kalite ayarıyla aynı ölçek (10–100). AIQ, bu kalitedeki bir JPEG'i hedef alır ve onunla karşılaştırır. Kaydırıcıyla ya da hazır düğmelerle seçilir.</p><p class="when"><b>Ne zaman hangisi:</b> web sayfası ve mesajlaşma için %70, telefon arşivi için %85 (varsayılan), düzenlenecek ya da basılacak fotoğraf için %90–95. Kalite arttıkça AIQ'nun JPEG'e göre kazancı genellikle azalır.</p></div></div>
+<div class="opt"><div><h3>Mod</h3><div class="mock"><span class="on">Aynı kalite, en küçük dosya</span><span class="">Aynı boyut, en iyi kalite</span></div></div><div><p><b>Aynı kalite:</b> JPEG'le aynı görsel kaliteye (SSIM ya da PSNR) en küçük dosyayla ulaşılır. <b>Aynı boyut:</b> JPEG dosyasının boyutuna sığan en iyi kalite verilir; dosya asla JPEG'den büyük olmaz.</p><p class="when"><b>Ne zaman hangisi:</b> yer kazanmak istiyorsan aynı kalite. Bir boyut sınırın varsa (e-posta eki, sitenin yükleme sınırı) aynı boyut. İkincisi aynı dosya boyutunda AIQ'nun ne kadar daha güzel göründüğünü de gösterir.</p></div></div>
+<div class="opt"><div><h3>Arama</h3><div class="mock"><span class="on">Çok hızlı</span><span class="">Hızlı</span><span class="">Tam arama</span></div></div><div><p>Doğru AIQ kalitesini bulmanın üç yolu. <b>Çok hızlı:</b> fotoğraftan ≈160 küçük örnek parça alınır, ayar onlarda bulunur ve fotoğraf bir kez sıkıştırılır (ortalama 1,13 tam sıkıştırma, dosya kesin aramaya göre ≈%1,3 büyük). <b>Hızlı:</b> daha büyük örnek parçalarda birkaç tur yapılır, sonradan düzeltilmez. <b>Tam arama:</b> önce örnekte, sonra bütün fotoğrafta kesin sonuca kadar aranır.</p><p class="when"><b>Ne zaman hangisi:</b> günlük kullanımda çok hızlı (12 MP'lik fotoğraf 2 çekirdekte ≈3 sn, tam aramada ≈14 sn). Ölçüm ya da makale için kesin sonuç gerekiyorsa tam arama. Not: çok hızlı arama yalnızca SSIM ile çalışır; PSNR seçilince hızlı aramaya geçer.</p></div></div>
+<div class="opt"><div><h3>Eşitle</h3><div class="mock"><span class="on">SSIM</span><span class="">PSNR</span></div></div><div><p>Yalnızca "Aynı kalite" modunda görünür; hedefin neye göre ölçüleceğini belirler. <b>SSIM:</b> parlaklık ve iki renk kanalında yapısal benzerlik; göze daha yakın. <b>PSNR:</b> düz piksel hatası; her piksel farkı eşit sayılır.</p><p class="when"><b>Ne zaman hangisi:</b> fotoğrafın göze nasıl göründüğü önemliyse SSIM (varsayılan). Bir mühendislik tablosunda PSNR ile karşılaştırma isteniyorsa PSNR. Aynı fotoğrafta iki ölçüt farklı kazanç gösterebilir; bu normaldir.</p></div></div>
+<div class="opt"><div><h3>Renk</h3><div class="mock"><span class="on">Standart (4:2:0)</span><span class="">Tam renk (4:4:4)</span></div></div><div><p><b>4:2:0:</b> renk kanalları yatayda ve dikeyde yarı çözünürlükte; dosya küçük (AIQ ayrıca 4:2:0'da renk 32×32 bloklarını kapatarak küçük renk lekelerini korur). <b>4:4:4:</b> renk çözünürlüğü hiç düşürülmez; ham örnek sayısı RGB ile aynıdır (piksel başına 3), ama YCbCr ayrımı, renk nicelemesi, CfL ve 32×32 renk blokları sayesinde sıkıştırılmış dosya RGB'den çok küçüktür — 4:2:0'a göre yalnızca biraz büyür. (Arada bir de <b>4:2:2</b> var: yalnızca yatayda yarı; AIQ'da yok, yayıncılıkta yaygın.)</p><p class="when"><b>Ne zaman hangisi:</b> doğa, insan ve manzara fotoğraflarında 4:2:0 neredeyse her zaman yeterli. Kırmızı yazı, logo, ekran görüntüsü, ince renkli çizgiler ya da çok doygun renkler varsa 4:4:4. Yukarıdaki renk deneyinde üçünü yan yana karşılaştırabilirsin.</p></div></div>
+<div class="opt"><div><h3>Karşılaştır</h3><div class="mock"><span class="on">JPEG</span><span class="">JPEG XL</span></div></div><div><p>AIQ'nun hangi formatla yarışacağı. JPEG XL seçeneği, bilgisayarda resmî <code>cjxl</code>/<code>djxl</code> araçları varsa görünür (<code>AIQ_JXL_BIN</code> ortam değişkeni).</p><p class="when"><b>Ne zaman hangisi:</b> günlük kullanımda JPEG (herkesin cihazında açılan format). AIQ'nun en güçlü rakiple kıyasını görmek için JPEG XL.</p></div></div>
+<div class="opt"><div><h3>Görünüm</h3><div class="mock"><span class="">JPEG ↔ AI</span><span class="">Orijinal ↔ AI</span><span class="on">AI'nın kararları</span></div></div><div><p>Ayırıcıyla iki görüntüyü yan yana karşılaştırırsın. <b>AI'nın kararları</b> her 8×8 bloğa seçilen gücü renkle gösterir; yanındaki <b>Fotoğraf %</b> kaydırıcısı arkadaki fotoğrafın ne kadar görüneceğini ayarlar. Boşluk tuşunu basılı tutunca AI yerine orijinal görünür; üstteki düğmeyle açık/koyu tema seçilir.</p><p class="when"><b>İpucu:</b> AIQ'nun nerede kazandığını anlamak için önce kararlar haritasına, sonra o bölgeye yakınlaşıp JPEG ↔ AI karşılaştırmasına bak.</p></div></div>
+<div class="opt"><div><h3>Uzmanlar için (komut satırı)</h3><div class="mock"><span class="">--444</span><span class="">--xyb</span><span class="">--no-cfl</span><span class="">--no-deblock</span><span class="">--no-epf</span><span class="">--no-grad</span></div></div><div><p>Uygulamada görünmeyen anahtarlar: <code>--xyb</code> (XYB renk uzayı), <code>--no-cfl</code> (CfL kapat), <code>--no-deblock</code>, <code>--no-epf</code>, <code>--no-grad</code> (çözücü filtrelerini kapatır), <code>--no-big</code> / <code>--no-big32</code> / <code>--no-dcfine</code> (büyük blokları ve ince DC'yi kapatır). Test için ortam değişkenleri: <code>AIQ_RDOQ</code>, <code>AIQ_MIX</code>, <code>AIQ_LAM_POW</code>, <code>AIQ_CHROMA_CAP</code>, <code>AIQ_CHROMA_HQ</code>.</p><p class="when"><b>Ne işe yarar:</b> bir aracın katkısını ölçmek (ablasyon) için. Örneğin <code>--no-epf</code> ile ve onsuz sıkıştırıp farkına bakmak. Günlük kullanımda gerek yok.</p></div></div>
+</div>
+
+<h2 id="alternatif">Neyin yerine ne kullanılır?</h2>
+<p>Her görev için AIQ'nun seçimi (yeşil sütun) ve onun yerine kullanılabilecek alternatifler: AIQ'da olup olmadıkları, hangi formatta kullanıldıkları ve ne zaman daha iyi oldukları.</p>
+<div class="matrix-wrap">
+<table class="alt">
+<thead><tr><th>Görev</th><th>AIQ'nun seçimi</th><th>Yerine ne kullanılabilir · nerede · ne zaman daha iyi</th></tr></thead>
+<tbody>
+<tr><th>Renk uzayı</th><td class="mine">YCbCr</td><td><ul><li><b>XYB</b> <span class="tag t-off">AIQ'da kapalı</span> <span class="tag c-jxl">JPEG XL</span>: gözün koni hücrelerine göre; renkli kenarlarda ve doygun renklerde daha iyi olabilir. AIQ'da renkli fotoğraflarda beklenmedik büyük dosyalar verdiği için kapalı.</li><li><b>YCoCg / YCoCg-R</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-jxl">JPEG XL kayıpsız</span>: yalnızca toplama ve kaydırmayla, tam tersinir tamsayı dönüşüm. <b>Kayıpsız</b> sıkıştırmada YCbCr'nin yerine.</li><li><b>Doğrudan RGB</b> <span class="tag t-no">AIQ'da yok</span>: ham örnek sayısı YCbCr 4:4:4 ile aynıdır (3/piksel), ama parlaklık üç kanalda tekrarlandığı için kayıplı doğal fotoğrafta 4:4:4'ten daha büyük dosya verir. Yalnızca az renkli ekran görüntüsü, piksel sanatı veya kayıpsız modda mantıklıdır.</li></ul></td></tr>
+<tr><th>Renk örnekleme</th><td class="mine">4:2:0 (varsayılan)<br>4:4:4 (seçenek)</td><td><ul><li><b>4:4:4</b> <span class="tag t-yes">AIQ'da var</span>: hamda RGB ile aynı sayıda örnek (3/piksel), ama sıkıştırılınca RGB'den çok daha küçük. Kırmızı yazı, logo, ekran görüntüsü, ince renkli çizgiler ve doygun renklerde 4:2:0'ın yerine.</li><li><b>4:2:2</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-jpeg">JPEG</span> <span class="tag t-no">yayın videosu</span>: renk yalnızca yatayda yarı (2 örnek/piksel). 4:2:0 ile 4:4:4 arasında bir orta yol.</li><li><b>4:0:0 (yalnızca gri)</b> <span class="tag t-no">AIQ'da yok</span>: siyah-beyaz fotoğraflar; renk kanalları hiç yazılmaz (1 örnek/piksel).</li></ul></td></tr>
+<tr><th>Dönüşüm</th><td class="mine">DCT (8, 16, 32)</td><td><ul><li><b>Dalgacık (LeGall 5/3, CDF 9/7)</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-j2k">JPEG 2000</span>: blok izi olmaz, çok düşük kalitede daha yumuşak bozulur; yüksek kalitede DCT kadar verimli değildir.</li><li><b>ADST / DST</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">AVIF</span> <span class="tag c-heic">HEIC 4×4</span>: kenardan başlayıp büyüyen desenler için; yön tahminiyle birlikte kullanılınca DCT'den iyi.</li><li><b>Walsh–Hadamard (WHT)</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">WebP</span>: yalnızca toplama-çıkarma; çok hızlı. WebP onu blokların DC değerlerini toplamak için kullanır.</li><li><b>Dikdörtgen ve 64+ bloklar</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">AVIF</span> <span class="tag c-jxl">JPEG XL</span>: uzun düz bölgeler ve çok büyük gökyüzleri için.</li></ul></td></tr>
+<tr><th>Blok başına niceleme gücü</th><td class="mine">Küçük sinir ağı (86 → 128 → 64 → 8)</td><td><ul><li><b>Öğretmen (her şeyi dene)</b> <span class="tag t-yes">AIQ'da var</span>: en doğru karar ama ≈8 kat yavaş; ağın eğitim verisini o üretir.</li><li><b>Basit kural</b> <span class="tag t-yes">AIQ'da var</span> (<code>aiq fit-rule</code>): bloğun enerjisine bakan elle yazılmış kural; modelsiz ve çok hızlı, ama daha az isabetli.</li><li><b>Varyansa göre uyarlama (AQ)</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">AVIF / HEIC kodlayıcıları</span>: dokulu bloğa daha kaba niceleme; AIQ'nun ağı bunu öğrenilmiş bir şekilde yapıyor.</li><li><b>Algı modeli (Butteraugli)</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-jxl">JPEG XL</span>: gözün modelinden uyarlamalı niceleme alanı; doğru ama hesaplaması pahalı.</li><li><b>Tek sabit tablo</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-jpeg">JPEG</span>: en basit yol; blok başına karar yok.</li></ul></td></tr>
+<tr><th>Yuvarlama</th><td class="mine">RDOQ (λ = 0,03)</td><td><ul><li><b>Düz yuvarlama</b> <span class="tag t-yes">AIQ'da var</span> (<code>AIQ_RDOQ=0</code>): en hızlı; AIQ eğitim verisini üretirken bunu kullanır (sonuç aynı, 2 kat hızlı).</li><li><b>Ölü bölge (deadzone)</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag t-no">H.264 kodlayıcıları</span>: sıfırın çevresindeki aralık geniş tutulur; küçük katsayılar kolayca sıfır olur.</li><li><b>Trellis</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">AV1 / WebP kodlayıcıları</span>: bütün yuvarlama seçeneklerini birlikte arar; RDOQ'dan biraz iyi, daha yavaş.</li></ul></td></tr>
+<tr><th>Tahmin</th><td class="mine">DC + işaret tahmini + CfL</td><td><ul><li><b>Yön tahmini (intra)</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">WebP · AVIF</span> <span class="tag c-heic">HEIC</span>: çizgi ve kenarlarda çok güçlü; kodlayıcıyı karmaşıklaştırır.</li><li><b>Palet modu</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">AVIF</span> <span class="tag c-jxl">JPEG XL</span>: az renkli grafik, logo, ekran görüntüsü.</li><li><b>Blok kopyalama (intra block copy)</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">AVIF</span>: aynı desenin tekrarlandığı ekran içerikleri.</li></ul></td></tr>
+<tr><th>Entropi kodlama</th><td class="mine">Uyarlamalı ikili aralık kodlayıcısı</td><td><ul><li><b>Huffman</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-jpeg">JPEG</span>: en basit; her cihazda donanım desteği var. Simge başına en az 1 bit harcar.</li><li><b>rANS</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-jxl">JPEG XL</span>: aynı verimlilik, çözmede daha hızlı; tablolar önceden hesaplanır.</li><li><b>CABAC</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-heic">HEIC</span>: AIQ'nunkine çok benzeyen bağlam uyarlamalı ikili aritmetik kodlama.</li><li><b>Çok simgeli aritmetik</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">AVIF</span>: bir adımda 16'ya kadar simge; daha az adım, daha hızlı.</li></ul></td></tr>
+<tr><th>Çözücü filtreleri</th><td class="mine">Degrade düzeltme + EPF + blok izi temizleme</td><td><ul><li><b>Filtre yok</b> <span class="tag t-yes">AIQ'da var</span> (<code>--no-deblock --no-epf --no-grad</code>) <span class="tag c-jpeg">JPEG</span>: en hızlı açma; düşük kalitede blok izleri görünür.</li><li><b>CDEF + Wiener</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">AVIF</span>: yöne duyarlı halkalanma giderme ve keskinleştirme.</li><li><b>SAO</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-heic">HEIC</span>: piksel gruplarına küçük düzeltme değerleri ekler.</li><li><b>Gaborish</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-jxl">JPEG XL</span>: kodlamadan önce hafif keskinleştirip açarken geri yumuşatma.</li></ul></td></tr>
+<tr><th>Paralellik</th><td class="mine">256 satırlık şeritler</td><td><ul><li><b>Tile (dikdörtgen parçalar)</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">AVIF</span> <span class="tag c-j2k">JPEG 2000</span>: hem yatay hem dikey bölme; çok büyük görüntüler ve bölge bölge çözme.</li><li><b>256×256 gruplar</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-jxl">JPEG XL</span>: istenen bölgeyi önce çözme, ilerlemeli yükleme.</li></ul></td></tr>
+<tr><th>Kalite ölçütü</th><td class="mine">SSIM (varsayılan), PSNR</td><td><ul><li><b>MS-SSIM</b> <span class="tag t-yes">AIQ'da var</span> (tabloların biçimi): birkaç ölçekte SSIM; uzaktan ve yakından bakışı birlikte değerlendirir.</li><li><b>SSIMULACRA2</b> <span class="tag t-yes">AIQ'da var</span> (ölçümlerde): insan puanlarına göre ayarlanmış; karşılaştırmalar için en güvenilirlerden.</li><li><b>Butteraugli</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-jxl">JPEG XL</span>: gözün modeline dayanır; çok doğru ama yavaş.</li></ul></td></tr>
+<tr><th>Kayıplı / kayıpsız</th><td class="mine">Yalnızca kayıplı</td><td><ul><li><b>PNG</b> <span class="tag t-no">AIQ'da yok</span>: DEFLATE (LZ77 + Huffman); ekran görüntüsü ve metin için standart.</li><li><b>JPEG XL kayıpsız (modular)</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-jxl">JPEG XL</span>: PNG'den genellikle %30–50 küçük; tıbbi ve arşiv görüntüleri.</li><li><b>WebP kayıpsız</b> <span class="tag t-no">AIQ'da yok</span> <span class="tag c-av">WebP</span>: web grafikleri.</li></ul></td></tr>
+</tbody>
+</table>
+</div>
+
 <h2 id="sozluk">Kısa sözlük</h2>
 <dl class="gloss">
   <dt>Bağlam (context)</dt><dd>Aritmetik kodlayıcının bir karar türü için tuttuğu, kodladıkça öğrenen olasılık sayacı.</dd>
@@ -632,7 +695,7 @@ SSIM = [(2μₓμᵧ + C₁)(2σₓᵧ + C₂)] / [(μₓ² + μᵧ² + C₁)(σ
   <dt>Öğretmen / öğrenci</dt><dd>Öğretmen: her seçeneği deneyen yavaş ama doğru yöntem. Öğrenci: onu taklit eden hızlı sinir ağı.</dd>
   <dt>Pişmanlık (regret)</dt><dd>Modelin seçimi ile en iyi seçim arasındaki maliyet farkı, bit cinsinden.</dd>
   <dt>λ (lambda)</dt><dd>Bit ile bozulma arasındaki takas oranı; J = D + λR.</dd>
-  <dt>4:2:0</dt><dd>Renk kanallarının yatayda ve dikeyde yarı çözünürlükte saklanması.</dd>
+  <dt>4:4:4 · 4:2:2 · 4:2:0</dt><dd>Renk örnekleme: renk kanalları tam çözünürlükte (4:4:4; ham örnek sayısı RGB ile aynı), yalnızca yatayda yarı (4:2:2) ya da yatayda ve dikeyde yarı (4:2:0).</dd>
   <dt>Bit-bit aynı (bit-exact)</dt><dd>Çözücünün çıkardığı görüntünün, kodlayıcının ölçtüğü görüntüyle her bitinin aynı olması.</dd>
 </dl>
 
@@ -683,6 +746,8 @@ function drawRenk(ch) {
   if (!px) return;
   const cv = $('#cv-renk'), g = cv.getContext('2d'), out = g.createImageData(W, H), d = px.data, o = out.data;
   let cbs = null, crs = null;
+  if (ch === '422') { cbs = new Float32Array((W/2)*H); crs = new Float32Array((W/2)*H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x += 2) { let sb = 0, sr = 0; for (const dx of [0, 1]) { const i = (y*W + x+dx)*4, v = ycc(d[i], d[i+1], d[i+2]); sb += v[1]; sr += v[2]; } cbs[y*(W/2) + x/2] = sb/2; crs[y*(W/2) + x/2] = sr/2; } }
   if (ch === '420') { cbs = new Float32Array((W/2)*(H/2)); crs = new Float32Array((W/2)*(H/2));
     for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { let sb = 0, sr = 0; for (const [dx, dy] of [[0,0],[1,0],[0,1],[1,1]]) { const i = ((y+dy)*W + x+dx)*4, v = ycc(d[i], d[i+1], d[i+2]); sb += v[1]; sr += v[2]; } cbs[(y/2)*(W/2) + x/2] = sb/4; crs[(y/2)*(W/2) + x/2] = sr/4; } }
   let mse = 0;
@@ -691,7 +756,9 @@ function drawRenk(ch) {
     if (ch === 'y') { R = G = B = ycc(r, gg, b)[0]; }
     else if (ch === 'cb') { const v = ycc(r, gg, b)[1]; [R, G, B] = rgbOf(128, v, 128); }
     else if (ch === 'cr') { const v = ycc(r, gg, b)[2]; [R, G, B] = rgbOf(128, 128, v); }
+    else if (ch === '444') { const [Y, cb, cr] = ycc(r, gg, b); [R, G, B] = rgbOf(Y, cb, cr); }
     else if (ch === '420') { const Y = ycc(r, gg, b)[0], k = (y>>1)*(W/2) + (x>>1); [R, G, B] = rgbOf(Y, cbs[k], crs[k]); mse += ((R-r)**2 + (G-gg)**2 + (B-b)**2)/3; }
+    else if (ch === '422') { const Y = ycc(r, gg, b)[0], k = y*(W/2) + (x>>1); [R, G, B] = rgbOf(Y, cbs[k], crs[k]); mse += ((R-r)**2 + (G-gg)**2 + (B-b)**2)/3; }
     else if (ch === 'xx') { const v = xyb(r, gg, b)[0]; R = G = B = 128 + v*1800; }
     else if (ch === 'xb') { const v = xyb(r, gg, b); R = G = B = 30 + (v[2] - v[1]) * 900 + 100; }
     o[i] = R; o[i+1] = G; o[i+2] = B; o[i+3] = 255;
@@ -706,7 +773,11 @@ function drawRenk(ch) {
     xx: `XYB'nin X kanalı (kontrast artırılmış): değerler çok küçük; gözün en az duyarlı olduğu eksen.`,
     xb: `XYB'nin B (mavi) kanalı, parlaklıktan farkı olarak gösteriliyor (JPEG XL de B−Y saklar).`
   };
-  st.innerHTML = ch === '420' ? `Renk verisi <b>4 kat</b> azaldı, toplam veri yarıya indi · ortalama hata <b>PSNR ${fmt(10*Math.log10(255*255/(mse/(W*H))))} dB</b> (40 dB üstü gözle neredeyse fark edilmez)` : msg[ch];
+  const ps = () => fmt(10*Math.log10(255*255/Math.max(1e-9, mse/(W*H))));
+  st.innerHTML = ch === '420' ? `4:2:0: hamda piksel başına <b>1,5</b> sayı (RGB ve 4:4:4'ün yarısı; renk verisi <b>4 kat</b> az) · hata <b>PSNR ${ps()} dB</b> (40 dB üstü gözle neredeyse fark edilmez). AIQ varsayılanı.`
+    : ch === '422' ? `4:2:2: renk yalnızca yatayda yarıya iner; hamda piksel başına <b>2</b> sayı (RGB'nin 2/3'ü) · hata <b>PSNR ${ps()} dB</b>. AIQ'da yok; yayıncılıkta ve profesyonel kameralarda yaygın.`
+    : ch === '444' ? `4:4:4: her piksel kendi Y, Cb, Cr değerini taşır; hamda piksel başına <b>3</b> sayı (RGB ile aynı), renk çözünürlüğü kaybı yok. Sıkıştırılmış dosyada YCbCr + renk nicelemesi sayesinde RGB'den yine de çok küçüktür. AIQ'da "Tam renk (4:4:4)".`
+    : msg[ch];
 }
 segGroup('#demo-renk .seg', 'ch', ch => { curCh = ch; drawRenk(ch); });
 
@@ -856,7 +927,7 @@ const Y = 'var', Nn = '—';
 const M = [
   ['Renk ve örnekleme'],
   ['YCbCr dönüşümü', 'var', 'ICT/RCT', 'var', 'var', 'var', 'XYB (YCbCr de olur)', 'var'],
-  ['4:2:0 renk', 'genelde', 'isteğe bağlı', 'zorunlu', 'var', 'var', 'isteğe bağlı', 'varsayılan'],
+  ['Renk örnekleme', '4:2:0 · 4:2:2 · 4:4:4', '4:4:4 (4:2:0/4:2:2 olur)', '4:2:0 (kayıplı)', '4:2:0 · 4:2:2 · 4:4:4', '4:2:0 · 4:2:2 · 4:4:4', '4:4:4 (4:2:0/4:2:2 olur)', '4:2:0 (vars.) · 4:4:4'],
   ['XYB', Nn, Nn, Nn, Nn, Nn, 'var', 'biçimde, kapalı'],
   ['Dönüşüm'],
   ['DCT', '8×8', Nn, '4×4', '4–32 (+DST 4×4)', '4–64, dikdörtgen', '2–256, dikdörtgen', '8, 16, 32'],
