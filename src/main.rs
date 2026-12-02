@@ -340,12 +340,12 @@ fn list_images(dir: &str, limit: usize) -> Result<Vec<std::path::PathBuf>, Strin
 /// Returns (file bytes, decoded image, encode seconds, decode seconds).
 fn jxl_roundtrip(ref_png: &std::path::Path, tag: u64, q: u8, threads: usize) -> Result<(usize, image::RgbImage, f64, f64), String> {
     use std::process::Stdio;
-    let bin = std::env::var("AIQ_JXL_BIN").map_err(|_| "set AIQ_JXL_BIN to the folder with cjxl/djxl")?;
+    let bin = server::jxl_bin().ok_or("JPEG XL tools (cjxl/djxl) not found; set AIQ_JXL_BIN or install libjxl")?;
     let stem = std::env::temp_dir().join(format!("aiqjxl_{}_{:x}_{q}", std::process::id(), tag));
     let (jxl, png) = (stem.with_extension("jxl"), stem.with_extension("png"));
     let th = threads.to_string();
     let t = Instant::now();
-    let st = server::quiet(format!("{bin}/cjxl"))
+    let st = server::quiet(bin.join("cjxl"))
         .arg(ref_png).arg(&jxl).args(["-q", &q.to_string(), "-e", "7", "--num_threads", &th])
         .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("cjxl: {e}"))?;
     let enc_secs = t.elapsed().as_secs_f64();
@@ -353,7 +353,7 @@ fn jxl_roundtrip(ref_png: &std::path::Path, tag: u64, q: u8, threads: usize) -> 
         return Err(format!("cjxl failed on {}", ref_png.display()));
     }
     let td = Instant::now();
-    let st = server::quiet(format!("{bin}/djxl"))
+    let st = server::quiet(bin.join("djxl"))
         .arg(&jxl).arg(&png).args(["--num_threads", &th])
         .stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("djxl: {e}"))?;
     let dec_secs = td.elapsed().as_secs_f64();

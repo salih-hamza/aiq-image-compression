@@ -20,6 +20,7 @@ const SITE: &[(&str, &[u8], &str)] = &[
     ("index.html", include_bytes!("../docs/archive/site/index.html"), "text/html; charset=utf-8"),
     ("idea.html", include_bytes!("../docs/archive/site/idea.html"), "text/html; charset=utf-8"),
     ("learn.html", include_bytes!("../docs/archive/site/learn.html"), "text/html; charset=utf-8"),
+    ("nasil-calisir.html", include_bytes!("../docs/nasil-calisir.html"), "text/html; charset=utf-8"),
     ("site.css", include_bytes!("../docs/archive/site/site.css"), "text/css; charset=utf-8"),
     ("fonts/sans-latin.woff2", include_bytes!("../docs/archive/site/fonts/sans-latin.woff2"), "font/woff2"),
     ("fonts/sans-latin-ext.woff2", include_bytes!("../docs/archive/site/fonts/sans-latin-ext.woff2"), "font/woff2"),
@@ -538,13 +539,41 @@ pub fn reference_codecs() -> Vec<RefCodec> {
     v
 }
 
-/// LOCAL ONLY: folder with cjxl/djxl (AIQ_JXL_BIN, else the project's tools folder).
-fn jxl_bin() -> Option<std::path::PathBuf> {
-    let p = std::env::var("AIQ_JXL_BIN").map(std::path::PathBuf::from).unwrap_or_else(|_| {
-        std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default())
-            .join("Desktop/Image Processing/data/tools/libjxl/bin2/x64-windows-static/bin")
-    });
-    p.join("cjxl.exe").exists().then_some(p)
+/// Folder with cjxl/djxl: AIQ_JXL_BIN, bundled `jxl/` next to the executable (including
+/// macOS AIQ.app/Contents/Resources/jxl), Homebrew / system paths, PATH, or the local
+/// Windows tools folder.
+pub fn jxl_bin() -> Option<std::path::PathBuf> {
+    let (enc, dec) = if cfg!(windows) { ("cjxl.exe", "djxl.exe") } else { ("cjxl", "djxl") };
+    let has_tools = |d: &std::path::Path| d.join(enc).is_file() && d.join(dec).is_file();
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(env) = std::env::var("AIQ_JXL_BIN") {
+        if !env.is_empty() {
+            dirs.push(std::path::PathBuf::from(env));
+        }
+    }
+    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+        dirs.push(d.join("jxl"));
+        dirs.push(d.clone());
+        dirs.push(d.join("../Resources/jxl"));
+        dirs.push(d.join("../Resources"));
+    }
+    if !cfg!(windows) {
+        dirs.push(std::path::PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(std::path::PathBuf::from("/usr/local/bin"));
+        dirs.push(std::path::PathBuf::from("/usr/bin"));
+    }
+    if let Some(path_os) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_os));
+    }
+    if cfg!(windows) {
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            dirs.push(
+                std::path::PathBuf::from(home)
+                    .join("Desktop/Image Processing/data/tools/libjxl/bin2/x64-windows-static/bin"),
+            );
+        }
+    }
+    dirs.into_iter().find(|d| has_tools(d))
 }
 
 /// LOCAL ONLY: JPEG XL at cjxl quality q (effort 7); with `decode` also decoded with djxl.

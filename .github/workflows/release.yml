@@ -123,12 +123,73 @@ jobs:
           cargo build --release --features gui --target x86_64-apple-darwin
           lipo -create -output aiq target/release/aiq target/x86_64-apple-darwin/release/aiq
           ./aiq decode examples/kodim23/aiq.aiq k23.png && test -s k23.png
+      - name: Cache libjxl v0.13.0 universal tools
+        id: cache-jxl
+        uses: actions/cache@v4
+        with:
+          path: jxl-macos
+          key: libjxl-v0.13.0-macos-universal-v1
+      - name: Build JPEG XL tools (libjxl v0.13.0, Apple silicon + Intel)
+        if: steps.cache-jxl.outputs.cache-hit != 'true'
+        run: |
+          command -v ninja >/dev/null || brew install ninja
+          git clone --depth 1 --branch v0.13.0 https://github.com/libjxl/libjxl.git /tmp/libjxl
+          git -C /tmp/libjxl submodule update --init --depth 1 \
+            third_party/highway third_party/brotli third_party/skcms third_party/zlib third_party/libpng
+          for ARCH in arm64 x86_64; do
+            cmake -S /tmp/libjxl -B "/tmp/libjxl/build-$ARCH" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_ARCHITECTURES="$ARCH" \
+              -DCMAKE_SYSTEM_PROCESSOR="$ARCH" \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DCMAKE_FIND_FRAMEWORK=NEVER \
+              -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" \
+              -DCMAKE_DISABLE_FIND_PACKAGE_JPEG=ON \
+              -DCMAKE_DISABLE_FIND_PACKAGE_GIF=ON \
+              -DCMAKE_DISABLE_FIND_PACKAGE_WebP=ON \
+              -DCMAKE_DISABLE_FIND_PACKAGE_OpenEXR=ON \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DBUILD_TESTING=OFF \
+              -DPNG_SHARED=OFF \
+              -DPNG_HARDWARE_OPTIMIZATIONS=OFF \
+              -DJPEGXL_ENABLE_TOOLS=ON \
+              -DJPEGXL_ENABLE_DEVTOOLS=OFF \
+              -DJPEGXL_ENABLE_BENCHMARK=OFF \
+              -DJPEGXL_ENABLE_EXAMPLES=OFF \
+              -DJPEGXL_ENABLE_MANPAGES=OFF \
+              -DJPEGXL_ENABLE_DOXYGEN=OFF \
+              -DJPEGXL_ENABLE_JNI=OFF \
+              -DJPEGXL_ENABLE_PLUGINS=OFF \
+              -DJPEGXL_ENABLE_VIEWERS=OFF \
+              -DJPEGXL_ENABLE_OPENEXR=OFF \
+              -DJPEGXL_ENABLE_SJPEG=OFF \
+              -DJPEGXL_ENABLE_TCMALLOC=OFF \
+              -DJPEGXL_ENABLE_SKCMS=ON \
+              -DJPEGXL_FORCE_SYSTEM_BROTLI=OFF \
+              -DJPEGXL_FORCE_SYSTEM_HWY=OFF \
+              -DJPEGXL_FORCE_SYSTEM_LCMS2=OFF \
+              -DJPEGXL_BUNDLE_LIBPNG=ON
+            cmake --build "/tmp/libjxl/build-$ARCH" --target cjxl djxl -j "$(sysctl -n hw.ncpu)"
+          done
+          mkdir -p jxl-macos
+          lipo -create -output jxl-macos/cjxl /tmp/libjxl/build-arm64/tools/cjxl /tmp/libjxl/build-x86_64/tools/cjxl
+          lipo -create -output jxl-macos/djxl /tmp/libjxl/build-arm64/tools/djxl /tmp/libjxl/build-x86_64/tools/djxl
+          chmod 755 jxl-macos/cjxl jxl-macos/djxl
+      - name: Verify JPEG XL tools
+        run: |
+          lipo -info jxl-macos/cjxl jxl-macos/djxl
+          otool -L jxl-macos/cjxl jxl-macos/djxl
+          ! otool -L jxl-macos/cjxl jxl-macos/djxl | grep -E 'homebrew|usr/local|@rpath'
+          ./jxl-macos/cjxl k23.png k23.jxl -q 80 -e 7
+          ./jxl-macos/djxl k23.jxl k23_dec.png
+          test -s k23.jxl && test -s k23_dec.png
       - name: App and disk image
-        run: bash packaging/macos/make_app.sh ./aiq "$AIQ_VERSION" dist
+        run: bash packaging/macos/make_app.sh ./aiq "$AIQ_VERSION" dist ./jxl-macos
       - name: Command-line zip
         run: |
-          mkdir -p dist/aiq-macos
+          mkdir -p dist/aiq-macos/jxl
           cp aiq README.md LICENSE docs/HOW_TO_USE.txt dist/aiq-macos/
+          cp jxl-macos/cjxl jxl-macos/djxl dist/aiq-macos/jxl/
           cp -r examples samples dist/aiq-macos/
           cd dist && zip -qr aiq-macos.zip aiq-macos
       - name: UI test (open an .aiq with Finder's default app, screenshot)

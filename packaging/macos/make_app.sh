@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds AIQ.app (opens .aiq files on double-click) and AIQ-macos.dmg.
-# usage: make_app.sh <aiq binary> <version> <out dir>
+# usage: make_app.sh <aiq binary> <version> <out dir> [jxl bin dir]
 set -euo pipefail
-BIN=$1; VER=$2; OUT=$3
+BIN=$1; VER=$2; OUT=$3; JXL_DIR=${4:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 mkdir -p "$OUT"
@@ -10,6 +10,11 @@ APP="$OUT/AIQ.app"
 rm -rf "$APP"
 osacompile -o "$APP" "$HERE/launcher.applescript"
 install -m 755 "$BIN" "$APP/Contents/Resources/aiq"
+if [ -n "$JXL_DIR" ] && [ -x "$JXL_DIR/cjxl" ] && [ -x "$JXL_DIR/djxl" ]; then
+  mkdir -p "$APP/Contents/Resources/jxl"
+  install -m 755 "$JXL_DIR/cjxl" "$APP/Contents/Resources/jxl/cjxl"
+  install -m 755 "$JXL_DIR/djxl" "$APP/Contents/Resources/jxl/djxl"
+fi
 cp -R "$ROOT/samples" "$APP/Contents/Resources/samples"
 cp "$ROOT/assets/aiq.icns" "$APP/Contents/Resources/applet.icns"
 rm -f "$APP/Contents/Resources/Assets.car"
@@ -61,8 +66,13 @@ $PB -c "Add :CFBundleDocumentTypes:1:LSItemContentTypes:1 string public.jpeg" "$
 plutil -lint "$P"
 
 # ad-hoc signature (the plist and resources changed after osacompile signed the applet)
+codesign --force --sign - "$APP/Contents/Resources/aiq"
+if [ -d "$APP/Contents/Resources/jxl" ]; then
+  codesign --force --sign - "$APP/Contents/Resources/jxl/cjxl"
+  codesign --force --sign - "$APP/Contents/Resources/jxl/djxl"
+fi
 codesign --force --deep --sign - "$APP"
-codesign --verify --deep "$APP"
+codesign --verify --deep --strict "$APP"
 
 # disk image: AIQ.app + a link to Applications to drag it into
 STAGE=$(mktemp -d)
