@@ -3,7 +3,7 @@
 #   macOS:   AIQ-macos.dmg (AIQ.app, Apple silicon + Intel) + command-line zip
 #   Linux:   aiq-linux-x64.tar.gz (with install.sh for the menu entry and .aiq files)
 # Every push to main that changes the program makes a new GitHub Release by itself
-# (version 0.7.<run number>, notes = the commit messages since the last release), so
+# (version 0.9.<run number>, notes = the commit messages since the last release), so
 # nobody has to pick version numbers. A v* tag still works for a hand-made release.
 # Pushes to the masaustu branch only build and test (UI screenshots to ekran-* branches).
 name: release
@@ -34,7 +34,7 @@ jobs:
       - name: Version
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="0.7.${{ github.run_number }}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="0.9.${{ github.run_number }}"; fi
           echo "AIQ_VERSION=$v" >> "$GITHUB_ENV"
       - name: Build
         run: cargo build --release --features gui
@@ -117,8 +117,6 @@ jobs:
           path: |
             dist/AIQ-Setup-windows-x64.exe
             dist/aiq-windows-x64.zip
-            dist/AIQ-Setup-windows-x64.exe
-            dist/aiq-windows-x64.zip
 
   macos:
     runs-on: macos-latest
@@ -129,7 +127,7 @@ jobs:
           targets: x86_64-apple-darwin
       - name: Version
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="0.7.${{ github.run_number }}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="0.9.${{ github.run_number }}"; fi
           echo "AIQ_VERSION=$v" >> "$GITHUB_ENV"
       - name: Build (Apple silicon + Intel)
         run: |
@@ -236,8 +234,6 @@ jobs:
           path: |
             dist/AIQ-macos.dmg
             dist/aiq-macos.zip
-            dist/AIQ-macos.dmg
-            dist/aiq-macos.zip
 
   linux:
     runs-on: ubuntu-latest
@@ -302,7 +298,7 @@ jobs:
           merge-multiple: true
       - name: Version and notes
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tag="$GITHUB_REF_NAME"; else tag="v0.7.${{ github.run_number }}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tag="$GITHUB_REF_NAME"; else tag="v0.9.${{ github.run_number }}"; fi
           echo "TAG=$tag" >> "$GITHUB_ENV"
           prev=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
           {

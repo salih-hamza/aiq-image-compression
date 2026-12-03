@@ -28,37 +28,40 @@ use std::time::Instant;
 const DEFAULT_K: f32 = 0.02;
 
 const USAGE: &str = "\
-aiq — AI-guided adaptive quantization codec
+aiq v0.9 — AI-guided adaptive quantization image codec (AIQ6 / aiq_v5)
 
-  aiq encode <in.png> <out.aiq> [--q 50] [--mode oracle|fixed0..3|rule=FILE|model=FILE] [--k 0.02]
+  aiq encode <in.png> <out.aiq> [--q 50] [--mode oracle|fixed0..7|rule=FILE|model=FILE] [--k 0.08]
   aiq decode <in.aiq> <out.png>
-  aiq bench  <image dir> [--q 25,40,55,70,85] [--modes fixed1,oracle,...] [--k 0.02] [--limit N] [--verify]
-  aiq gen-data <image dir> <out.bin> [--q 25,40,55,70,85] [--sample 0.02] [--k 0.02] [--strip 0] [--cfl] [--limit N]
-  aiq demo <in.png> <out dir> [--q 40] [--mode oracle] [--k 0.02]
+  aiq bench  <image dir> [--q 25,40,55,70,85] [--modes jpeg,jxl,model=...] [--k 0.08] [--strip 256]
+             [--verify] [--ssimulacra2] [--bands 10-40,45-75,78-90,91-97] [--json out.json] [--limit N]
+  aiq gen-data <image dir> <out.bin> [--q 10,25,40,55,70,82,90,95,98] [--sample 0.02] [--k 0.08]
+               [--strip 256] [--cfl] [--limit N]
+  aiq sitepics <a.png,b.png,...> <out dir> [--ref-q 85] [--mode model=FILE] [--jxl] [--ssimulacra2]
+               [--strip 256] [--deblock] [--big] [--big32] [--epf] [--grad] [--dcfine] [--cfl]
+       website side-by-side PNGs (AIQ, JPEG, optional JPEG XL) + 8-colour decision map + pics.js
+  aiq demo <in.png> <out dir> [--q 40] [--mode oracle] [--k 0.08]
        same file size: fixed table vs per-block choice, plus a colour map of the chosen tables
   aiq abtest <a.png,b.png,...> <out dir> [--q 30] [--mode model=FILE]
        blind-test material: the mode vs JPEG / fixed Annex K / fixed flat at the same file size
   aiq [file]                             (no arguments, or one .aiq/.png/.jpg file) desktop build:
        open the app window; command-line build: start the web app and open the browser
-  aiq serve [--model FILE] [--port 8099] [--no-browser] [--no-deblock] [--no-big] [--no-big32] [--no-epf] [--no-grad] [--no-dcfine]
-       local web app: drop a photo, get JPEG vs AI; results and tables at /results/
+  aiq serve [--model FILE|v3] [--port 8099] [--444] [--no-cfl] [--no-browser]
+            [--no-deblock] [--no-big] [--no-big32] [--no-epf] [--no-grad] [--no-dcfine] [--strip 256]
+       local web app: drop a photo, compare JPEG / JPEG XL vs AIQ v0.9; results at /results/
   aiq origtest <a.png,...> <out dir> [--ref-q 90] [--ratios 1,0.8,0.7,0.6] [--mode model=FILE]
        'which one is the original?' material: JPEG q90 and the mode at fractions of its size
-  all encoding commands accept --metric sse|ssim (what the oracle optimises on luma, default sse),
-  --deblock (decoder-side deblocking filter) and --big (16x16 blocks where they pay off), both
-  AIQ3; --big32 (also 32x32 blocks), --epf (edge-preserving filter in the decoder) and --dcmed
-  (median DC prediction, off by default: it did not help), these write AIQ4 files. In bench
-  --modes a method can take them as suffixes: model=m.txt~32~db~epf (~16, ~32, ~db, ~epf, ~med).
-  --dcfine (finer DC steps for 16x16/32x32 blocks; AIQ5), suffix ~dcf.
-  --grad (gradient restoration in the decoder: flat blocks get their neighbours' slope; AIQ5), suffix ~gr.
-  --sizemap FILE (encode) writes the photo with the chosen block sizes as colours.
-  The app (aiq serve / double-click) uses deblock, 16x16, 32x32, EPF, gradient restoration and fine DC by default.
-  and --tables SET, e.g. robidoux:0.6,robidoux:1,klein:1.6 (default annexk:0.6,1,1.6,2.6).
+  Encoding flags: --metric sse|ssim, --deblock (~db), --big (~16), --big32 (~32), --epf (~epf),
+  --dcmed (~med), --grad (~gr, gradient restoration), --dcfine (~dcf, finer 16x16/32x32 DC),
+  --cfl (~cfl, chroma-from-luma), --444 (~444, full chroma), --strip N (parallel rows, 256 default in app),
+  --sizemap FILE (encode: writes block-size colour map). Files use the AIQ6 format (decoders need zero AI).
+  Built-in release model (app default): aiq_v5 (19,912 params, 86->128->64->8) with msssim x8 tables,
+  RDOQ (AIQ_RDOQ=0.03), CfL, 8/16/32 DCT, gradient restoration, fine DC, EPF, deblocking, 256-row strips.
+  Tables: --tables SET (default annexk:0.6,1,1.6,2.6 for raw CLI; msssim:0.5..3.7 in app).
   Base tables: annexk flat msssim robidoux psnrhvs klein watson ahumada peterson.
-  In bench --modes, NAME@SET uses its own set with '+' between modes: oracle@klein:1+watson:1
+  In bench --modes, NAME@SET~flags uses its own set with '+' between modes (e.g. model=models/aiq_v5.txt@msssim:0.5+...~32~db~epf~gr~dcf~cfl).
   aiq fit-rule <data.bin> <rule.txt>
   aiq eval <data.bin> [--rule rule.txt] [--model model.txt]
-  aiq train <a.bin,b.bin,...> <model.txt> [--backend gpu|cpu] [--epochs 8] [--hidden 64] [--batch 4096] [--lr 0.002]
+  aiq train <a.bin,b.bin,...> <model.txt> [--backend gpu|cpu] [--epochs 15] [--hidden 128] [--batch 4096] [--lr 0.002]
        [--max 6000000 (thin to fit RAM) | --all (chunked: every record, ~1.5 GB RAM)]
 ";
 
@@ -730,6 +733,7 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
             println!("  S{i}: {}", set.describe());
         }
     }
+    let raw_names = names.clone();
     let names: Vec<String> = names.iter().enumerate().map(|(i, s)| label(i, s)).collect();
     println!(
         "\n{:<28} {:>4} {:>8} {:>9} {:>9} {:>8} {:>7} {:>8} {:>8}  luma modes %",
@@ -902,22 +906,27 @@ fn cmd_bench(dir: &str, o: &Opts) -> Result<(), String> {
         j.push_str(&results.len().to_string());
         j.push_str(",\"methods\":[");
         for (si, name) in names.iter().enumerate() {
-            j.push_str(&format!("{{\"name\":\"{}\",\"points\":[", name.replace('\\', "/")));
+            j.push_str(&format!(
+                "{{\"name\":\"{}\",\"spec\":\"{}\",\"points\":[",
+                name.replace('\\', "/"),
+                raw_names[si].replace('\\', "/")
+            ));
             for (qi, q) in qs.iter().enumerate() {
-                let (mut bpp, mut ssim, mut sdb, mut prgb, mut ps2, mut ms, mut dms) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                let (mut bpp, mut ssim, mut sdb, mut prgb, mut pyuv, mut ps2, mut ms, mut dms) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
                 for r in &results {
                     let p = &r[si][qi];
                     bpp += p.bits / p.pixels / n;
                     ssim += p.ssim / n;
                     sdb += p.ssim_db / n;
                     prgb += p.psnr_rgb / n;
+                    pyuv += p.psnr_yuv / n;
                     if use_s2 { ps2 += p.s2 / n; }
                     ms += p.secs * 1000.0 / (p.pixels / 1e6) / n;
                     dms += p.dec_secs * 1000.0 / (p.pixels / 1e6) / n;
                 }
                 let s2_j = if use_s2 { format!(",\"s2\":{ps2:.3}") } else { String::new() };
                 j.push_str(&format!(
-                    "{{\"q\":{q},\"bpp\":{bpp:.5},\"ssim\":{ssim:.5},\"ssim_db\":{sdb:.4},\"psnr_rgb\":{prgb:.4}{s2_j},\"ms_per_mp\":{ms:.2},\"dec_ms_per_mp\":{dms:.2}}}{}",
+                    "{{\"q\":{q},\"bpp\":{bpp:.5},\"ssim\":{ssim:.5},\"ssim_db\":{sdb:.4},\"psnr_rgb\":{prgb:.4},\"psnr_yuv\":{pyuv:.4}{s2_j},\"ms_per_mp\":{ms:.2},\"dec_ms_per_mp\":{dms:.2}}}{}",
                     if qi + 1 < qs.len() { "," } else { "" }
                 ));
             }
@@ -1040,12 +1049,17 @@ fn cmd_qtest(dir: &str, o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
-/// Side-by-side material for the website: per image a JPEG at --ref-q (default 85) and
-/// our mode (a) at the same SSIM (smaller file) and (b) at the same file size.
+/// Side-by-side material for the website: per image a JPEG at --ref-q (default 85),
+/// our mode (a) at the same SSIM (smaller file) and (b) at the same file size, an 8-colour
+/// block decision map PNG, and optionally (--jxl) JPEG XL at the same SSIM & same file size.
 fn cmd_sitepics(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
+    use std::hash::{Hash, Hasher};
     let met = metric(o)?;
     let k = kval(o, met)?;
     let ref_q: u8 = get(o, "ref-q", 85u8)?;
+    let strip: usize = get(o, "strip", 0)?;
+    let use_jxl = o.contains_key("jxl");
+    let use_s2 = o.contains_key("ssimulacra2");
     let (strat, set) = parse_strategy_set(o.get("mode").map(String::as_str).unwrap_or("oracle"), &table_set(o)?)?;
     std::fs::create_dir_all(outdir).map_err(|e| e.to_string())?;
     let mut js = String::from("window.PICS = [\n");
@@ -1053,42 +1067,87 @@ fn cmd_sitepics(list: &str, outdir: &str, o: &Opts) -> Result<(), String> {
         let img = load_rgb(path.as_ref())?;
         let stem = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("img").replace(' ', "_");
         let orig_y = color::rgb_to_ycc(&img).y;
+        let orig_path = std::path::PathBuf::from(format!("{outdir}/{stem}_orig.png"));
         let jb = jpeg_encode(&img, ref_q)?;
         let jdec = jpeg_decode(&jb)?;
         let jssim = color::ssim(&orig_y, &color::rgb_to_ycc(&jdec).y);
         let jpsnr = color::psnr(color::rgb_mse(&img, &jdec));
-        img.save(format!("{outdir}/{stem}_orig.png")).map_err(|e| e.to_string())?;
+        img.save(&orig_path).map_err(|e| e.to_string())?;
         jdec.save(format!("{outdir}/{stem}_jpeg.png")).map_err(|e| e.to_string())?;
-        let encs: Vec<(codec::Encoded, f64)> = (1..=100u8)
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        stem.hash(&mut h);
+        let tag = h.finish();
+        let js2 = if use_s2 { Some(ssimulacra2_score(&orig_path, &jdec, tag, 0, ref_q)?) } else { None };
+        let fmt_s2 = |v: Option<f64>| v.map(|x| format!(",s2:{x:.2}")).unwrap_or_default();
+        let encs: Vec<(u8, codec::Encoded, f64)> = (1..=100u8)
             .into_par_iter()
             .map(|q| {
-                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), full_chroma: o.contains_key("444"), xyb: o.contains_key("xyb"), cfl: o.contains_key("cfl"), strip: 0 });
+                let e = encode_image(&img, &EncodeParams { q, k_lambda: k, metric: met, set: &set, strategy: &strat, sample_rate: 0.0, seed: 1, deblock: o.contains_key("deblock"), big: o.contains_key("big"), big32: o.contains_key("big32"), dcmed: o.contains_key("dcmed"), epf: o.contains_key("epf"), grad: o.contains_key("grad"), dcfine: o.contains_key("dcfine"), full_chroma: o.contains_key("444"), xyb: o.contains_key("xyb"), cfl: o.contains_key("cfl"), strip });
                 let s = color::ssim(&orig_y, &e.planes[0]);
-                (e, s)
+                (q, e, s)
             })
             .collect();
         // (a) smallest file whose SSIM is at least the JPEG's
         let same_q = encs
             .iter()
-            .filter(|(_, s)| *s >= jssim)
-            .min_by_key(|(e, _)| e.bytes.len())
-            .or_else(|| encs.iter().max_by(|a, b| a.1.partial_cmp(&b.1).unwrap()))
+            .filter(|(_, _, s)| *s >= jssim)
+            .min_by_key(|(_, e, _)| e.bytes.len())
+            .or_else(|| encs.iter().max_by(|a, b| a.2.partial_cmp(&b.2).unwrap()))
             .unwrap();
         // (b) closest file size to the JPEG
-        let same_size = encs.iter().min_by_key(|(e, _)| (e.bytes.len() as i64 - jb.len() as i64).abs()).unwrap();
+        let same_size = encs.iter().min_by_key(|(_, e, _)| (e.bytes.len() as i64 - jb.len() as i64).abs()).unwrap();
+        // 8-colour per-block quantization decision map (pure colours for CSS opacity overlay)
+        let map_file = format!("{stem}_ai_map.png");
+        let (w, hh) = (img.width(), img.height());
+        let bw = (w as usize + 7) / 8;
+        let mut map = image::RgbImage::new(w, hh);
+        for y in 0..hh {
+            for x in 0..w {
+                let m = same_q.1.luma_modes[(y as usize / 8) * bw + x as usize / 8] as usize;
+                let c = server::RAMP[m.min(server::RAMP.len() - 1)];
+                map.put_pixel(x, y, image::Rgb(c));
+            }
+        }
+        map.save(format!("{outdir}/{map_file}")).map_err(|e| e.to_string())?;
         let mut entry = format!(
-            "  {{img:\"{stem}\",w:{},h:{},orig:\"{stem}_orig.png\",jpeg:{{file:\"{stem}_jpeg.png\",bytes:{},ssim:{jssim:.4},psnr:{jpsnr:.2}}}",
-            img.width(),
-            img.height(),
-            jb.len()
+            "  {{img:\"{stem}\",w:{w},h:{hh},orig:\"{stem}_orig.png\",map:\"{map_file}\",jpeg:{{file:\"{stem}_jpeg.png\",q:{ref_q},bytes:{},ssim:{jssim:.4},psnr:{jpsnr:.2}{}}}",
+            jb.len(),
+            fmt_s2(js2)
         );
-        for (tag, (e, s)) in [("same_quality", same_q), ("same_size", same_size)] {
-            let file = format!("{stem}_ai_{tag}.png");
+        for (ti, (tag_name, (aq, e, s))) in [("same_quality", same_q), ("same_size", same_size)].iter().enumerate() {
+            let file = format!("{stem}_ai_{tag_name}.png");
             let rgb = e.to_rgb();
             rgb.save(format!("{outdir}/{file}")).map_err(|e| e.to_string())?;
             let p = color::psnr(color::rgb_mse(&img, &rgb));
-            entry.push_str(&format!(",{tag}:{{file:\"{file}\",bytes:{},ssim:{s:.4},psnr:{p:.2}}}", e.bytes.len()));
-            println!("  {stem:<24} {tag:<13} AI {:>8} B SSIM {s:.4} PSNR {p:.2} | JPEG q{ref_q} {:>8} B SSIM {jssim:.4} PSNR {jpsnr:.2}", e.bytes.len(), jb.len());
+            let s2 = if use_s2 { Some(ssimulacra2_score(&orig_path, &rgb, tag, ti + 1, *aq)?) } else { None };
+            entry.push_str(&format!(",{tag_name}:{{file:\"{file}\",q:{aq},bytes:{},ssim:{s:.4},psnr:{p:.2}{}}}", e.bytes.len(), fmt_s2(s2)));
+            println!("  {stem:<24} {tag_name:<13} AI {:>8} B SSIM {s:.4} PSNR {p:.2} | JPEG q{ref_q} {:>8} B SSIM {jssim:.4} PSNR {jpsnr:.2}", e.bytes.len(), jb.len());
+        }
+        if use_jxl {
+            let jqs: Vec<u8> = (10..=99u8).filter(|q| *q >= 75 || q % 2 == 0).collect();
+            let jxls: Vec<(u8, usize, image::RgbImage, f64)> = jqs
+                .into_par_iter()
+                .map(|jq| {
+                    let (nb, dec, _, _) = jxl_roundtrip(&orig_path, tag, jq, 1)?;
+                    let s = color::ssim(&orig_y, &color::rgb_to_ycc(&dec).y);
+                    Ok((jq, nb, dec, s))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let jxl_sq = jxls
+                .iter()
+                .filter(|(_, _, _, s)| *s >= jssim)
+                .min_by_key(|(_, nb, _, _)| *nb)
+                .or_else(|| jxls.iter().max_by(|a, b| a.3.partial_cmp(&b.3).unwrap()))
+                .unwrap();
+            let jxl_ss = jxls.iter().min_by_key(|(_, nb, _, _)| (*nb as i64 - jb.len() as i64).abs()).unwrap();
+            for (ti, (tag_name, (jq, nb, rgb, s))) in [("jxl_same_quality", jxl_sq), ("jxl_same_size", jxl_ss)].iter().enumerate() {
+                let file = format!("{stem}_{tag_name}.png");
+                rgb.save(format!("{outdir}/{file}")).map_err(|e| e.to_string())?;
+                let p = color::psnr(color::rgb_mse(&img, rgb));
+                let s2 = if use_s2 { Some(ssimulacra2_score(&orig_path, rgb, tag, ti + 10, *jq)?) } else { None };
+                entry.push_str(&format!(",{tag_name}:{{file:\"{file}\",q:{jq},bytes:{nb},ssim:{s:.4},psnr:{p:.2}{}}}", fmt_s2(s2)));
+                println!("  {stem:<24} {tag_name:<16} JXL {:>7} B SSIM {s:.4} PSNR {p:.2}", nb);
+            }
         }
         entry.push_str("},\n");
         js.push_str(&entry);
