@@ -698,9 +698,10 @@ impl App {
                 return;
             }
             ui.separator();
+            let rname = if self.refc == "jxl" { "JPEG XL" } else { "JPEG" };
             ui.label("Kalite");
             ui.add(egui::Slider::new(&mut self.level, 10..=100).suffix(" %"))
-                .on_hover_text("JPEG kalitesi gibi: AIQ, bu kalitedeki bir JPEG ile karşılaştırılır");
+                .on_hover_text(format!("{rname} kalitesi gibi: AIQ v0.9, bu kalitedeki bir {rname} ile karşılaştırılır"));
             for (q, name) in PRESETS {
                 if ui.add(egui::Button::new(format!("{name} %{q}")).selected(self.level == q)).clicked() {
                     self.level = q;
@@ -711,19 +712,21 @@ impl App {
             return;
         }
         ui.horizontal_wrapped(|ui| {
+            let rname = if self.refc == "jxl" { "JPEG XL" } else { "JPEG" };
             ui.add(egui::Button::new("Aynı kalite, en küçük dosya").selected(!self.same_size))
-                .on_hover_text("AI, JPEG ile aynı kaliteye en küçük dosyayla ulaşır")
+                .on_hover_text(format!("AI, {rname} ile aynı kaliteye en küçük dosyayla ulaşır"))
                 .clicked()
                 .then(|| self.same_size = false);
             ui.add(egui::Button::new("Aynı boyut, en iyi kalite").selected(self.same_size))
-                .on_hover_text("AI, JPEG dosyasının boyutuna sığan en iyi kaliteyi verir")
+                .on_hover_text(format!("AI, {rname} dosyasının boyutuna sığan en iyi kaliteyi verir"))
                 .clicked()
                 .then(|| self.same_size = true);
             ui.separator();
             ui.label("Arama:");
+            let fast_tip = format!("Örnek parçalarda hedef iki yandan çevrelenene kadar dener, fotoğrafı bir kez sıkıştırır; kalite {rname} sonucunun biraz altında kalabilir (kart farkı gösterir)");
             for (id, name, tip) in [
                 ("oneshot", "Çok hızlı", "Ayar fotoğrafın küçük bir örneğinde bulunur, sonra fotoğraf bir kez sıkıştırılır (yalnızca hedefin altında kalırsa bir kez daha). Dosyalar tam aramadan ~%1 büyük. PSNR ile eşitlemede Hızlı gibi çalışır."),
-                ("fast", "Hızlı", "Örnek parçalarda hedef iki yandan çevrelenene kadar dener, fotoğrafı bir kez sıkıştırır; kalite JPEG'in biraz altında kalabilir (kart farkı gösterir)"),
+                ("fast", "Hızlı", fast_tip.as_str()),
                 ("exact", "Tam arama", "Tam sonuç bulunana kadar dener, sonra fotoğrafın tamamında kontrol edip düzeltir: en küçük dosya, en uzun süre"),
             ] {
                 if ui.add(egui::Button::new(name).selected(self.speed == id)).on_hover_text(tip).clicked() {
@@ -928,9 +931,10 @@ impl App {
             for (i, m) in self.engine.cfg.set.modes.iter().enumerate().take(8) {
                 let c = SHADES[i];
                 let bg = egui::Color32::from_rgb(c[0], c[1], c[2]);
+                let fg = if (1..=5).contains(&i) { egui::Color32::from_rgb(11, 18, 32) } else { egui::Color32::WHITE };
                 let share = r.c.share.get(i).copied().unwrap_or(0.0);
                 egui::Frame::new().fill(bg).corner_radius(3.0).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
-                    ui.label(egui::RichText::new(format!("{:.1}  %{share:.1}", m.scale)).color(egui::Color32::WHITE).strong().size(12.0));
+                    ui.label(egui::RichText::new(format!("{:.1}  %{share:.1}", m.scale)).color(fg).strong().size(12.0));
                 });
             }
             ui.weak(" kaba");
@@ -969,7 +973,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             match &self.doc {
                 Doc::Empty => {
-                    ui.label("AIQ — yapay zekâ destekli resim sıkıştırma");
+                    ui.label("AIQ v0.9 · aiq_v5 (19.9K) — yapay zekâ destekli resim sıkıştırma");
                 }
                 Doc::View(v) => {
                     let px = (v.shown.w * v.shown.h).max(1) as f64;

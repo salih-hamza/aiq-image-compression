@@ -1,0 +1,4 @@
+Source Sans 3 and Source Serif 4 (variable, woff2 subsets latin + latin-ext)
+Copyright 2010-2024 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
+Files from Fontsource (https://fontsource.org), renamed: sans-*.woff2 = Source Sans 3, serif-*.woff2 = Source Serif 4.

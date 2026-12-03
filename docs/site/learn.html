@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIQ v0.9 — Görüntü Sıkıştırmayı Öğren</title>
+<meta name="description" content="Bir görüntü kodeğinin beş işi, AIQ v0.9'daki 19.912 parametreli ağın (aiq_v5) yeri ve sırayla izlenecek/okunacak kaynaklar.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="in">
+    <a class="brand" href="index.html">
+      <svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="11" height="11" rx="3" fill="#286eff"/><rect x="14" y="1" width="11" height="11" rx="3" fill="#22c55e"/><rect x="1" y="14" width="11" height="11" rx="3" fill="#fad21e"/><rect x="14" y="14" width="11" height="11" rx="3" fill="#a855f7"/></svg>
+      <span>AIQ</span>
+      <span class="pill-v">v0.9 · aiq_v5</span>
+    </a>
+    <nav class="nav" aria-label="Sayfalar">
+      <a id="nav-app" href="/" style="display:none" data-i18n="nav_app">← Uygulama</a>
+      <a href="index.html" data-i18n="nav_res">Sonuçlar</a>
+      <a href="idea.html" data-i18n="nav_idea">Fikir · JXL</a>
+      <a id="nav-how" href="../nasil-calisir.html" data-i18n="nav_how">Nasıl çalışır</a>
+      <a href="learn.html" aria-current="page" data-i18n="nav_learn">Öğren</a>
+    </nav>
+    <div class="top-actions">
+      <button id="langBtn" class="ctrl" type="button">EN</button>
+      <button id="themeBtn" class="ctrl ic" type="button" aria-label="Tema değiştir">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.25" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="sec">
+    <div class="eyebrow" data-i18n="ey">Sıfırdan Görüntü Sıkıştırma</div>
+    <h1 data-i18n="h1">Bir görüntü kodeğinin beş işi ve yapay zekânın yeri</h1>
+    <p class="lead" data-i18n="lead">Görüntü sıkıştırma bir kara kutu değil; beş temiz adımdan oluşur. Aşağıda her adımın ne yaptığını, AIQ v0.9'un (<code>aiq_v5</code>, 19.912 parametre) bu zincirin tam olarak neresinde durduğunu ve konuyu derinlemesine öğrenmek için sırayla bakılacak kaynakları bulacaksın.</p>
+    <div class="badges">
+      <a class="badge ai" id="deepHow" href="../nasil-calisir.html" data-i18n="cta_how">Etkileşimli laboratuvar: Nasıl çalışır? →</a>
+      <a class="badge jxl" href="idea.html" data-i18n="cta_idea">Mimari ve JPEG XL kıyası →</a>
+    </div>
+  </section>
+
+  <!-- FIVE JOBS -->
+  <section class="sec">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="j_ey">Beş Temel Adım</div>
+        <h2 data-i18n="j_h2">Fotoğraftan bitlere, bitlerden tekrar fotoğrafa</h2>
+      </div>
+    </div>
+    <div class="timeline">
+      <div class="mile">
+        <div class="ver">1 · <span data-i18n="j1_k">Renk</span></div>
+        <h3 data-i18n="j1_h">Parlaklığı renkten ayır</h3>
+        <p data-i18n="j1_p">İnsan gözü parlaklık ayrıntısına (Y) renkten (Cb, Cr) çok daha duyarlıdır. AIQ v0.9 varsayılan olarak YCbCr 4:2:0 kullanır, keskin renkli yazılar ve doygun kenarlar için <code>4:4:4</code> tam renk seçeneği sunar; ayrıca <b>CfL</b> ile rengi parlaklıktan tahmin eder.</p>
+      </div>
+      <div class="mile">
+        <div class="ver">2 · <span data-i18n="j2_k">Dönüşüm</span></div>
+        <h3 data-i18n="j2_h">Pikselleri frekansa çevir (DCT)</h3>
+        <p data-i18n="j2_p">Komşu pikseller birbirine çok benzer. DCT bu enerjiyi birkaç düşük frekanslı katsayıda toplar. AIQ v0.9 dokulu alanlarda 8×8, düz geçişlerde 16×16 ve 32×32 blokları hız–bozulma kararıyla seçer.</p>
+      </div>
+      <div class="mile latest">
+        <div class="ver">3 · <span data-i18n="j3_k">Niceleme (AI'ın Yeri)</span></div>
+        <h3 data-i18n="j3_h">Gözün fark etmeyeceği bilgiyi at</h3>
+        <p data-i18n="j3_p">Bilgi kaybının olduğu tek adım budur. JPEG tüm fotoğrafta tek tablo kullanır. AIQ v0.9'da <b>19.912 parametreli <code>aiq_v5</code> ağı</b> her blok için 8 MS-SSIM ölçeğinden en kârlısını seçer; <b>RDOQ</b> (λ=0,03) katsayı yuvarlamasını optimize eder.</p>
+      </div>
+      <div class="mile">
+        <div class="ver">4 · <span data-i18n="j4_k">Entropi Kodlama</span></div>
+        <h3 data-i18n="j4_h">Sayıları kayıpsız bitlere çevir</h3>
+        <p data-i18n="j4_p">Komşu DC tahmini, AC işaret tahmini ve CfL sonrası kalan küçük sayılar bağlam uyarlamalı ikili aralık kodlayıcıyla kesirli bitlerle paketlenir; 256 satırlık bağımsız şeritler (AIQ6) tüm CPU çekirdeklerinde paralel çalışır.</p>
+      </div>
+      <div class="mile">
+        <div class="ver">5 · <span data-i18n="j5_k">Çözücü Filtreleri</span></div>
+        <h3 data-i18n="j5_h">Blok izlerini sıfır AI ile temizle</h3>
+        <p data-i18n="j5_p">Çözücüde hiçbir sinir ağı çalışmaz. Ters DCT sonrası gradyan geri kazanımı, ince DC, kenar koruyan filtre (EPF) ve blok izi temizleme (deblocking) pikselleri bit-bit deterministik olarak toparlar.</p>
+      </div>
+      <div class="mile">
+        <div class="ver">6 · <span data-i18n="j6_k">Uygulama Araması</span></div>
+        <h3 data-i18n="j6_h">Aynı kaliteyi nasıl bulur?</h3>
+        <p data-i18n="j6_p">Uygulama tek atışlı örnek aramasıyla (<code>probe_q</code>: 64×64 piksellik ≈160 parça) hedef JPEG veya JPEG XL kalitesine denk AIQ ayarını milisaniyeler içinde tahmin eder ve tüm fotoğrafı genellikle tek seferde sıkıştırır.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- WHY MIXED TEACHER MATTERS -->
+  <section class="sec">
+    <div class="card">
+      <h2 style="margin-bottom:10px" data-i18n="mt_h">Yapay zekâ neden hem algısal kalitede hem PSNR'da kazanıyor?</h2>
+      <p style="margin:0 0 10px" data-i18n="mt_p1">AIQ'nun ilk sürümlerinde (<code>aiq_v3</code>, <code>aiq_v4</code>) öğretmen yalnızca SSIM'e bakıyordu; bu da düz alanlarda küçük piksel hatalarına göz yumduğu için PSNR-RGB metriklerinde puan kaybına yol açıyordu.</p>
+      <p style="margin:0" data-i18n="mt_p2"><b>AIQ v0.9 (<code>aiq_v5</code>)</b> bu sorunu karma öğretmenle çözdü: <code>D = 0,55·(1−SSIM) + 0,45·SSE</code> ve <code>λ ∝ (adım²)^0,75 = adım^1,5</code>. Sonuç olarak 19.912 parametreli tek ağ aynı anda hem insan algısına yakın <b>SSIMULACRA2 / SSIM</b> metriklerinde hem de piksel tabanlı <b>PSNR-RGB / PSNR-YUV</b> metriklerinde JPEG ve JPEG XL'ın önünde yer alıyor.</p>
+    </div>
+  </section>
+
+  <!-- LEARNING ROADMAP -->
+  <section class="sec">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="r_ey">Sıralı Okuma &amp; İzleme Listesi</div>
+        <h2 data-i18n="r_h2">Konuyu derinleştirmek için en iyi ücretsiz kaynaklar</h2>
+      </div>
+    </div>
+    <div class="two-col">
+      <div class="card">
+        <h3 data-i18n="r1_h">1. Temeller (Video &amp; Etkileşimli)</h3>
+        <ul style="margin:0;padding-left:18px;color:var(--ink-2);line-height:1.75" data-i18n="r1_ul">
+          <li><a id="roadHow" href="../nasil-calisir.html"><b>AIQ'nun içi (bu sitede)</b></a> — YCbCr/XYB, 8×8 DCT, dalgacık, niceleme, J=D+λR ve aritmetik kodlamanın canlı tarayıcı deneyleri.</li>
+          <li><b>Computerphile — JPEG DCT &amp; Quantization</b> — 8×8 blokların frekanslara ayrılmasına 15 dakikalık görsel giriş.</li>
+          <li><b>Unraveling JPEG (Parametric Press)</b> — Her aşamayı etkileşimli kaydırıcılarla gösteren mükemmel web makalesi.</li>
+          <li><b>3Blue1Brown — Fourier Transform</b> — Frekans uzayı sezgisi için temel görsel anlatım.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3 data-i18n="r2_h">2. Modern Kodekler &amp; Makaleler</h3>
+        <ul style="margin:0;padding-left:18px;color:var(--ink-2);line-height:1.75" data-i18n="r2_ul">
+          <li><b>Jarek Duda — Asymmetric Numeral Systems (ANS)</b> — JPEG XL ve Zstandard'ın entropi motorunun arkasındaki fikir.</li>
+          <li><b>Alakuijala et al. — JPEG XL Next-Generation Image Compression</b> — XYB, Butteraugli, EPF, Gaborish ve rANS mimarisi.</li>
+          <li><b>Ballé et al. — Variational Image Compression with a Scale Hyperprior (ICLR 2018)</b> — Uçtan uca öğrenen görüntü sıkıştırmanın dönüm noktası makalesi.</li>
+          <li><b>SSIMULACRA2 (libjxl)</b> — İnsan değerlendirmelerine göre kalibre edilmiş modern algısal kalite ölçütü.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <span data-i18n="foot">AIQ v0.9 (aiq_v5 · 19.912 parametre · AIQ6) — Açık kaynak görüntü sıkıştırma araştırması · libjxl v0.13.0 ile doğrulanmıştır.</span>
+    <span><a href="index.html" data-i18n="nav_res">Sonuçlar</a> · <a href="idea.html" data-i18n="nav_idea">Fikir · JXL</a> · <a id="foot-how" href="../nasil-calisir.html" data-i18n="nav_how">Nasıl çalışır</a></span>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  if (location.pathname.includes('/results/')) {
+    $('#nav-app').style.display = '';
+    $('#nav-how').href = 'nasil-calisir.html';
+    $('#foot-how').href = 'nasil-calisir.html';
+    $('#deepHow').href = 'nasil-calisir.html';
+    $('#roadHow').href = 'nasil-calisir.html';
+  }
+  const root = document.documentElement;
+  const st = localStorage.getItem('aiqTheme') || localStorage.getItem('aiq-tema');
+  if (st) root.dataset.theme = st;
+  else if (matchMedia('(prefers-color-scheme: dark)').matches) root.dataset.theme = 'dark';
+  $('#themeBtn').onclick = () => {
+    const t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = t;
+    try { localStorage.setItem('aiqTheme', t); localStorage.setItem('aiq-tema', t); } catch {}
+  };
+
+  let lang = (localStorage.getItem('aiqLang') || ((navigator.language || '').toLowerCase().startsWith('tr') ? 'tr' : 'en')) === 'tr' ? 'tr' : 'en';
+  const STR = {
+    nav_app: ['← Uygulama', '← App'], nav_res: ['Sonuçlar', 'Results'], nav_idea: ['Fikir · JXL', 'Idea · JXL'],
+    nav_how: ['Nasıl çalışır', 'How it works'], nav_learn: ['Öğren', 'Learn'],
+    ey: ['Sıfırdan Görüntü Sıkıştırma', 'Image Compression from Scratch'],
+    h1: ['Bir görüntü kodeğinin beş işi ve yapay zekânın yeri', 'The five jobs of an image codec and where AI fits'],
+    lead: [
+      'Görüntü sıkıştırma bir kara kutu değil; beş temiz adımdan oluşur. Aşağıda her adımın ne yaptığını, AIQ v0.9\'un (<code>aiq_v5</code>, 19.912 parametre) bu zincirin tam olarak neresinde durduğunu ve konuyu derinlemesine öğrenmek için sırayla bakılacak kaynakları bulacaksın.',
+      'Image compression is not a black box—it is five clean jobs. Below is what each step does, where AIQ v0.9\'s 19,912-parameter network (<code>aiq_v5</code>) fits in, and a curated order of resources to learn the field.'
+    ],
+    cta_how: ['Etkileşimli laboratuvar: Nasıl çalışır? →', 'Interactive lab: How it works (TR) →'],
+    cta_idea: ['Mimari ve JPEG XL kıyası →', 'Architecture & JPEG XL comparison →'],
+    j_ey: ['Beş Temel Adım', 'Five Core Jobs'],
+    j_h2: ['Fotoğraftan bitlere, bitlerden tekrar fotoğrafa', 'From pixels to bits, and back again'],
+    j1_k: ['Renk', 'Color'], j1_h: ['Parlaklığı renkten ayır', 'Separate luma from chroma'],
+    j1_p: [
+      'İnsan gözü parlaklık ayrıntısına (Y) renkten (Cb, Cr) çok daha duyarlıdır. AIQ v0.9 varsayılan olarak YCbCr 4:2:0 kullanır, keskin renkli yazılar ve doygun kenarlar için <code>4:4:4</code> tam renk seçeneği sunar; ayrıca <b>CfL</b> ile rengi parlaklıktan tahmin eder.',
+      'Human vision sees luma detail (Y) far more sharply than color (Cb, Cr). AIQ v0.9 defaults to YCbCr 4:2:0, offers full <code>4:4:4</code> chroma for crisp colored text/graphics, and uses <b>CfL</b> to predict chroma from luma.'
+    ],
+    j2_k: ['Dönüşüm', 'Transform'], j2_h: ['Pikselleri frekansa çevir (DCT)', 'Turn pixels into frequencies (DCT)'],
+    j2_p: [
+      'Komşu pikseller birbirine çok benzer. DCT bu enerjiyi birkaç düşük frekanslı katsayıda toplar. AIQ v0.9 dokulu alanlarda 8×8, düz geçişlerde 16×16 ve 32×32 blokları hız–bozulma kararıyla seçer.',
+      'Nearby pixels look alike; DCT packs their energy into a handful of low-frequency numbers. AIQ v0.9 picks 8×8 on texture and 16×16 or 32×32 on smooth gradients via rate-distortion optimization.'
+    ],
+    j3_k: ['Niceleme (AI\'ın Yeri)', 'Quantization (Where AI Fits)'], j3_h: ['Gözün fark etmeyeceği bilgiyi at', 'Drop what the eye will not miss'],
+    j3_p: [
+      'Bilgi kaybının olduğu tek adım budur. JPEG tüm fotoğrafta tek tablo kullanır. AIQ v0.9\'da <b>19.912 parametreli <code>aiq_v5</code> ağı</b> her blok için 8 MS-SSIM ölçeğinden en kârlısını seçer; <b>RDOQ</b> (λ=0,03) katsayı yuvarlamasını optimize eder.',
+      'This is the only lossy step. JPEG applies one table everywhere; in AIQ v0.9 a <b>19,912-parameter network (<code>aiq_v5</code>)</b> picks the best of 8 MS-SSIM scales per block, followed by <b>RDOQ</b> (λ=0.03) rounding.'
+    ],
+    j4_k: ['Entropi Kodlama', 'Entropy Coding'], j4_h: ['Sayıları kayıpsız bitlere çevir', 'Pack numbers losslessly into bits'],
+    j4_p: [
+      'Komşu DC tahmini, AC işaret tahmini ve CfL sonrası kalan küçük sayılar bağlam uyarlamalı ikili aralık kodlayıcıyla kesirli bitlerle paketlenir; 256 satırlık bağımsız şeritler (AIQ6) tüm CPU çekirdeklerinde paralel çalışır.',
+      'After neighbour DC, AC sign prediction and CfL, a context-adaptive binary range coder writes fractional bits per symbol; 256-row independent strips (AIQ6) parallelize across all CPU cores.'
+    ],
+    j5_k: ['Çözücü Filtreleri', 'Decoder Filters'], j5_h: ['Blok izlerini sıfır AI ile temizle', 'Clean block edges with zero AI'],
+    j5_p: [
+      'Çözücüde hiçbir sinir ağı çalışmaz. Ters DCT sonrası gradyan geri kazanımı, ince DC, kenar koruyan filtre (EPF) ve blok izi temizleme (deblocking) pikselleri bit-bit deterministik olarak toparlar.',
+      'No neural network runs in the decoder. After inverse DCT, gradient restoration, fine DC, edge-preserving filter (EPF) and deblocking restore pixels bit-exactly.'
+    ],
+    j6_k: ['Uygulama Araması', 'App Quality Search'], j6_h: ['Aynı kaliteyi nasıl bulur?', 'How the app matches target quality'],
+    j6_p: [
+      'Uygulama tek atışlı örnek aramasıyla (<code>probe_q</code>: 64×64 piksellik ≈160 parça) hedef JPEG veya JPEG XL kalitesine denk AIQ ayarını milisaniyeler içinde tahmin eder ve tüm fotoğrafı genellikle tek seferde sıkıştırır.',
+      'A one-shot sample search (<code>probe_q</code>: ~160 tiles of 64×64 px) finds the AIQ setting matching your target JPEG or JPEG XL quality in milliseconds, usually compressing the full photo just once.'
+    ],
+    mt_h: ['Yapay zekâ neden hem algısal kalitede hem PSNR\'da kazanıyor?', 'Why AIQ v0.9 wins on both perceptual metrics and PSNR'],
+    mt_p1: [
+      'AIQ\'nun ilk sürümlerinde (<code>aiq_v3</code>, <code>aiq_v4</code>) öğretmen yalnızca SSIM\'e bakıyordu; bu da düz alanlarda küçük piksel hatalarına göz yumduğu için PSNR-RGB metriklerinde puan kaybına yol açıyordu.',
+      'Early AIQ releases (<code>aiq_v3</code>, <code>aiq_v4</code>) trained on pure SSIM, which traded away PSNR-RGB on smooth areas.'
+    ],
+    mt_p2: [
+      '<b>AIQ v0.9 (<code>aiq_v5</code>)</b> bu sorunu karma öğretmenle çözdü: <code>D = 0,55·(1−SSIM) + 0,45·SSE</code> ve <code>λ ∝ (adım²)^0,75 = adım^1,5</code>. Sonuç olarak 19.912 parametreli tek ağ aynı anda hem insan algısına yakın <b>SSIMULACRA2 / SSIM</b> metriklerinde hem de piksel tabanlı <b>PSNR-RGB / PSNR-YUV</b> metriklerinde JPEG ve JPEG XL\'ın önünde yer alıyor.',
+      '<b>AIQ v0.9 (<code>aiq_v5</code>)</b> fixed this with a mixed teacher (<code>D = 0.55·(1−SSIM) + 0.45·SSE</code>, <code>λ ∝ (step²)^0.75 = step^1.5</code>). The single 19,912-parameter network now wins on perceptual <b>SSIMULACRA2 / SSIM</b> and pixel-level <b>PSNR-RGB / PSNR-YUV</b> simultaneously.'
+    ],
+    r_ey: ['Sıralı Okuma &amp; İzleme Listesi', 'Curated Learning Roadmap'],
+    r_h2: ['Konuyu derinleştirmek için en iyi ücretsiz kaynaklar', 'Best free resources in order'],
+    r1_h: ['1. Temeller (Video &amp; Etkileşimli)', '1. Fundamentals (Video & Interactive)'],
+    r1_ul: [
+      '<li><a id="roadHow" href="../nasil-calisir.html"><b>AIQ\'nun içi (bu sitede)</b></a> — YCbCr/XYB, 8×8 DCT, dalgacık, niceleme, J=D+λR ve aritmetik kodlamanın canlı tarayıcı deneyleri.</li><li><b>Computerphile — JPEG DCT &amp; Quantization</b> — 8×8 blokların frekanslara ayrılmasına 15 dakikalık görsel giriş.</li><li><b>Unraveling JPEG (Parametric Press)</b> — Her aşamayı etkileşimli kaydırıcılarla gösteren mükemmel web makalesi.</li><li><b>3Blue1Brown — Fourier Transform</b> — Frekans uzayı sezgisi için temel görsel anlatım.</li>',
+      '<li><a id="roadHow" href="../nasil-calisir.html"><b>Inside AIQ (interactive lab, TR)</b></a> — Live browser demos for YCbCr/XYB, 8×8 DCT, wavelets, quantization, J=D+λR and arithmetic coding.</li><li><b>Computerphile — JPEG DCT &amp; Quantization</b> — Crisp 15-minute visual intro to 8×8 frequency blocks.</li><li><b>Unraveling JPEG (Parametric Press)</b> — Interactive article stepping through every stage of JPEG.</li><li><b>3Blue1Brown — Fourier Transform</b> — Visual intuition for frequency transforms.</li>'
+    ],
+    r2_h: ['2. Modern Kodekler &amp; Makaleler', '2. Modern Codecs & Papers'],
+    r2_ul: [
+      '<li><b>Jarek Duda — Asymmetric Numeral Systems (ANS)</b> — JPEG XL ve Zstandard\'ın entropi motorunun arkasındaki fikir.</li><li><b>Alakuijala et al. — JPEG XL Next-Generation Image Compression</b> — XYB, Butteraugli, EPF, Gaborish ve rANS mimarisi.</li><li><b>Ballé et al. — Variational Image Compression with a Scale Hyperprior (ICLR 2018)</b> — Uçtan uca öğrenen görüntü sıkıştırmanın dönüm noktası makalesi.</li><li><b>SSIMULACRA2 (libjxl)</b> — İnsan değerlendirmelerine göre kalibre edilmiş modern algısal kalite ölçütü.</li>',
+      '<li><b>Jarek Duda — Asymmetric Numeral Systems (ANS)</b> — Entropy coding behind JPEG XL and Zstandard.</li><li><b>Alakuijala et al. — JPEG XL Next-Generation Image Compression</b> — XYB, Butteraugli, EPF, Gaborish and rANS architecture.</li><li><b>Ballé et al. — Variational Image Compression with a Scale Hyperprior (ICLR 2018)</b> — Landmark paper in end-to-end neural compression.</li><li><b>SSIMULACRA2 (libjxl)</b> — Modern perceptual quality metric calibrated to human ratings.</li>'
+    ],
+    foot: [
+      'AIQ v0.9 (aiq_v5 · 19.912 parametre · AIQ6) — Açık kaynak görüntü sıkıştırma araştırması · libjxl v0.13.0 ile doğrulanmıştır.',
+      'AIQ v0.9 (aiq_v5 · 19,912 params · AIQ6) — Open-source image compression research · verified against libjxl v0.13.0.'
+    ],
+  };
+
+  function render() {
+    document.documentElement.lang = lang;
+    document.title = lang === 'tr' ? 'AIQ v0.9 — Görüntü Sıkıştırmayı Öğren' : 'AIQ v0.9 — Learn Image Compression';
+    $('#langBtn').textContent = lang === 'tr' ? 'EN' : 'TR';
+    $$('[data-i18n]').forEach(el => { const p = STR[el.dataset.i18n]; if (p) el.innerHTML = lang === 'tr' ? p[0] : p[1]; });
+    if (location.pathname.includes('/results/')) { const rh = $('#roadHow'); if (rh) rh.href = 'nasil-calisir.html'; }
+  }
+  $('#langBtn').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; try { localStorage.setItem('aiqLang', lang); } catch {} render(); };
+  render();
+})();
+</script>
+</body>
+</html>

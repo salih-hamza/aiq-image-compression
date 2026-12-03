@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIQ v0.9 — Fikir, Mimari ve JPEG XL Kıyaslaması</title>
+<meta name="description" content="AIQ v0.9'un temel fikri: kodlayıcı tarafında 19.912 parametreli sinir ağı (aiq_v5), çözücüde sıfır AI, adım adım ablasyon ve JPEG XL kıyaslaması.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="in">
+    <a class="brand" href="index.html">
+      <svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="11" height="11" rx="3" fill="#286eff"/><rect x="14" y="1" width="11" height="11" rx="3" fill="#22c55e"/><rect x="1" y="14" width="11" height="11" rx="3" fill="#fad21e"/><rect x="14" y="14" width="11" height="11" rx="3" fill="#a855f7"/></svg>
+      <span>AIQ</span>
+      <span class="pill-v">v0.9 · aiq_v5</span>
+    </a>
+    <nav class="nav" aria-label="Sayfalar">
+      <a id="nav-app" href="/" style="display:none" data-i18n="nav_app">← Uygulama</a>
+      <a href="index.html" data-i18n="nav_res">Sonuçlar</a>
+      <a href="idea.html" aria-current="page" data-i18n="nav_idea">Fikir · JXL</a>
+      <a id="nav-how" href="../nasil-calisir.html" data-i18n="nav_how">Nasıl çalışır</a>
+      <a href="learn.html" data-i18n="nav_learn">Öğren</a>
+    </nav>
+    <div class="top-actions">
+      <button id="langBtn" class="ctrl" type="button">EN</button>
+      <button id="themeBtn" class="ctrl ic" type="button" aria-label="Tema değiştir">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.25" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="sec">
+    <div class="eyebrow" data-i18n="ey">Temel Fikir · AIQ v0.9 (aiq_v5)</div>
+    <h1 data-i18n="h1">Yapay zekâ sadece tek bir karar verir — çözücüde sıfır AI</h1>
+    <p class="lead" data-i18n="lead">Uçtan uca öğrenen görüntü kodekleri (JPEG AI, Ballé vb.) milyonlarca parametreyle hem kodlayıcıda hem çözücüde GPU gerektirir. AIQ tam tersini dener: klasik, hızlı ve bit-bit deterministik bir DCT kodeği içinde <b>yalnızca blok başına niceleme ölçeği kararını</b> 19.912 parametreli küçük bir sinir ağına (<code>aiq_v5</code>) verir.</p>
+
+    <div class="kpi-grid" id="ideaKpis"></div>
+  </section>
+
+  <!-- PIPELINE -->
+  <section class="sec">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="p_ey">AIQ6 İşlem Hattı (v0.9)</div>
+        <h2 data-i18n="p_h2">Kodlayıcıda küçük ağ, çözücüde sıfır yapay zekâ</h2>
+      </div>
+    </div>
+    <div class="card">
+      <h3 data-i18n="enc_h">Kodlayıcı (Encoder)</h3>
+      <div class="pipe">
+        <div class="pstep"><div class="st">1 · Renk</div><b data-i18n="ps1_b">ICC→sRGB · YCbCr</b><span data-i18n="ps1_s">EXIF doğrultma, 4:2:0 varsayılan veya 4:4:4 tam renk</span></div>
+        <div class="pstep"><div class="st">2 · Dönüşüm</div><b data-i18n="ps2_b">8 · 16 · 32 DCT</b><span data-i18n="ps2_s">Hız–bozulma kararıyla blok boyutu (4:2:0 renkte 32×32 kapalı)</span></div>
+        <div class="pstep ai"><div class="st">3 · Yapay Zekâ</div><b>aiq_v5 (19.912)</b><span data-i18n="ps3_s">86 → 128 → 64 → 8 MLP; blok başına 8 MS-SSIM ölçeğinden biri</span></div>
+        <div class="pstep"><div class="st">4 · Niceleme</div><b>MS-SSIM + RDOQ</b><span data-i18n="ps4_s">8 ölçek (0.5..3.7) ve λ = 0,03 hız–bozulma yuvarlaması</span></div>
+        <div class="pstep"><div class="st">5 · Tahmin</div><b>DC · İşaret · CfL</b><span data-i18n="ps5_s">Komşu DC, AC işaret tahmini ve parlaklıktan renk tahmini</span></div>
+        <div class="pstep"><div class="st">6 · Entropi</div><b data-i18n="ps6_b">İkili Aralık · 256 Şerit</b><span data-i18n="ps6_s">Hızlı başlayan komşu bağlamlı kodlayıcı; paralel AIQ6 şeritleri</span></div>
+      </div>
+
+      <h3 style="margin-top:16px" data-i18n="dec_h">Çözücü (Decoder — 0 yapay zekâ, 0 GPU, bit-bit aynı)</h3>
+      <div class="pipe">
+        <div class="pstep"><div class="st">1 · Entropi</div><b data-i18n="ds1_b">Paralel Şerit Çözme</b><span data-i18n="ds1_s">256 satırlık şeritler tüm çekirdeklere dağılır</span></div>
+        <div class="pstep"><div class="st">2 · Ters DCT</div><b data-i18n="ds2_b">Mod Oku + Ters DCT</b><span data-i18n="ds2_s">Çözücü sadece 0..7 ölçek indeksini okur; sinir ağı çalışmaz</span></div>
+        <div class="pstep"><div class="st">3 · Geri Kazanım</div><b data-i18n="ds3_b">Gradyan + İnce DC</b><span data-i18n="ds3_s">Düz bloklara niceleme aralığı içinde eğim ve hassas DC geri eklenir</span></div>
+        <div class="pstep"><div class="st">4 · Filtreler</div><b data-i18n="ds4_b">EPF + Deblocking</b><span data-i18n="ds4_s">Kenar koruyan filtre ve uzun rampalı blok izi temizleme</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HOW aiq_v5 LEARNS -->
+  <section class="sec">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="tr_ey">Öğretmen → Öğrenci Eğitimi</div>
+        <h2 data-i18n="tr_h2">Neden 19.912 parametre yetiyor?</h2>
+      </div>
+    </div>
+    <div class="two-col">
+      <div class="card">
+        <h3 data-i18n="tr_c1_h">Pişmanlık (regret) odaklı öğrenme</h3>
+        <p style="margin:0 0 10px" data-i18n="tr_c1_p1">Öğretmen (oracle), her blokta 8 MS-SSIM ölçeğinin tamamını dener ve <code>J = D + λ·R</code> maliyetini hesaplar. Burada bozulma yalnızca SSIM değil, karma hedeftir: <code>D = 0,55·(1−SSIM) + 0,45·SSE</code> (<code>AIQ_MIX = 0,45</code>) ve <code>λ ∝ (adım²)^0,75 = adım^1,5</code>.</p>
+        <p style="margin:0" data-i18n="tr_c1_p2">Öğrenci ağ (<code>86 → 128 → 64 → 8</code>, <b>19.912 parametre</b>) "doğru sınıfı bilmek" yerine <b>beklenen pişmanlığı</b> (yanlış seçimin bit bedelini) + <code>0,1×CE</code> kaybını en aza indirir. İki seçeneğin neredeyse eşit olduğu blokta yanılmak ucuzdur; pahalı hatalar ağır cezalandırılır.</p>
+      </div>
+      <div class="card">
+        <h3 data-i18n="tr_c2_h">Eğitim verisi ve maliyet</h3>
+        <ul style="margin:0;padding-left:18px;color:var(--ink-2);line-height:1.7" data-i18n="tr_c2_ul">
+          <li><b>Veri:</b> 3.000 fotoğraf × 9 kalite (<code>q10, 25, 40, 55, 70, 82, 90, 95, 98</code>) ≈ <b>9 milyon blok</b> (<code>--strip 256 --cfl</code>).</li>
+          <li><b>Donanım &amp; süre:</b> PyTorch, Colab L4 GPU, 15 dönem, AdamW + OneCycleLR.</li>
+          <li><b>Ağırlık boyutu:</b> <code>models/aiq_v5.txt</code> = <b>251 KB</b> (ikili dosyaya doğrudan gömülü).</li>
+          <li><b>Çıkarım maliyeti:</b> 8×8 blok başına <b>19.712 çarp-topla</b> (12 MP 4:2:0 fotoğrafta 5,54 G MAC; CPU'da birkaç yüz milisaniye).</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP-BY-STEP WATERFALL -->
+  <section class="sec">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="wf_ey">Adım Adım Şelale (Kodak 24)</div>
+        <h2 data-i18n="wf_h2">Her araç toplam kazanca ne kadar ekliyor?</h2>
+      </div>
+      <div class="seg" id="wfMetric">
+        <button data-m="s2" aria-pressed="true">SSIMULACRA2</button>
+        <button data-m="ssim" aria-pressed="false">SSIM</button>
+        <button data-m="psnr_rgb" aria-pressed="false">PSNR-RGB</button>
+        <button data-m="psnr_yuv" aria-pressed="false">PSNR-YUV</button>
+      </div>
+    </div>
+    <div class="card" id="wfBox"></div>
+  </section>
+
+  <!-- JXL COMPARISON ACROSS ALL 4 DATASETS -->
+  <section class="sec">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="jx_ey">JPEG XL (libjxl v0.13.0) ile Kıyas</div>
+        <h2 data-i18n="jx_h2">Dört bağımsız veri setinde dürüst tablo</h2>
+      </div>
+    </div>
+    <div class="card">
+      <div class="tbl-wrap" id="ideaDsTable"></div>
+      <p class="muted" style="margin:12px 0 0" data-i18n="jx_note">Tüm ölçümler resmi <code>libjxl v0.13.0</code> (<code>cjxl -e 7</code>) ve <code>ssimulacra2</code> ile, her AIQ çıktısı çözücüde <code>--verify</code> ile piksel piksel doğrulanarak yapılmıştır.</p>
+    </div>
+  </section>
+
+  <!-- HONEST LIMITS -->
+  <section class="sec">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="lim_ey">Dürüst Sınırlar</div>
+        <h2 data-i18n="lim_h2">AIQ v0.9 neyi yapmıyor ve nerede geri kalıyor?</h2>
+      </div>
+    </div>
+    <div class="two-col">
+      <div class="card">
+        <h3 data-i18n="l1_h">Özellik sınırları</h3>
+        <ul style="margin:0;padding-left:18px;color:var(--ink-2);line-height:1.7" data-i18n="l1_ul">
+          <li><b>Yalnızca kayıplı sRGB:</b> Kayıpsız (lossless), HDR/10-bit+, animasyon ve alfa kanalı yok (JPEG XL'ın aksine).</li>
+          <li><b>Ekosistem:</b> Tarayıcı/telefonlarda yerleşik destek yok; <code>.aiq</code> dosyaları AIQ masaüstü/web uygulaması veya CLI ile açılır.</li>
+          <li><b>Sıkıştırma hızı:</b> Standart <code>libjpeg</code>'den belirgin biçimde yavaş; yüksek kaliteli <code>cjxl -e 7</code> ile benzer bantta.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3 data-i18n="l2_h">Ölçüm nüansları</h3>
+        <ul style="margin:0;padding-left:18px;color:var(--ink-2);line-height:1.7" data-i18n="l2_ul">
+          <li><b>Yüksek kalitede SSIMULACRA2:</b> Tecnick'te genel BD-rate'te AIQ v0.9 JPEG XL'ın <code>−4,9%</code> önünde olsa da <code>q78–97</code> aralığında 4:2:0 renk alt-örneklemesi nedeniyle JXL biraz önde olabilir; kırmızı yazı/grafik için <code>4:4:4</code> seçeneği bu farkı kapatır.</li>
+          <li><b>Entropi motoru:</b> Bağlam uyarlamalı ikili aralık kodlayıcı çok verimli ama çözücüde JPEG XL'ın rANS + SIMD motorundan yavaş.</li>
+          <li><b>Eğitim dışı test:</b> Tecnick 40 ve CLIC 2020 valid eğitimde hiç görülmedi; parametreler bu setlerde ayarlanmadı.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <span data-i18n="foot">AIQ v0.9 (aiq_v5 · 19.912 parametre · AIQ6) — Salih Hamza Güldiken</span>
+    <span><a href="index.html" data-i18n="nav_res">Sonuçlar</a> · <a id="foot-how" href="../nasil-calisir.html" data-i18n="nav_how">Nasıl çalışır</a> · <a href="learn.html" data-i18n="nav_learn">Öğren</a></span>
+  </div>
+</footer>
+
+<script src="v09_data.js"></script>
+<script>
+(() => {
+  const DATA = window.AIQ_DATA || { datasets: {} };
+  const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+  if (location.pathname.includes('/results/')) {
+    $('#nav-app').style.display = '';
+    $('#nav-how').href = 'nasil-calisir.html';
+    $('#foot-how').href = 'nasil-calisir.html';
+  }
+  const root = document.documentElement;
+  const st = localStorage.getItem('aiqTheme') || localStorage.getItem('aiq-tema');
+  if (st) root.dataset.theme = st;
+  else if (matchMedia('(prefers-color-scheme: dark)').matches) root.dataset.theme = 'dark';
+  $('#themeBtn').onclick = () => {
+    const t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = t;
+    try { localStorage.setItem('aiqTheme', t); localStorage.setItem('aiq-tema', t); } catch {}
+  };
+
+  let lang = (localStorage.getItem('aiqLang') || ((navigator.language || '').toLowerCase().startsWith('tr') ? 'tr' : 'en')) === 'tr' ? 'tr' : 'en';
+  let wfMetric = 's2';
+  const L = (tr, en) => lang === 'tr' ? tr : en;
+  const loc = () => lang === 'tr' ? 'tr-TR' : 'en-US';
+  const nf = (x, d = 1) => x == null ? '—' : Number(x).toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pct = (x, d = 2) => x == null ? '—' : `${x > 0 ? '+' : '−'}${nf(Math.abs(x), d)}%`;
+
+  const STR = {
+    nav_app: ['← Uygulama', '← App'], nav_res: ['Sonuçlar', 'Results'], nav_idea: ['Fikir · JXL', 'Idea · JXL'],
+    nav_how: ['Nasıl çalışır', 'How it works'], nav_learn: ['Öğren', 'Learn'],
+    ey: ['Temel Fikir · AIQ v0.9 (aiq_v5)', 'Core Idea · AIQ v0.9 (aiq_v5)'],
+    h1: ['Yapay zekâ sadece tek bir karar verir — çözücüde sıfır AI', 'AI makes just one decision — zero AI in the decoder'],
+    lead: [
+      'Uçtan uca öğrenen görüntü kodekleri (JPEG AI, Ballé vb.) milyonlarca parametreyle hem kodlayıcıda hem çözücüde GPU gerektirir. AIQ tam tersini dener: klasik, hızlı ve bit-bit deterministik bir DCT kodeği içinde <b>yalnızca blok başına niceleme ölçeği kararını</b> 19.912 parametreli küçük bir sinir ağına (<code>aiq_v5</code>) verir.',
+      'End-to-end learned codecs require millions of parameters and heavy decoder compute. AIQ takes the opposite approach: a classic, bit-exact DCT codec where <b>only the per-block quantization scale</b> is chosen by a 19,912-parameter encoder-only MLP (<code>aiq_v5</code>).'
+    ],
+    p_ey: ['AIQ6 İşlem Hattı (v0.9)', 'AIQ6 Pipeline (v0.9)'],
+    p_h2: ['Kodlayıcıda küçük ağ, çözücüde sıfır yapay zekâ', 'Tiny network in encoder, zero AI in decoder'],
+    enc_h: ['Kodlayıcı (Encoder)', 'Encoder'], dec_h: ['Çözücü (Decoder — 0 yapay zekâ, 0 GPU, bit-bit aynı)', 'Decoder (0 AI, 0 GPU, bit-exact)'],
+    ps1_b: ['ICC→sRGB · YCbCr', 'ICC→sRGB · YCbCr'], ps1_s: ['EXIF doğrultma, 4:2:0 varsayılan veya 4:4:4 tam renk', 'EXIF upright, 4:2:0 default or 4:4:4 full chroma'],
+    ps2_b: ['8 · 16 · 32 DCT', '8 · 16 · 32 DCT'], ps2_s: ['Hız–bozulma kararıyla blok boyutu (4:2:0 renkte 32×32 kapalı)', 'RDO block size choice (32×32 off on 4:2:0 chroma)'],
+    ps3_s: ['86 → 128 → 64 → 8 MLP; blok başına 8 MS-SSIM ölçeğinden biri', '86 → 128 → 64 → 8 MLP; picks 1 of 8 MS-SSIM scales per block'],
+    ps4_s: ['8 ölçek (0.5..3.7) ve λ = 0,03 hız–bozulma yuvarlaması', '8 scales (0.5..3.7) plus λ = 0.03 rate-distortion rounding'],
+    ps5_s: ['Komşu DC, AC işaret tahmini ve parlaklıktan renk tahmini', 'Neighbour DC, AC sign prediction & chroma-from-luma'],
+    ps6_b: ['İkili Aralık · 256 Şerit', 'Binary Range · 256 Strips'], ps6_s: ['Hızlı başlayan komşu bağlamlı kodlayıcı; paralel AIQ6 şeritleri', 'Fast-start neighbour contexts; independent parallel AIQ6 strips'],
+    ds1_b: ['Paralel Şerit Çözme', 'Parallel Strip Decode'], ds1_s: ['256 satırlık şeritler tüm çekirdeklere dağılır', '256-row strips decode across all CPU cores'],
+    ds2_b: ['Mod Oku + Ters DCT', 'Read Mode + Inverse DCT'], ds2_s: ['Çözücü sadece 0..7 ölçek indeksini okur; sinir ağı çalışmaz', 'Decoder simply reads the 0..7 scale index; no neural net runs'],
+    ds3_b: ['Gradyan + İnce DC', 'Gradient + Fine DC'], ds3_s: ['Düz bloklara niceleme aralığı içinde eğim ve hassas DC geri eklenir', 'Flat blocks recover neighbour slope & fine DC within quant bounds'],
+    ds4_b: ['EPF + Deblocking', 'EPF + Deblocking'], ds4_s: ['Kenar koruyan filtre ve uzun rampalı blok izi temizleme', 'Edge-preserving filter & long-ramp deblocking'],
+    tr_ey: ['Öğretmen → Öğrenci Eğitimi', 'Teacher → Student Training'],
+    tr_h2: ['Neden 19.912 parametre yetiyor?', 'Why 19,912 parameters are enough'],
+    tr_c1_h: ['Pişmanlık (regret) odaklı öğrenme', 'Regret-minimising learning'],
+    tr_c1_p1: [
+      'Öğretmen (oracle), her blokta 8 MS-SSIM ölçeğinin tamamını dener ve <code>J = D + λ·R</code> maliyetini hesaplar. Burada bozulma yalnızca SSIM değil, karma hedeftir: <code>D = 0,55·(1−SSIM) + 0,45·SSE</code> (<code>AIQ_MIX = 0,45</code>) ve <code>λ ∝ (adım²)^0,75 = adım^1,5</code>.',
+      'The oracle tries all 8 MS-SSIM scales per block using a mixed perceptual+pixel cost: <code>D = 0.55·(1−SSIM) + 0.45·SSE</code> (<code>AIQ_MIX = 0.45</code>) and <code>λ ∝ (step²)^0.75 = step^1.5</code>.'
+    ],
+    tr_c1_p2: [
+      'Öğrenci ağ (<code>86 → 128 → 64 → 8</code>, <b>19.912 parametre</b>) "doğru sınıfı bilmek" yerine <b>beklenen pişmanlığı</b> (yanlış seçimin bit bedelini) + <code>0,1×CE</code> kaybını en aza indirir. İki seçeneğin neredeyse eşit olduğu blokta yanılmak ucuzdur; pahalı hatalar ağır cezalandırılır.',
+      'Instead of plain classification, the student MLP (<code>86 → 128 → 64 → 8</code>, <b>19,912 params</b>) minimises <b>expected regret</b> (bit cost of a suboptimal pick) + <code>0.1×CE</code>. Near-tie mistakes cost little; expensive mistakes are penalised heavily.'
+    ],
+    tr_c2_h: ['Eğitim verisi ve maliyet', 'Training data & compute'],
+    tr_c2_ul: [
+      '<li><b>Veri:</b> 3.000 fotoğraf × 9 kalite (<code>q10, 25, 40, 55, 70, 82, 90, 95, 98</code>) ≈ <b>9 milyon blok</b> (<code>--strip 256 --cfl</code>).</li><li><b>Donanım &amp; süre:</b> PyTorch, Colab L4 GPU, 15 dönem, AdamW + OneCycleLR.</li><li><b>Ağırlık boyutu:</b> <code>models/aiq_v5.txt</code> = <b>251 KB</b> (ikili dosyaya doğrudan gömülü).</li><li><b>Çıkarım maliyeti:</b> 8×8 blok başına <b>19.712 çarp-topla</b> (12 MP 4:2:0 fotoğrafta 5,54 G MAC; CPU\'da birkaç yüz milisaniye).</li>',
+      '<li><b>Data:</b> 3,000 photos × 9 qualities (<code>q10..98</code>) ≈ <b>9M blocks</b> (<code>--strip 256 --cfl</code>).</li><li><b>Training:</b> PyTorch on Colab L4 GPU, 15 epochs, AdamW + OneCycleLR.</li><li><b>Weight size:</b> <code>models/aiq_v5.txt</code> = <b>251 KB</b> (compiled directly into the binary).</li><li><b>Inference cost:</b> <b>19,712 MACs</b> per 8×8 block (5.54 G MACs on a 12 MP 4:2:0 photo).</li>'
+    ],
+    wf_ey: ['Adım Adım Şelale (Kodak 24)', 'Step-by-Step Waterfall (Kodak 24)'],
+    wf_h2: ['Her araç toplam kazanca ne kadar ekliyor?', 'How much does each component add?'],
+    jx_ey: ['JPEG XL (libjxl v0.13.0) ile Kıyas', 'Comparison vs JPEG XL (libjxl v0.13.0)'],
+    jx_h2: ['Dört bağımsız veri setinde dürüst tablo', 'Honest scoreboard across four datasets'],
+    jx_note: [
+      'Tüm ölçümler resmi <code>libjxl v0.13.0</code> (<code>cjxl -e 7</code>) ve <code>ssimulacra2</code> ile, her AIQ çıktısı çözücüde <code>--verify</code> ile piksel piksel doğrulanarak yapılmıştır.',
+      'All benchmarks use official <code>libjxl v0.13.0</code> (<code>cjxl -e 7</code>) and <code>ssimulacra2</code>, with every AIQ file bit-exact verified via <code>--verify</code>.'
+    ],
+    lim_ey: ['Dürüst Sınırlar', 'Honest Limitations'],
+    lim_h2: ['AIQ v0.9 neyi yapmıyor ve nerede geri kalıyor?', 'What AIQ v0.9 does not do and where it trails'],
+    l1_h: ['Özellik sınırları', 'Feature scope'],
+    l1_ul: [
+      '<li><b>Yalnızca kayıplı sRGB:</b> Kayıpsız (lossless), HDR/10-bit+, animasyon ve alfa kanalı yok (JPEG XL\'ın aksine).</li><li><b>Ekosistem:</b> Tarayıcı/telefonlarda yerleşik destek yok; <code>.aiq</code> dosyaları AIQ masaüstü/web uygulaması veya CLI ile açılır.</li><li><b>Sıkıştırma hızı:</b> Standart <code>libjpeg</code>\'den belirgin biçimde yavaş; yüksek kaliteli <code>cjxl -e 7</code> ile benzer bantta.</li>',
+      '<li><b>Lossy sRGB only:</b> No lossless mode, HDR/10-bit+, animation, or alpha channel yet (unlike JPEG XL).</li><li><b>Ecosystem:</b> No native browser/OS support; <code>.aiq</code> files open in the AIQ desktop/web app or CLI.</li><li><b>Encode speed:</b> Much slower than baseline <code>libjpeg</code>; comparable ballpark to <code>cjxl -e 7</code>.</li>'
+    ],
+    l2_h: ['Ölçüm nüansları', 'Measurement nuances'],
+    l2_ul: [
+      '<li><b>Yüksek kalitede SSIMULACRA2:</b> Tecnick\'te genel BD-rate\'te AIQ v0.9 JPEG XL\'ın <code>−4,9%</code> önünde olsa da <code>q78–97</code> aralığında 4:2:0 renk alt-örneklemesi nedeniyle JXL biraz önde olabilir; kırmızı yazı/grafik için <code>4:4:4</code> seçeneği bu farkı kapatır.</li><li><b>Entropi motoru:</b> Bağlam uyarlamalı ikili aralık kodlayıcı çok verimli ama çözücüde JPEG XL\'ın rANS + SIMD motorundan yavaş.</li><li><b>Eğitim dışı test:</b> Tecnick 40 ve CLIC 2020 valid eğitimde hiç görülmedi; parametreler bu setlerde ayarlanmadı.</li>',
+      '<li><b>High-quality SSIMULACRA2:</b> Although AIQ v0.9 beats JPEG XL overall on Tecnick (<code>−4.9%</code>), JXL can edge ahead in <code>q78–97</code> due to 4:2:0 chroma subsampling; use <code>4:4:4</code> for saturated text/graphics.</li><li><b>Entropy decoder speed:</b> The binary range coder is compact and bit-exact, but slower to decode than libjxl\'s SIMD rANS.</li><li><b>Held-out integrity:</b> Tecnick 40 and CLIC 2020 valid were never used for training or tuning.</li>'
+    ],
+    foot: ['AIQ v0.9 (aiq_v5 · 19.912 parametre · AIQ6) — Salih Hamza Güldiken', 'AIQ v0.9 (aiq_v5 · 19,912 params · AIQ6) — Salih Hamza Güldiken'],
+  };
+
+  function render() {
+    document.documentElement.lang = lang;
+    document.title = L('AIQ v0.9 — Fikir, Mimari ve JPEG XL Kıyaslaması', 'AIQ v0.9 — Idea, Architecture & JPEG XL');
+    $('#langBtn').textContent = lang === 'tr' ? 'EN' : 'TR';
+    $$('[data-i18n]').forEach(el => { const p = STR[el.dataset.i18n]; if (p) el.innerHTML = lang === 'tr' ? p[0] : p[1]; });
+
+    const tecJ = DATA.datasets?.tecnick?.bd?.jxl?.aiq_v5;
+    const kodJ = DATA.datasets?.kodak?.bd?.jxl?.aiq_v5;
+    $('#ideaKpis').innerHTML = [
+      { l: L('Ağ Parametresi', 'Model Params'), v: '19.912', s: '86 → 128 → 64 → 8 (aiq_v5, 251 KB)', cls: 'good' },
+      { l: L('Çözücüdeki AI', 'AI in Decoder'), v: '0', s: L('Yalnızca 0..7 indeks + ters DCT + filtreler', 'Only 0..7 index + IDCT + filters'), cls: '' },
+      { l: 'Tecnick 40 vs JXL', v: pct(tecJ?.s2, 2), s: `SSIM2 · PSNR-RGB ${pct(tecJ?.psnr_rgb, 1)}`, cls: 'good', jxl: true },
+      { l: 'Kodak 24 vs JXL', v: pct(kodJ?.s2, 2), s: `SSIM2 · PSNR-RGB ${pct(kodJ?.psnr_rgb, 1)}`, cls: 'good', jxl: true },
+    ].map(c => `<div class="kpi ${c.jxl ? 'jxl-mode' : ''}"><div class="lbl">${c.l}</div><div class="val num ${c.cls}">${c.v}</div><div class="sub">${c.s}</div></div>`).join('');
+
+    // Waterfall
+    $$('#wfMetric button').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.dataset.m === wfMetric));
+      b.onclick = () => { wfMetric = b.dataset.m; render(); };
+    });
+    const abl = DATA.ablation;
+    if (!abl || !abl.steps || !abl.steps.length) {
+      $('#wfBox').innerHTML = `<div class="pending-note">${L('Kodak 24 v0.9 adım adım ablasyon şelalesi Colab ölçümü tamamlanınca otomatik çizilecek.', 'Kodak 24 v0.9 step-by-step ablation waterfall will populate automatically once the Colab run finishes.')}</div>`;
+    } else {
+      const vals = abl.steps.map(s => s[wfMetric]);
+      const maxAbs = Math.max(30, ...vals.map(v => Math.abs(v || 0)));
+      let prev = 0;
+      $('#wfBox').innerHTML = abl.steps.map(s => {
+        const v = s[wfMetric];
+        const delta = v != null ? v - prev : null;
+        if (v != null) prev = v;
+        const w = v == null ? 0 : Math.min(100, Math.abs(v) / maxAbs * 100);
+        return `<div class="wf-row">
+          <span><b>${lang === 'tr' ? s.label_tr : s.label_en}</b><div class="muted">${delta != null ? L('bu adım: ', 'step: ') + pct(delta, 1) : ''}</div></span>
+          <div class="wf-track"><div class="wf-fill" style="width:${w.toFixed(1)}%;background:${s.kind === 'ai' ? 'var(--ai)' : 'var(--tool)'}"></div></div>
+          <span class="bar-val ${v != null && v < 0 ? 'good' : ''}">${pct(v, 1)}</span>
+        </div>`;
+      }).join('') + (abl.rdoq ? `<p class="muted" style="margin:12px 0 0">${L(`İzole RDOQ etkisi (Kodak 24, aiq_v5): RDOQ=0 → ${pct(abl.rdoq.without_rdoq[wfMetric], 2)}, RDOQ=0,03 → ${pct(abl.rdoq.with_rdoq[wfMetric], 2)}.`, `Isolated RDOQ effect (Kodak 24, aiq_v5): RDOQ=0 → ${pct(abl.rdoq.without_rdoq[wfMetric], 2)}, RDOQ=0.03 → ${pct(abl.rdoq.with_rdoq[wfMetric], 2)}.`)}</p>` : '');
+    }
+
+    // All 4 datasets table
+    const order = ['tecnick', 'kodak', 'clic', 'fourk'].filter(k => DATA.datasets[k]);
+    const cell = v => v == null ? '<td class="n">—</td>' : `<td class="n ${v < 0 ? 'good' : 'bad'}">${pct(v, 2)}</td>`;
+    $('#ideaDsTable').innerHTML = `<table>
+      <thead><tr>
+        <th>${L('Veri Seti', 'Dataset')}</th>
+        <th class="n">vs JPEG · SSIM2</th><th class="n">vs JPEG · SSIM</th><th class="n">vs JPEG · PSNR-RGB</th>
+        <th class="n">vs JXL · SSIM2</th><th class="n">vs JXL · SSIM</th><th class="n">vs JXL · PSNR-RGB</th><th class="n">vs JXL · PSNR-YUV</th>
+      </tr></thead>
+      <tbody>${order.map(k => {
+        const d = DATA.datasets[k];
+        const j = d.bd?.jpeg?.aiq_v5, x = d.bd?.jxl?.aiq_v5;
+        return `<tr><td><b>${lang === 'tr' ? d.label_tr : d.label_en}</b></td>${cell(j?.s2)}${cell(j?.ssim)}${cell(j?.psnr_rgb)}${cell(x?.s2)}${cell(x?.ssim)}${cell(x?.psnr_rgb)}${cell(x?.psnr_yuv)}</tr>`;
+      }).join('')}</tbody>
+    </table>`;
+  }
+
+  $('#langBtn').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; try { localStorage.setItem('aiqLang', lang); } catch {} render(); };
+  render();
+})();
+</script>
+</body>
+</html>

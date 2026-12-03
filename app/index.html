@@ -11,8 +11,10 @@
   body { margin:0; background:var(--page); color:var(--ink); font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; }
   .wrap { max-width:1180px; margin:0 auto; padding:0 24px; }
   header { border-bottom:1px solid var(--line); }
-  header .wrap { display:flex; align-items:center; gap:12px; height:56px; }
-  header b { font-size:16px; } header .note { margin-right:auto; }
+  .brand { display:inline-flex; align-items:center; gap:8px; margin-right:auto; }
+  .vbadge { font-size:11px; font-weight:600; color:var(--good); background:color-mix(in srgb, var(--good) 12%, transparent); border:1px solid color-mix(in srgb, var(--good) 28%, transparent); padding:2px 7px; border-radius:99px; white-space:nowrap; }
+  header .wrap { display:flex; align-items:center; gap:10px; height:56px; }
+  header b { font-size:16px; }
   .note { font-size:13px; color:var(--muted); }
   h1 { font-size:28px; margin:28px 0 6px; } h2 { font-size:18px; margin:0 0 10px; }
   .sub { color:var(--ink-2); margin:0 0 18px; }
@@ -105,16 +107,17 @@
 </head>
 <body>
 <header><div class="wrap">
-  <b data-i18n-title="brand_sub" title="AI-guided image compression · local app" style="margin-right:auto">AIQ</b>
-  <a class="btn" href="/results/" data-i18n="results_link" data-i18n-title="results_title" title="Charts, JPEG comparison by quality level, final test, model card">Results →</a>
+  <span class="brand"><b data-i18n-title="brand_sub" title="AI-guided image compression · local app">AIQ</b><span class="vbadge" title="AIQ v0.9 · aiq_v5 (19,912 params) · AIQ6">v0.9 · aiq_v5</span></span>
+  <a class="btn" href="/results/" data-i18n="results_link" data-i18n-title="results_title" title="Charts, JPEG & JPEG XL comparison by quality level, final test, model card">Results →</a>
   <a class="btn" href="/results/idea.html" data-i18n="idea_link" data-i18n-title="idea_title" title="How the system works, earlier work, what is different, AIQ against JPEG and JPEG XL">Idea · JPEG XL →</a>
+  <a class="btn" href="/results/nasil-calisir.html" data-i18n="how_link" data-i18n-title="how_title" title="Interactive step-by-step explainer of DCT, quantization, AI, entropy coding and filters">How it works →</a>
   <a class="btn" href="/results/learn.html" data-i18n="learn_link" data-i18n-title="learn_title" title="The five jobs of a codec, where AI fits in, and what to watch and read, in order">Learn →</a>
   <button id="lang" title="Türkçe / English">TR</button>
   <button id="theme" class="ic" title="Theme" aria-label="Light / dark theme"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.25" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor"/></svg></button>
 </div></header>
 <main class="wrap">
-  <h1 data-i18n="h1">Compress your photo, compare with JPEG</h1>
-  <p class="sub"><span data-i18n="sub">Drop a photo: it is compressed as <b>JPEG</b> and as <b>AIQ (AI)</b> and the two are compared side by side.</span> <span class="info" tabindex="0" aria-label="More"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.25" fill="currentColor"/></svg><span class="tipx" data-i18n="sub_more">At the quality you choose. One general AI model runs at every quality level. Everything happens on this computer; the photo is never uploaded anywhere.</span></span></p>
+  <h1 id="mainH1" data-i18n="h1">Compress your photo, compare with JPEG</h1>
+  <p class="sub"><span id="mainSub" data-i18n="sub">Drop a photo: it is compressed as <b>JPEG</b> and as <b>AIQ (AI)</b> and the two are compared side by side.</span> <span class="info" tabindex="0" aria-label="More"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.25" fill="currentColor"/></svg><span class="tipx" data-i18n="sub_more">At the quality you choose. AIQ v0.9 uses one 19,912-parameter neural network (aiq_v5) with MS-SSIM tables, CfL, RDOQ and optional 4:4:4 full color. Everything runs locally; your photo is never uploaded anywhere.</span></span></p>
 
   <section class="card">
     <div class="drop" id="drop"><b data-i18n="drop_b">Drop a photo here</b><br><span class="note" data-i18n="drop_s">or click to choose · PNG / JPG · drop a <b>.aiq</b> file to open it</span></div>
@@ -195,12 +198,13 @@
   // ------------------------------------------------------------ language (browser language first, then the remembered choice)
   const TR = {
     brand_sub: 'yapay zekâ destekli görüntü sıkıştırma · yerel uygulama',
-    results_link: 'Sonuçlar →', results_title: 'Grafikler, kalite seviyesine göre JPEG karşılaştırması, son test, model kartı',
+    results_link: 'Sonuçlar →', results_title: 'Grafikler, kalite seviyesine göre JPEG ve JPEG XL karşılaştırması, son test, model kartı',
     idea_link: 'Fikir · JPEG XL →', idea_title: 'Sistem nasıl çalışıyor, önceki çalışmalar, farklarımız, AIQ ile JPEG ve JPEG XL',
+    how_link: 'Nasıl çalışır →', how_title: 'DCT, niceleme, yapay zekâ, entropi kodlama ve filtrelerin etkileşimli anlatımı',
     learn_link: 'Öğren →', learn_title: 'Bir kodeğin beş işi, yapay zekânın yeri ve sırayla bakılacak kaynaklar',
     h1: 'Fotoğrafını sıkıştır, JPEG ile karşılaştır',
     sub: 'Bir fotoğraf bırak: <b>JPEG</b> ve <b>AIQ (AI)</b> olarak sıkıştırılır, ikisi yan yana karşılaştırılır.',
-    sub_more: 'Seçtiğin kalitede. Her kalite seviyesinde aynı, tek bir genel yapay zekâ modeli çalışır. Her şey bu bilgisayarda olur, fotoğraf hiçbir yere gönderilmez.',
+    sub_more: 'Seçtiğin kalitede. AIQ v0.9, 19.912 parametreli tek bir genel sinir ağı (aiq_v5), MS-SSIM tabloları, CfL, RDOQ ve isteğe bağlı 4:4:4 tam renk kullanır. Her şey bu bilgisayarda olur, fotoğraf hiçbir yere gönderilmez.',
     drop_b: 'Fotoğrafı buraya sürükle', drop_s: 'ya da tıklayıp seç · PNG / JPG · <b>.aiq</b> dosyası bırakırsan açar',
     quality: 'Kalite', p_web: 'Web', p_phone: 'Telefon fotoğrafı', p_high: 'Yüksek', p_nl: 'Neredeyse kayıpsız',
     scale_lo: '%10 · küçük dosya, görünür bozulma', scale_hi: '%100 · en büyük dosya',
@@ -238,7 +242,20 @@
     $('#lang').title = lang === 'tr' ? 'Switch to English' : 'Türkçeye geç';
     $('#level').setAttribute('aria-label', L('Quality percent', 'Kalite yüzdesi'));
     setQ(level.value);
+    updateRefCopy();
     placeTips();
+  }
+  function updateRefCopy() {
+    const r = refc === 'jxl' ? 'JPEG XL' : 'JPEG';
+    document.title = L(`AIQ v0.9 · Compress a photo and compare with ${r}`, `AIQ v0.9 · Fotoğraf sıkıştır ve ${r} ile karşılaştır`);
+    $('#mainH1').textContent = L(`Compress your photo, compare with ${r}`, `Fotoğrafını sıkıştır, ${r} ile karşılaştır`);
+    $('#mainSub').innerHTML = L(`Drop a photo: it is compressed as <b>${r}</b> and as <b>AIQ v0.9 (AI)</b> and the two are compared side by side.`, `Bir fotoğraf bırak: <b>${r}</b> ve <b>AIQ v0.9 (AI)</b> olarak sıkıştırılır, ikisi yan yana karşılaştırılır.`);
+    const mq = document.querySelector('#mode button[data-m="same_quality"]');
+    const ms = document.querySelector('#mode button[data-m="same_size"]');
+    const sf = document.querySelector('#speed button[data-s="fast"]');
+    if (mq) mq.title = L(`AIQ reaches the ${r}'s quality with the smallest file.`, `AIQ, ${r} ile aynı kaliteye en küçük dosyayla ulaşır.`);
+    if (ms) ms.title = L(`AIQ gives the best quality that still fits in the ${r}'s file size.`, `AIQ, ${r} dosyasının boyutuna sığan en iyi kaliteyi verir.`);
+    if (sf) sf.title = L(`Rounds of tries on sample tiles, never compresses twice; quality can end up slightly below the ${r}'s.`, `Örnek parçalarda hedef iki yandan çevrelenene kadar dener, tek kez sıkıştırır; kalite ${r} sonucunun biraz altında kalabilir.`);
   }
   // (i) hint boxes hang from their icon; nudge each one sideways so it never leaves the window
   function placeTips() {
@@ -260,7 +277,7 @@
   else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
   $('#theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('aiqTheme', t); };
 
-  let lastFile = null, res = null, view = 'jpeg', zoom = 1, split = 50, dragging = false, peek = false;
+  let lastFile = null, res = null, view = 'jpeg', zoom = 1, split = 50, dragging = false, peek = false, refc = 'jpeg';
   const history = [];
   const seg = (sel, attr, cb) => document.querySelectorAll(sel + ' button').forEach(b => b.onclick = () => { document.querySelectorAll(sel + ' button').forEach(x => x.setAttribute('aria-pressed', x === b)); cb(b.dataset[attr]); });
   // the chosen mode and search speed are remembered (the old "fast" mode = same quality + Fast)
@@ -336,7 +353,6 @@
   // the current setting, no cache). If a run is in progress, the latest setting runs next.
   let running = false, again = false, fileSeq = 0, done = '';
   // reference codec to compare against; the server lists what this build offers (JPEG at least)
-  let refc = 'jpeg';
   // what "same quality" means: equal SSIM or equal PSNR (ignored in same-size mode)
   let qmetric = 'ssim';
   let chroma = localStorage.getItem('aiqChroma') === '444' ? '444' : '420';
@@ -352,7 +368,7 @@
     $('#refsel').innerHTML = list.map(c => `<button data-r="${c.id}" aria-pressed="${c.id === refc}">${c.name}</button>`).join('');
     document.querySelectorAll('#refsel button').forEach(b => b.onclick = () => {
       document.querySelectorAll('#refsel button').forEach(x => x.setAttribute('aria-pressed', x === b));
-      refc = b.dataset.r; updateGo();
+      refc = b.dataset.r; updateRefCopy(); updateGo();
     });
   }).catch(() => {});
 
@@ -396,7 +412,7 @@
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || r.statusText);
       if (seq === fileSeq) {
-        const out = { ...j, name: f.name };
+        const out = { ...j, name: f.name, chroma: ch };
         history.unshift(out);
         // show what was asked for with Create (the button says when the settings changed since)
         res = out; render(true); done = `${seq}|${q}|${m}|${rc}|${qm}|${sp}|${ch}`;
@@ -466,9 +482,10 @@
             `⏱ = fotoğrafın tamamını bu bilgisayarda bir kez sıkıştırma süresi. Ayar, küçük örnek parçalarda ${j.ai.probes} denemeyle bulundu (fotoğrafın %${num(100 * j.ai.probe_share)}'i, yani her biri tam sıkıştırmanın o kadarı); sonra fotoğraf ${j.ai.full_encodes > 1 ? 'iki kez (örnek biraz yanılmıştı, bir düzeltme)' : 'bir kez'} sıkıştırıldı. Toplam ${num(j.total_ms / 1000, 1)} sn; ${rn(j)} dosyasının kendisi ve önizlemeler dahil.${j.speed === 'fast' ? ' Hızlı mod: düzeltme yapılmaz, kalite ' + rn(j) + '\'in biraz altında kalabilir.' : ''}`)
         : L(`⏱ = time to compress once on this computer (measured while the other tries ran at the same time, so ≈ an upper bound). For a small (or very narrow) photo the app simply tries settings on the whole photo: ${j.ai.search_steps} here, to match the ${rn(j)} ${j.speed === 'fast' ? 'approximately (fast mode)' : 'exactly'}; total ${num(j.total_ms / 1000, 1)} s.`,
             `⏱ = bu bilgisayarda bir kez sıkıştırma süresi (diğer denemelerle aynı anda ölçüldü, yani ≈ en fazla bu kadar). Küçük (ya da çok dar) bir fotoğrafta uygulama ayarları doğrudan fotoğrafın tamamında dener: burada ${j.ai.search_steps} ayar, ${rn(j)} dosyasına ${j.speed === 'fast' ? 'yaklaşık (hızlı mod)' : 'tam'} denk gelmek için; toplam ${num(j.total_ms / 1000, 1)} sn.`)}</span></span></span>`;
-    // fine (blue) -> coarse (purple); same colours as server.rs RAMP
+    // fine (blue) -> coarse (purple); same colours as server.rs RAMP, WCAG AAA text ink per chip
     const shades = ['#286eff', '#28bee6', '#28c850', '#a0d728', '#fad21e', '#fa8c1e', '#eb3228', '#aa28a0'];
-    $('#mapLegend').innerHTML = `<label class="mapphoto">${L('Photo', 'Fotoğraf')} <input type="range" id="mapPhoto" min="0" max="100" step="5" value="${mapPhoto}"> <span id="mapPhotoVal">%${mapPhoto}</span></label><div class="ramp"><span class="end">${L('fine', 'ince')}</span>${j.strengths.map((s, i) => `<div style="background:${shades[i]}">${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}<span class="end">${L('coarse', 'kaba')}</span></div>
+    const inks = ['#fff', '#0b1220', '#0b1220', '#0b1220', '#0b1220', '#0b1220', '#fff', '#fff'];
+    $('#mapLegend').innerHTML = `<label class="mapphoto">${L('Photo', 'Fotoğraf')} <input type="range" id="mapPhoto" min="0" max="100" step="5" value="${mapPhoto}"> <span id="mapPhotoVal">%${mapPhoto}</span></label><div class="ramp"><span class="end">${L('fine', 'ince')}</span>${j.strengths.map((s, i) => `<div style="background:${shades[i]};color:${inks[i]}">${num(s, 1)}<br>${pctS(j.share[i], 1)}</div>`).join('')}<span class="end">${L('coarse', 'kaba')}</span></div>
       <p class="note">${L('Blue = fine quantization (detail kept), purple = coarse quantization (bits saved where the eye will not notice). The number below is the share of blocks that got that strength.',
                           'Mavi = ince niceleme (ayrıntı korunur), mor = kaba niceleme (göz fark etmeyeceği için bit tasarrufu). Altındaki sayı, blokların yüzde kaçında o gücün seçildiği.')}</p>`;
     $('#mapPhoto').oninput = e => { mapPhoto = +e.target.value; $('#mapPhotoVal').textContent = '%' + mapPhoto; $('#imgM').style.opacity = 1 - mapPhoto / 100; };
@@ -634,8 +651,8 @@
 
   function renderHistory() {
     $('#histBox').style.display = history.length ? 'block' : 'none';
-    $('#hist').innerHTML = `<table><tr><th>${L('File', 'Dosya')}</th><th>${L('Quality', 'Kalite')}</th><th>${L('Mode', 'Mod')}</th><th>${L('Compared with', 'Karşılaştırılan')}</th><th class="n">${L('Reference', 'Referans')}</th><th class="n">AI</th><th class="n">${L('Difference', 'Fark')}</th><th class="n">SSIM ${L('ref', 'ref')} / AI</th></tr>` +
-      history.map(h => `<tr><td>${h.name}</td><td>${pctS(h.jpeg.q)}</td><td>${h.mode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite') + ' · ' + (h.metric || 'ssim').toUpperCase()} · ${spName(h.speed || 'exact')}</td><td>${rn(h)}</td><td class="n">${KB(h.jpeg.bytes)}</td><td class="n">${KB(h.ai.bytes)}</td><td class="n">${pctS((1 - h.ai.bytes / h.jpeg.bytes) * 100)}</td><td class="n">${num(h.jpeg.ssim, 4)} / ${num(h.ai.ssim, 4)}</td></tr>`).join('') + '</table>';
+    $('#hist').innerHTML = `<table><tr><th>${L('File', 'Dosya')}</th><th>${L('Quality', 'Kalite')}</th><th>${L('Mode', 'Mod')}</th><th>${L('Color', 'Renk')}</th><th>${L('Compared with', 'Karşılaştırılan')}</th><th class="n">${L('Reference', 'Referans')}</th><th class="n">AI</th><th class="n">${L('Difference', 'Fark')}</th><th class="n">SSIM ${L('ref', 'ref')} / AI</th></tr>` +
+      history.map(h => `<tr><td>${h.name}</td><td>${pctS(h.jpeg.q)}</td><td>${h.mode === 'same_size' ? L('same size', 'aynı boyut') : L('same quality', 'aynı kalite') + ' · ' + (h.metric || 'ssim').toUpperCase()} · ${spName(h.speed || 'exact')}</td><td>${h.chroma === '444' ? '4:4:4' : '4:2:0'}</td><td>${rn(h)}</td><td class="n">${KB(h.jpeg.bytes)}</td><td class="n">${KB(h.ai.bytes)}</td><td class="n">${pctS((1 - h.ai.bytes / h.jpeg.bytes) * 100)}</td><td class="n">${num(h.jpeg.ssim, 4)} / ${num(h.ai.ssim, 4)}</td></tr>`).join('') + '</table>';
   }
   setSplit(50);
 })();

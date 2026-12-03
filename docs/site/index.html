@@ -1,0 +1,982 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIQ v0.9 — Sonuçlar, Eğriler ve Model Kartı</title>
+<meta name="description" content="AIQ v0.9 (aiq_v5, 19.912 parametre, AIQ6): JPEG ve JPEG XL ile hız–kalite eğrileri, kalite bantları, model kartı ve üçlü görsel kıyaslama.">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="in">
+    <a class="brand" href="index.html">
+      <svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="11" height="11" rx="3" fill="#286eff"/><rect x="14" y="1" width="11" height="11" rx="3" fill="#22c55e"/><rect x="1" y="14" width="11" height="11" rx="3" fill="#fad21e"/><rect x="14" y="14" width="11" height="11" rx="3" fill="#a855f7"/></svg>
+      <span>AIQ</span>
+      <span class="pill-v">v0.9 · aiq_v5</span>
+    </a>
+    <nav class="nav" aria-label="Sayfalar">
+      <a id="nav-app" href="/" style="display:none" data-i18n="nav_app">← Uygulama</a>
+      <a href="index.html" aria-current="page" data-i18n="nav_res">Sonuçlar</a>
+      <a href="idea.html" data-i18n="nav_idea">Fikir · JXL</a>
+      <a id="nav-how" href="../nasil-calisir.html" data-i18n="nav_how">Nasıl çalışır</a>
+      <a href="learn.html" data-i18n="nav_learn">Öğren</a>
+    </nav>
+    <div class="top-actions">
+      <button id="langBtn" class="ctrl" type="button" title="Türkçe / English">EN</button>
+      <button id="themeBtn" class="ctrl ic" type="button" aria-label="Tema değiştir">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.25" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- 1. HERO & KPI SUMMARY -->
+  <section class="sec" id="sonuc">
+    <div class="eyebrow" data-i18n="hero_eyebrow">AIQ v0.9 · aiq_v5 · AIQ6 · libjxl v0.13.0</div>
+    <h1 data-i18n="hero_h1">Küçük bir sinir ağıyla blok başına niceleme</h1>
+    <p class="lead" data-i18n="hero_lead">Kodlayıcıdaki 19.912 parametreli ağ (<code>aiq_v5</code>) her 8×8 blok için 8 MS-SSIM ölçeğinden birini seçer; çözücüde sıfır yapay zekâ vardır ve her dosya bit-bit doğrulanır (<code>--verify</code>).</p>
+
+    <div class="badges">
+      <span class="badge ai" data-i18n="b_ver">Sürüm v0.9 · Ağ aiq_v5 · Biçim AIQ6</span>
+      <span class="badge jpeg" data-i18n="b_params">19.912 parametre · 251 KB</span>
+      <span class="badge jxl">libjxl v0.13.0 (cjxl -e 7)</span>
+      <span class="badge tool" data-i18n="b_verify">--verify bit-bit doğrulama</span>
+    </div>
+
+    <div class="chart-bar">
+      <div class="seg" id="heroDs"></div>
+      <div class="seg" id="heroRef">
+        <button data-ref="jpeg" aria-pressed="true" data-i18n="vs_jpeg">vs JPEG</button>
+        <button data-ref="jxl" aria-pressed="false" data-i18n="vs_jxl">vs JPEG XL</button>
+      </div>
+    </div>
+    <div class="kpi-grid" id="heroKpis"></div>
+    <p class="muted" id="heroNote" style="margin-top:10px"></p>
+  </section>
+
+  <!-- 2. INTERACTIVE RATE-DISTORTION CURVES -->
+  <section class="sec" id="egri">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="curve_eyebrow">Hız–Kalite Eğrileri</div>
+        <h2 data-i18n="curve_h2">Eşit kalitede daha az bit, her veri setinde</h2>
+      </div>
+      <div class="seg" id="curveRange">
+        <button data-r="practical" aria-pressed="true" data-i18n="rng_prac">Pratik aralık</button>
+        <button data-r="full" aria-pressed="false" data-i18n="rng_full">Tam aralık</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="chart-bar">
+        <div class="seg" id="curveDs"></div>
+        <div class="seg" id="curveMetric">
+          <button data-m="s2" aria-pressed="true">SSIMULACRA2</button>
+          <button data-m="ssim" aria-pressed="false">SSIM</button>
+          <button data-m="psnr_rgb" aria-pressed="false">PSNR-RGB</button>
+          <button data-m="psnr_yuv" aria-pressed="false">PSNR-YUV</button>
+        </div>
+      </div>
+      <div class="chart-series" id="curveSeries"></div>
+      <div class="chart-wrap" id="curveBox">
+        <svg id="curveSvg" viewBox="0 0 880 410" role="img" aria-label="Hız-kalite eğrisi"></svg>
+        <div class="chart-tip" id="curveTip"></div>
+      </div>
+      <div id="curvePending" class="pending-note" style="display:none"></div>
+      <p class="muted" id="curveHint" style="margin:10px 0 0"></p>
+    </div>
+  </section>
+
+  <!-- 3. QUALITY BANDS -->
+  <section class="sec" id="bantlar">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="band_eyebrow">Kalite Bantları</div>
+        <h2 data-i18n="band_h2">Düşük, web, telefon ve yüksek kalitede kazanç</h2>
+      </div>
+    </div>
+    <div class="card">
+      <div class="chart-bar">
+        <div class="seg" id="bandDs"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <div class="seg" id="bandRef">
+            <button data-ref="jpeg" aria-pressed="true" data-i18n="vs_jpeg">vs JPEG</button>
+            <button data-ref="jxl" aria-pressed="false" data-i18n="vs_jxl">vs JPEG XL</button>
+          </div>
+          <div class="seg" id="bandMetric">
+            <button data-m="s2" aria-pressed="true">SSIMULACRA2</button>
+            <button data-m="ssim" aria-pressed="false">SSIM</button>
+            <button data-m="psnr_rgb" aria-pressed="false">PSNR-RGB</button>
+          </div>
+        </div>
+      </div>
+      <div class="bands" id="bandGrid"></div>
+      <p class="muted" id="bandNote" style="margin:10px 0 0"></p>
+    </div>
+  </section>
+
+  <!-- 4. REDESIGNED MODEL CARD -->
+  <section class="sec" id="model">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="model_eyebrow">Model Kartı</div>
+        <h2 data-i18n="model_h2">aiq_v5 — 19.912 parametreli blok karar ağı</h2>
+      </div>
+      <div class="badges" style="margin:0">
+        <span class="badge ai" data-i18n="mc_id">Sürüm v0.9 · Ağ aiq_v5 · Biçim AIQ6</span>
+        <span class="badge" data-i18n="mc_dec0">Çözücüde 0 AI</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="model-stats">
+        <div class="mstat"><div class="k" data-i18n="ms_p">Parametre</div><div class="v ai num">19.912</div><div class="s" data-i18n="ms_ps">Tam bağlı 3 katman (ReLU)</div></div>
+        <div class="mstat"><div class="k" data-i18n="ms_mac">Çarp-Topla / Blok</div><div class="v num">19.712</div><div class="s" data-i18n="ms_macs">12 MP'de 5,54 G MAC (CPU)</div></div>
+        <div class="mstat"><div class="k" data-i18n="ms_sz">Ağırlık Dosyası</div><div class="v num">251 KB</div><div class="s"><code>models/aiq_v5.txt</code> (256.888 B)</div></div>
+        <div class="mstat"><div class="k" data-i18n="ms_tbl">Niceleme Ailesi</div><div class="v num">MS-SSIM × 8</div><div class="s">0.5 · 0.7 · 0.9 · 1.2 · 1.6 · 2.1 · 2.8 · 3.7</div></div>
+      </div>
+
+      <!-- Architecture Diagram -->
+      <div class="nn-box">
+        <h3 data-i18n="nn_h">Katman mimarisi ve kesin parametre hesabı</h3>
+        <div class="nn-layers">
+          <div class="nn-node in"><div class="n num">86</div><div class="t" data-i18n="nn_in">Girdi özelliği</div></div>
+          <div class="nn-edge"><span class="arr">→</span>86×128 + 128<br><b>= 11.136</b></div>
+          <div class="nn-node hid"><div class="n num">128</div><div class="t">Gizli 1 · ReLU</div></div>
+          <div class="nn-edge"><span class="arr">→</span>128×64 + 64<br><b>= 8.256</b></div>
+          <div class="nn-node hid"><div class="n num">64</div><div class="t">Gizli 2 · ReLU</div></div>
+          <div class="nn-edge"><span class="arr">→</span>64×8 + 8<br><b>= 520</b></div>
+          <div class="nn-node out"><div class="n num">8</div><div class="t" data-i18n="nn_out">Çıkış (argmax)</div></div>
+        </div>
+        <div class="nn-sum">
+          <span data-i18n="nn_sum_l"><b>Toplam:</b> 11.136 + 8.256 + 520 = <b>19.912 parametre</b> (19.712 çarp-topla + 200 sapma/bias)</span>
+          <span data-i18n="nn_sum_r">Yalnızca kodlayıcıda çalışır · Çözücü sadece 0..7 mod indeksini okur</span>
+        </div>
+      </div>
+
+      <!-- 86 Features & Teacher -->
+      <div class="two-col">
+        <div class="card-sub">
+          <h3 data-i18n="feat_h">86 girdi özelliğinin bileşimi (<code>src/select.rs</code>)</h3>
+          <div class="feat-bar" aria-label="86 girdi dağılımı">
+            <div style="width:74.4%;background:var(--jpeg)" title="64 DCT"></div>
+            <div style="width:4.7%;background:var(--tool)" title="4 skaler"></div>
+            <div style="width:20.9%;background:var(--ai)" title="18 komşu"></div>
+          </div>
+          <div class="feat-legend">
+            <span><i style="background:var(--jpeg)"></i><b data-i18n="f64">64</b> <span data-i18n="f64_d">√(|DCT| / adım) — DC artık + 63 AC</span></span>
+            <span><i style="background:var(--tool)"></i><b>4</b> <span data-i18n="f4_d">kanal (Y/C), kalite q/100, parlaklık, genel doku</span></span>
+            <span><i style="background:var(--ai)"></i><b>18</b> <span data-i18n="f18_d">sol (9) + üst (9) komşu mod one-hot</span></span>
+          </div>
+        </div>
+        <div class="card-sub">
+          <h3 data-i18n="teach_h">Karma öğretmen ve eğitim (<code>aiq_v5</code>)</h3>
+          <p class="muted" style="margin:0;line-height:1.65" data-i18n="teach_p">
+            <b>Maliyet:</b> <code>J = D + λ·R</code>, <code>D = 0,55·(1−SSIM) + 0,45·SSE</code> (<code>AIQ_MIX=0,45</code>), <code>λ ∝ (adım²)^0,75 = adım^1,5</code>.<br>
+            <b>Veri:</b> 3.000 fotoğraf × 9 kalite (<code>q10..98</code>) ≈ <b>9 milyon blok</b>, <code>--strip 256 --cfl</code>.<br>
+            <b>Eğitim:</b> PyTorch (Colab L4), 15 dönem, AdamW + OneCycleLR, kayıp = beklenen pişmanlık + <code>0,1×CE</code>. Kodlamada <code>RDOQ λ=0,03</code>.
+          </p>
+        </div>
+      </div>
+
+      <!-- Model Evolution & Eval Table -->
+      <h3 style="margin-top:18px" data-i18n="mev_h">Model nesilleri ve gerçek <code>aiq eval</code> doğrulaması</h3>
+      <div class="tbl-wrap" id="modelEvalTable"></div>
+    </div>
+  </section>
+
+  <!-- 5. ALL DATASETS + JPEG XL + SPEED + 4:4:4 -->
+  <section class="sec" id="jxl">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="jxl_eyebrow">JPEG XL, Hız ve 4:4:4</div>
+        <h2 data-i18n="jxl_h2">Tüm veri setlerinde v0.9 (aiq_v5) özeti</h2>
+      </div>
+    </div>
+    <div class="card">
+      <div class="tbl-wrap" id="allDatasetsTable"></div>
+      <div class="two-col" style="margin-top:16px">
+        <div class="card-sub" id="turnaroundBox"></div>
+        <div class="card-sub" id="speedBox"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. AI SHARE & ABLATION + DIFFERENCES -->
+  <section class="sec" id="katki">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="abl_eyebrow">Ablasyon ve Yapay Zekânın Payı</div>
+        <h2 data-i18n="abl_h2">Kazancın ne kadarı kodek araçlarından, ne kadarı yapay zekâdan?</h2>
+      </div>
+    </div>
+    <div class="two-col">
+      <div class="card">
+        <h3 data-i18n="abl_wf_h">Kodak 24 adım adım katkı (vs JPEG BD-rate)</h3>
+        <div id="ablationBox"></div>
+      </div>
+      <div class="card" id="fark">
+        <h3 data-i18n="diff_h">JPEG · AIQ v0.9 · JPEG XL yan yana</h3>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th data-i18n="d_col0">Bileşen</th><th>JPEG</th><th>AIQ v0.9</th><th>JPEG XL</th></tr></thead>
+            <tbody id="diffBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7. CODEC EVOLUTION v0.3 -> v0.9 -->
+  <section class="sec" id="yeni">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="evo_eyebrow">Sürüm Evrimi</div>
+        <h2 data-i18n="evo_h2">v0.3'ten v0.9'a neler değişti?</h2>
+      </div>
+    </div>
+    <div class="timeline" id="evoGrid"></div>
+  </section>
+
+  <!-- 8. 3-WAY VISUAL COMPARISON (AIQ v0.9 / JPEG / JPEG XL + DECISION MAP) -->
+  <section class="sec" id="karsilastir">
+    <div class="sec-head">
+      <div>
+        <div class="eyebrow" data-i18n="cmp_eyebrow">Görsel Kıyaslama</div>
+        <h2 data-i18n="cmp_h2">Gözle gör: AIQ v0.9 ↔ JPEG ↔ JPEG XL ve karar haritası</h2>
+      </div>
+    </div>
+    <div class="card">
+      <div class="cmp-bar">
+        <div class="seg" id="cmpPic"></div>
+        <div class="seg" id="cmpMode">
+          <button data-m="same_quality" aria-pressed="true" data-i18n="cm_sq">Aynı kalite (küçük dosya)</button>
+          <button data-m="same_size" aria-pressed="false" data-i18n="cm_ss">Aynı boyut (yüksek kalite)</button>
+        </div>
+        <div class="seg" id="cmpLeft">
+          <button data-l="jpeg" aria-pressed="true">JPEG</button>
+          <button data-l="jxl" aria-pressed="false" id="cmpJxlBtn">JPEG XL</button>
+          <button data-l="orig" aria-pressed="false" data-i18n="cm_orig">Orijinal</button>
+        </div>
+        <button class="ctrl" id="cmpMapBtn" type="button" aria-pressed="false" data-i18n="cm_map">AI karar haritası</button>
+        <button class="ctrl" id="cmpZoomBtn" type="button" aria-pressed="false">2×</button>
+        <label id="cmpOpWrap" style="display:none;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-2)">
+          <span data-i18n="cm_op">Harita:</span>
+          <input id="cmpOp" type="range" min="15" max="90" value="55" style="width:90px">
+        </label>
+      </div>
+      <div class="cmp-stage" id="cmpStage">
+        <img id="cmpImgA" alt="">
+        <div class="cmp-layer" id="cmpTop"><img id="cmpImgB" alt=""><img id="cmpImgM" alt="" style="position:absolute;inset:0;display:none"></div>
+        <div class="cmp-bar-line" id="cmpLine"></div>
+        <div class="cmp-knob" id="cmpKnob">↔</div>
+        <span class="cmp-tag" id="cmpTagA" style="left:10px"></span>
+        <span class="cmp-tag" id="cmpTagB" style="right:10px"></span>
+      </div>
+      <div id="cmpRamp" class="ramp-mini" style="display:none"></div>
+      <div class="cmp-stats" id="cmpStats"></div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <span data-i18n="foot_l">AIQ v0.9 (aiq_v5 · AIQ6) — Salih Hamza Güldiken · Tüm veriler --verify ile doğrulanmış docs/data/v09_*.json dosyalarından otomatik üretilir.</span>
+    <span><a href="https://github.com/salih-hamza/aiq-image-compression" target="_blank" rel="noopener">GitHub</a> · <a href="idea.html" data-i18n="nav_idea">Fikir · JXL</a> · <a id="foot-how" href="../nasil-calisir.html" data-i18n="nav_how">Nasıl çalışır</a> · <a href="learn.html" data-i18n="nav_learn">Öğren</a></span>
+  </div>
+</footer>
+
+<script src="v09_data.js"></script>
+<script src="pics/pics.js"></script>
+<script>
+(() => {
+  const DATA = window.AIQ_DATA || { datasets: {}, model: { evolution: [] } };
+  const PICS = window.PICS || [];
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+
+  // Path setup for /results/ (embedded app) vs GitHub Pages (/site/)
+  const inResults = location.pathname.includes('/results/');
+  if (inResults) {
+    $('#nav-app').style.display = '';
+    $('#nav-how').href = 'nasil-calisir.html';
+    $('#foot-how').href = 'nasil-calisir.html';
+  }
+
+  // Theme sync (shared aiqTheme)
+  const root = document.documentElement;
+  const savedTheme = localStorage.getItem('aiqTheme') || localStorage.getItem('aiq-tema');
+  if (savedTheme) root.dataset.theme = savedTheme;
+  else if (matchMedia('(prefers-color-scheme: dark)').matches) root.dataset.theme = 'dark';
+  $('#themeBtn').onclick = () => {
+    const t = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = t;
+    try { localStorage.setItem('aiqTheme', t); localStorage.setItem('aiq-tema', t); } catch {}
+    renderCurve();
+  };
+
+  // Language sync (shared aiqLang)
+  let lang = (localStorage.getItem('aiqLang') || ((navigator.language || '').toLowerCase().startsWith('tr') ? 'tr' : 'en')) === 'tr' ? 'tr' : 'en';
+  const L = (tr, en) => lang === 'tr' ? tr : en;
+  const loc = () => lang === 'tr' ? 'tr-TR' : 'en-US';
+  const nf = (x, d = 1) => x == null || Number.isNaN(x) ? '—' : Number(x).toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pct = (x, d = 1) => x == null || Number.isNaN(x) ? '—' : `${x > 0 ? '+' : '−'}${nf(Math.abs(x), d)}%`;
+  const KB = b => b >= 1048576 ? nf(b / 1048576, 2) + ' MB' : nf(b / 1024, 1) + ' KB';
+
+  const STR = {
+    nav_app: ['← Uygulama', '← App'],
+    nav_res: ['Sonuçlar', 'Results'],
+    nav_idea: ['Fikir · JXL', 'Idea · JXL'],
+    nav_how: ['Nasıl çalışır', 'How it works'],
+    nav_learn: ['Öğren', 'Learn'],
+    hero_eyebrow: ['AIQ v0.9 · aiq_v5 · AIQ6 · libjxl v0.13.0', 'AIQ v0.9 · aiq_v5 · AIQ6 · libjxl v0.13.0'],
+    hero_h1: ['Küçük bir sinir ağıyla blok başına niceleme', 'Per-block quantization guided by a tiny neural net'],
+    hero_lead: [
+      'Kodlayıcıdaki 19.912 parametreli ağ (<code>aiq_v5</code>) her 8×8 blok için 8 MS-SSIM ölçeğinden birini seçer; çözücüde sıfır yapay zekâ vardır ve her dosya bit-bit doğrulanır (<code>--verify</code>).',
+      'A 19,912-parameter encoder-only network (<code>aiq_v5</code>) picks one of 8 MS-SSIM quantization scales per 8×8 block; the decoder uses zero AI and every file is bit-exact verified (<code>--verify</code>).'
+    ],
+    b_ver: ['Sürüm v0.9 · Ağ aiq_v5 · Biçim AIQ6', 'Release v0.9 · Model aiq_v5 · Format AIQ6'],
+    b_params: ['19.912 parametre · 251 KB', '19,912 params · 251 KB'],
+    b_verify: ['--verify bit-bit doğrulama', '--verify bit-exact decode'],
+    vs_jpeg: ['vs JPEG', 'vs JPEG'],
+    vs_jxl: ['vs JPEG XL', 'vs JPEG XL'],
+    curve_eyebrow: ['Hız–Kalite Eğrileri', 'Rate–Distortion Curves'],
+    curve_h2: ['Eşit kalitede daha az bit, her veri setinde', 'Fewer bits at equal quality across every benchmark'],
+    rng_prac: ['Pratik aralık', 'Practical range'],
+    rng_full: ['Tam aralık', 'Full range'],
+    band_eyebrow: ['Kalite Bantları', 'Quality Bands'],
+    band_h2: ['Düşük, web, telefon ve yüksek kalitede kazanç', 'Savings across low, web, phone and high quality'],
+    model_eyebrow: ['Model Kartı', 'Model Card'],
+    model_h2: ['aiq_v5 — 19.912 parametreli blok karar ağı', 'aiq_v5 — 19,912-parameter block decision network'],
+    mc_id: ['Sürüm v0.9 · Ağ aiq_v5 · Biçim AIQ6', 'Release v0.9 · Model aiq_v5 · Format AIQ6'],
+    mc_dec0: ['Çözücüde 0 AI', '0 AI in decoder'],
+    ms_p: ['Parametre', 'Parameters'],
+    ms_ps: ['Tam bağlı 3 katman (ReLU)', '3 fully connected layers (ReLU)'],
+    ms_mac: ['Çarp-Topla / Blok', 'MACs / Block'],
+    ms_macs: ['12 MP\'de 5,54 G MAC (CPU)', '5.54 G MACs on 12 MP (CPU)'],
+    ms_sz: ['Ağırlık Dosyası', 'Weight File'],
+    ms_tbl: ['Niceleme Ailesi', 'Quantization Family'],
+    nn_h: ['Katman mimarisi ve kesin parametre hesabı', 'Layer architecture & exact parameter math'],
+    nn_in: ['Girdi özelliği', 'Input features'],
+    nn_out: ['Çıkış (argmax)', 'Outputs (argmax)'],
+    nn_sum_l: ['<b>Toplam:</b> 11.136 + 8.256 + 520 = <b>19.912 parametre</b> (19.712 çarp-topla + 200 sapma/bias)', '<b>Total:</b> 11,136 + 8,256 + 520 = <b>19,912 parameters</b> (19,712 MACs + 200 biases)'],
+    nn_sum_r: ['Yalnızca kodlayıcıda çalışır · Çözücü sadece 0..7 mod indeksini okur', 'Encoder-only · Decoder only reads the 0..7 mode index'],
+    feat_h: ['86 girdi özelliğinin bileşimi (<code>src/select.rs</code>)', '86 input features breakdown (<code>src/select.rs</code>)'],
+    f64: ['64', '64'],
+    f64_d: ['√(|DCT| / adım) — DC artık + 63 AC', '√(|DCT| / step) — DC residual + 63 AC'],
+    f4_d: ['kanal (Y/C), kalite q/100, parlaklık, genel doku', 'channel (Y/C), quality q/100, brightness, global texture'],
+    f18_d: ['sol (9) + üst (9) komşu mod one-hot', 'left (9) + above (9) neighbour mode one-hot'],
+    teach_h: ['Karma öğretmen ve eğitim (<code>aiq_v5</code>)', 'Mixed teacher & training (<code>aiq_v5</code>)'],
+    teach_p: [
+      '<b>Maliyet:</b> <code>J = D + λ·R</code>, <code>D = 0,55·(1−SSIM) + 0,45·SSE</code> (<code>AIQ_MIX=0,45</code>), <code>λ ∝ (adım²)^0,75 = adım^1,5</code>.<br><b>Veri:</b> 3.000 fotoğraf × 9 kalite (<code>q10..98</code>) ≈ <b>9 milyon blok</b>, <code>--strip 256 --cfl</code>.<br><b>Eğitim:</b> PyTorch (Colab L4), 15 dönem, AdamW + OneCycleLR, kayıp = beklenen pişmanlık + <code>0,1×CE</code>. Kodlamada <code>RDOQ λ=0,03</code>.',
+      '<b>Cost:</b> <code>J = D + λ·R</code>, <code>D = 0.55·(1−SSIM) + 0.45·SSE</code> (<code>AIQ_MIX=0.45</code>), <code>λ ∝ (step²)^0.75 = step^1.5</code>.<br><b>Data:</b> 3,000 photos × 9 qualities (<code>q10..98</code>) ≈ <b>9M blocks</b>, <code>--strip 256 --cfl</code>.<br><b>Training:</b> PyTorch (Colab L4), 15 epochs, AdamW + OneCycleLR, loss = expected regret + <code>0.1×CE</code>. Encoding uses <code>RDOQ λ=0.03</code>.'
+    ],
+    mev_h: ['Model nesilleri ve gerçek <code>aiq eval</code> doğrulaması', 'Model generations & real <code>aiq eval</code> verification'],
+    jxl_eyebrow: ['JPEG XL, Hız ve 4:4:4', 'JPEG XL, Speed & 4:4:4'],
+    jxl_h2: ['Tüm veri setlerinde v0.9 (aiq_v5) özeti', 'v0.9 (aiq_v5) summary across all datasets'],
+    abl_eyebrow: ['Ablasyon ve Yapay Zekânın Payı', 'Ablation & AI Share'],
+    abl_h2: ['Kazancın ne kadarı kodek araçlarından, ne kadarı yapay zekâdan?', 'How much comes from codec tools vs the neural network?'],
+    abl_wf_h: ['Kodak 24 adım adım katkı (vs JPEG BD-rate)', 'Kodak 24 step-by-step contribution (BD-rate vs JPEG)'],
+    diff_h: ['JPEG · AIQ v0.9 · JPEG XL yan yana', 'JPEG · AIQ v0.9 · JPEG XL side by side'],
+    d_col0: ['Bileşen', 'Component'],
+    evo_eyebrow: ['Sürüm Evrimi', 'Release Evolution'],
+    evo_h2: ['v0.3\'ten v0.9\'a neler değişti?', 'From v0.3 to v0.9'],
+    cmp_eyebrow: ['Görsel Kıyaslama', 'Visual Comparison'],
+    cmp_h2: ['Gözle gör: AIQ v0.9 ↔ JPEG ↔ JPEG XL ve karar haritası', 'See it yourself: AIQ v0.9 ↔ JPEG ↔ JPEG XL & decision map'],
+    cm_sq: ['Aynı kalite (küçük dosya)', 'Same quality (smaller file)'],
+    cm_ss: ['Aynı boyut (yüksek kalite)', 'Same size (higher quality)'],
+    cm_orig: ['Orijinal', 'Original'],
+    cm_map: ['AI karar haritası', 'AI decision map'],
+    cm_op: ['Harita:', 'Map:'],
+    foot_l: [
+      'AIQ v0.9 (aiq_v5 · AIQ6) — Salih Hamza Güldiken · Tüm veriler --verify ile doğrulanmış docs/data/v09_*.json dosyalarından otomatik üretilir.',
+      'AIQ v0.9 (aiq_v5 · AIQ6) — Salih Hamza Güldiken · All numbers are built automatically from --verify verified docs/data/v09_*.json files.'
+    ],
+  };
+
+  function applyStatic() {
+    document.documentElement.lang = lang;
+    document.title = L('AIQ v0.9 — Sonuçlar, Eğriler ve Model Kartı', 'AIQ v0.9 — Results, Curves & Model Card');
+    $('#langBtn').textContent = lang === 'tr' ? 'EN' : 'TR';
+    $$('[data-i18n]').forEach(el => {
+      const pair = STR[el.dataset.i18n];
+      if (pair) el.innerHTML = lang === 'tr' ? pair[0] : pair[1];
+    });
+  }
+
+  const DS_ORDER = ['tecnick', 'kodak', 'clic', 'fourk'].filter(k => DATA.datasets && DATA.datasets[k]);
+  const firstFull = ['clic', 'kodak', 'fourk', 'tecnick'].find(k => DATA.datasets[k] && !DATA.datasets[k].pending_curves && DATA.datasets[k].has_psnr_yuv) || DS_ORDER[0];
+  let heroDs = 'tecnick' in (DATA.datasets || {}) ? 'tecnick' : DS_ORDER[0];
+  let heroRef = 'jxl';
+  let curveDs = firstFull;
+  let curveMetric = 's2';
+  let curveRange = 'practical';
+  let bandDs = firstFull;
+  let bandRef = 'jpeg';
+  let bandMetric = 's2';
+
+  const SERIES_META = {
+    aiq_v5:     { tr: 'AIQ v0.9 (4:2:0)', en: 'AIQ v0.9 (4:2:0)', color: 'var(--ai)',    w: 3.0, dash: '' },
+    aiq_v5_444: { tr: 'AIQ v0.9 (4:4:4)', en: 'AIQ v0.9 (4:4:4)', color: 'var(--ai444)', w: 2.3, dash: '6 3' },
+    jxl:        { tr: 'JPEG XL (v0.13)',  en: 'JPEG XL (v0.13)',  color: 'var(--jxl)',   w: 2.6, dash: '' },
+    jpeg:       { tr: 'JPEG',             en: 'JPEG',             color: 'var(--jpeg)',  w: 2.2, dash: '' },
+    no_ai:      { tr: 'AI\'sız aynı kodek', en: 'Same codec, no AI', color: 'var(--tool)', w: 2.0, dash: '4 3' },
+    aiq_v4:     { tr: 'AIQ v0.8 (aiq_v4)', en: 'AIQ v0.8 (aiq_v4)', color: 'var(--hist)', w: 1.8, dash: '2 3' },
+    aiq_v3:     { tr: 'AIQ v0.6 (aiq_v3)', en: 'AIQ v0.6 (aiq_v3)', color: '#94a3b8',      w: 1.5, dash: '2 4' },
+  };
+  const activeSeries = new Set(['aiq_v5', 'aiq_v5_444', 'jxl', 'jpeg', 'no_ai', 'aiq_v4']);
+
+  function dsLabel(k) {
+    const d = DATA.datasets[k];
+    return d ? (lang === 'tr' ? d.label_tr : d.label_en) : k;
+  }
+
+  function makeDsButtons(container, cur, onPick) {
+    container.innerHTML = DS_ORDER.map(k => {
+      const d = DATA.datasets[k];
+      const dot = d.pending_curves ? ' ·' : '';
+      return `<button data-ds="${k}" aria-pressed="${k === cur}">${dsLabel(k)}${dot}</button>`;
+    }).join('');
+    container.querySelectorAll('button').forEach(b => b.onclick = () => onPick(b.dataset.ds));
+  }
+
+  // ---------- 1. HERO ----------
+  function renderHero() {
+    makeDsButtons($('#heroDs'), heroDs, k => { heroDs = k; renderHero(); });
+    $$('#heroRef button').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.dataset.ref === heroRef));
+      b.onclick = () => { heroRef = b.dataset.ref; renderHero(); };
+    });
+    const d = DATA.datasets[heroDs];
+    const row = (d && d.bd && d.bd[heroRef] && d.bd[heroRef].aiq_v5) || null;
+    const refName = heroRef === 'jxl' ? 'JPEG XL (v0.13)' : 'JPEG';
+    const cards = [
+      { k: 's2',       name: 'SSIMULACRA2', sub: L('Algısal (insan puanı)', 'Perceptual (human-tuned)') },
+      { k: 'ssim',     name: 'SSIM',        sub: L('Yapısal benzerlik', 'Structural similarity') },
+      { k: 'psnr_rgb', name: 'PSNR-RGB',    sub: L('Renkli piksel hatası', 'Full RGB pixel error') },
+      { k: 'psnr_yuv', name: 'PSNR-YUV',    sub: L('Parlaklık + renk ağırlıklı', 'Luma + chroma weighted') },
+    ];
+    $('#heroKpis').innerHTML = cards.map(c => {
+      const v = row ? row[c.k] : null;
+      const cls = v == null ? '' : v < 0 ? 'good' : 'bad';
+      return `<div class="kpi ${heroRef === 'jxl' ? 'jxl-mode' : ''}">
+        <div class="lbl">${c.name}</div>
+        <div class="val num ${cls}">${pct(v, 2)}</div>
+        <div class="sub">${c.sub} · ${L('vs ' + refName, 'vs ' + refName)}</div>
+      </div>`;
+    }).join('');
+    $('#heroNote').textContent = row
+      ? L(`${dsLabel(heroDs)}: ${d.images} görselde BD-rate (negatif = aynı kalitede daha küçük dosya). Kaynak: ${d.source}.`,
+          `${dsLabel(heroDs)}: BD-rate over ${d.images} images (negative = smaller files at equal quality). Source: ${d.source}.`)
+      : L(`${dsLabel(heroDs)} için v0.9 Colab ölçümü henüz bekleniyor.`, `v0.9 Colab benchmark for ${dsLabel(heroDs)} is pending.`);
+  }
+
+  // ---------- 2. INTERACTIVE RATE-DISTORTION CURVES ----------
+  const METRICS = {
+    s2:       { label: 'SSIMULACRA2', unit: '',    pracY: [25, 96],   dec: 1 },
+    ssim:     { label: 'SSIM',        unit: '',    pracY: [0.85, 1.0], dec: 4 },
+    psnr_rgb: { label: 'PSNR-RGB',    unit: ' dB', pracY: [28, 46],   dec: 2 },
+    psnr_yuv: { label: 'PSNR-YUV',    unit: ' dB', pracY: [30, 48],   dec: 2 },
+  };
+
+  function interpY(pts, x, field) {
+    if (!pts.length) return null;
+    if (x < pts[0].bpp || x > pts[pts.length - 1].bpp) return null;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (a.bpp <= x && x <= b.bpp) {
+        if (b.bpp === a.bpp) return a[field];
+        const t = (x - a.bpp) / (b.bpp - a.bpp);
+        return a[field] + t * (b[field] - a[field]);
+      }
+    }
+    return null;
+  }
+
+  function interpBppAtY(pts, y, field) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const ya = a[field], yb = b[field];
+      if ((ya <= y && y <= yb) || (yb <= y && y <= ya)) {
+        if (yb === ya) return a.bpp;
+        const t = (y - ya) / (yb - ya);
+        return a.bpp + t * (b.bpp - a.bpp);
+      }
+    }
+    return null;
+  }
+
+  function renderCurve() {
+    makeDsButtons($('#curveDs'), curveDs, k => { curveDs = k; renderCurve(); });
+    const d = DATA.datasets[curveDs];
+    const hasYuv = !!(d && d.has_psnr_yuv);
+    if (curveMetric === 'psnr_yuv' && !hasYuv) curveMetric = 's2';
+
+    $$('#curveMetric button').forEach(b => {
+      const dis = b.dataset.m === 'psnr_yuv' && !hasYuv;
+      b.disabled = dis;
+      b.setAttribute('aria-pressed', String(b.dataset.m === curveMetric));
+      b.onclick = () => { if (!dis) { curveMetric = b.dataset.m; renderCurve(); } };
+    });
+    $$('#curveRange button').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.dataset.r === curveRange));
+      b.onclick = () => { curveRange = b.dataset.r; renderCurve(); };
+    });
+
+    const svg = $('#curveSvg'), tip = $('#curveTip'), pend = $('#curvePending');
+    tip.classList.remove('on');
+
+    if (!d || d.pending_curves || !Object.keys(d.methods || {}).length) {
+      $('#curveSeries').innerHTML = '';
+      svg.innerHTML = `<text x="440" y="205" text-anchor="middle" fill="var(--muted)" font-size="15">${L('Bu veri setinin tam eğri noktaları Colab ölçümü tamamlanınca otomatik eklenecek.', 'Full curve points for this dataset will populate automatically once the Colab benchmark completes.')}</text>`;
+      pend.style.display = 'block';
+      pend.textContent = L('Şu an tam eğrisi hazır veri setine geçmek için yukarıdan Tecnick 40 seçebilirsin.', 'Select Tecnick 40 above to inspect complete v0.9 curves now.');
+      $('#curveHint').textContent = '';
+      return;
+    }
+    pend.style.display = 'none';
+
+    const avail = Object.keys(SERIES_META).filter(k => d.methods[k] && d.methods[k].points && d.methods[k].points.length);
+    $('#curveSeries').innerHTML = avail.map(k => {
+      const m = SERIES_META[k];
+      return `<button class="chip-toggle" data-s="${k}" aria-pressed="${activeSeries.has(k)}"><span class="dot" style="background:${m.color}"></span>${lang === 'tr' ? m.tr : m.en}</button>`;
+    }).join('');
+    $$('#curveSeries button').forEach(b => b.onclick = () => {
+      const k = b.dataset.s;
+      if (activeSeries.has(k) && activeSeries.size > 1) activeSeries.delete(k);
+      else activeSeries.add(k);
+      renderCurve();
+    });
+
+    const field = curveMetric;
+    const mInfo = METRICS[field];
+    const shown = avail.filter(k => activeSeries.has(k));
+    const series = shown.map(k => ({
+      key: k,
+      meta: SERIES_META[k],
+      pts: d.methods[k].points
+        .filter(p => p[field] != null && Number.isFinite(p[field]) && Number.isFinite(p.bpp))
+        .sort((a, b) => a.bpp - b.bpp),
+    })).filter(s => s.pts.length >= 2);
+
+    const allPts = series.flatMap(s => s.pts);
+    let xMin = 0, xMax = Math.max(...allPts.map(p => p.bpp));
+    let yMin = Math.min(...allPts.map(p => p[field])), yMax = Math.max(...allPts.map(p => p[field]));
+    if (curveRange === 'practical') {
+      xMax = Math.min(xMax, Math.max(1.8, Math.min(3.0, xMax * 0.78)));
+      yMin = Math.max(yMin, mInfo.pracY[0]);
+      yMax = Math.min(yMax, mInfo.pracY[1]);
+      if (field === 'ssim') yMax = 1.0;
+    }
+    const yPad = (yMax - yMin) * 0.05 || 1;
+    if (field !== 'ssim') yMax += yPad;
+    yMin -= yPad * 0.6;
+
+    const W = 880, H = 410, PL = 64, PR = 22, PT = 18, PB = 44;
+    const PW = W - PL - PR, PH = H - PT - PB;
+    const sx = x => PL + ((x - xMin) / Math.max(1e-9, xMax - xMin)) * PW;
+    const sy = y => PT + PH - ((y - yMin) / Math.max(1e-9, yMax - yMin)) * PH;
+
+    const gridColor = 'var(--line)';
+    const textColor = 'var(--muted)';
+    let html = `<defs><clipPath id="plotClip"><rect x="${PL}" y="${PT}" width="${PW}" height="${PH}"/></clipPath></defs>`;
+
+    // Grid lines
+    const nx = 6, ny = 5;
+    for (let i = 0; i <= ny; i++) {
+      const yv = yMin + (yMax - yMin) * (i / ny);
+      const yy = sy(yv);
+      html += `<line x1="${PL}" y1="${yy.toFixed(1)}" x2="${W - PR}" y2="${yy.toFixed(1)}" stroke="${gridColor}" stroke-dasharray="${i === 0 ? '' : '3 4'}"/>`;
+      html += `<text x="${PL - 9}" y="${(yy + 4).toFixed(1)}" text-anchor="end" fill="${textColor}" font-size="11.5" font-variant-numeric="tabular-nums">${nf(yv, field === 'ssim' ? 3 : field === 's2' ? 0 : 1)}</text>`;
+    }
+    for (let i = 0; i <= nx; i++) {
+      const xv = xMin + (xMax - xMin) * (i / nx);
+      const xx = sx(xv);
+      html += `<line x1="${xx.toFixed(1)}" y1="${PT}" x2="${xx.toFixed(1)}" y2="${H - PB}" stroke="${gridColor}" stroke-dasharray="${i === 0 ? '' : '3 4'}"/>`;
+      html += `<text x="${xx.toFixed(1)}" y="${H - PB + 18}" text-anchor="middle" fill="${textColor}" font-size="11.5" font-variant-numeric="tabular-nums">${nf(xv, 2)}</text>`;
+    }
+    // Axis titles
+    html += `<text x="${PL + PW / 2}" y="${H - 6}" text-anchor="middle" fill="var(--ink-2)" font-size="12.5" font-weight="600">${L('Dosya boyutu (bit / piksel — sola gittikçe daha küçük)', 'Bit rate (bits / pixel — left is smaller)')}</text>`;
+    html += `<text transform="translate(16,${PT + PH / 2}) rotate(-90)" text-anchor="middle" fill="var(--ink-2)" font-size="12.5" font-weight="600">${mInfo.label}${mInfo.unit} (${L('yukarı daha iyi', 'higher is better')})</text>`;
+
+    // Curves + points
+    html += `<g clip-path="url(#plotClip)">`;
+    for (const s of series) {
+      const dPath = s.pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.bpp).toFixed(1)},${sy(p[field]).toFixed(1)}`).join(' ');
+      html += `<path d="${dPath}" fill="none" stroke="${s.meta.color}" stroke-width="${s.meta.w}" ${s.meta.dash ? `stroke-dasharray="${s.meta.dash}"` : ''} stroke-linecap="round" stroke-linejoin="round"/>`;
+      for (const p of s.pts) {
+        const cx = sx(p.bpp), cy = sy(p[field]);
+        if (cx >= PL - 2 && cx <= W - PR + 2 && cy >= PT - 2 && cy <= H - PB + 2) {
+          html += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.1" fill="${s.meta.color}" stroke="var(--surface)" stroke-width="1.2"/>`;
+        }
+      }
+    }
+    html += `<line id="xhair" x1="0" y1="${PT}" x2="0" y2="${H - PB}" stroke="var(--ink)" stroke-width="1" stroke-dasharray="4 3" opacity="0"/>`;
+    html += `<g id="xdots"></g>`;
+    html += `</g>`;
+    html += `<rect id="hitArea" x="${PL}" y="${PT}" width="${PW}" height="${PH}" fill="transparent" style="cursor:crosshair"/>`;
+    svg.innerHTML = html;
+
+    const hit = $('#hitArea'), xh = $('#xhair'), xdots = $('#xdots');
+    const onMove = ev => {
+      const r = svg.getBoundingClientRect();
+      const vx = ((ev.clientX - r.left) / r.width) * W;
+      const bpp = Math.max(xMin, Math.min(xMax, xMin + ((vx - PL) / PW) * (xMax - xMin)));
+      const cx = sx(bpp);
+      xh.setAttribute('x1', cx); xh.setAttribute('x2', cx); xh.setAttribute('opacity', '0.55');
+
+      const rows = [];
+      let dotsHtml = '';
+      for (const s of series) {
+        const yv = interpY(s.pts, bpp, field);
+        if (yv == null) continue;
+        const near = s.pts.reduce((best, p) => Math.abs(p.bpp - bpp) < Math.abs(best.bpp - bpp) ? p : best, s.pts[0]);
+        rows.push({ s, yv, q: near.q });
+        dotsHtml += `<circle cx="${cx.toFixed(1)}" cy="${sy(yv).toFixed(1)}" r="4.8" fill="${s.meta.color}" stroke="#fff" stroke-width="1.6"/>`;
+      }
+      xdots.innerHTML = dotsHtml;
+      rows.sort((a, b) => b.yv - a.yv);
+
+      // Equal-quality bitrate delta at AIQ v0.9's quality
+      const aiRow = rows.find(r => r.s.key === 'aiq_v5');
+      let extra = '';
+      if (aiRow) {
+        const parts = [];
+        for (const [rk, rlbl] of [['jpeg', 'JPEG'], ['jxl', 'JXL']]) {
+          const rs = series.find(s => s.key === rk);
+          if (!rs) continue;
+          const rb = interpBppAtY(rs.pts, aiRow.yv, field);
+          if (rb && rb > 0) {
+            const delta = (bpp / rb - 1) * 100;
+            parts.push(`${rlbl}: <b class="${delta < 0 ? 'good' : 'bad'}">${pct(delta, 1)}</b>`);
+          }
+        }
+        if (parts.length) {
+          extra = `<div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted)">${L('Aynı kalitede AIQ v0.9 farkı:', 'AIQ v0.9 at equal quality:')}<br>${parts.join(' · ')}</div>`;
+        }
+      }
+      tip.innerHTML = `<div class="th">${nf(bpp, 2)} bpp · ${mInfo.label}</div>` +
+        rows.map(r => `<div class="tr"><span class="tn"><span class="dot" style="background:${r.s.meta.color};width:8px;height:8px;border-radius:50%;display:inline-block"></span>${lang === 'tr' ? r.s.meta.tr : r.s.meta.en}</span><span class="tv">${nf(r.yv, mInfo.dec)}${mInfo.unit}</span></div>`).join('') + extra;
+      tip.classList.add('on');
+    };
+    hit.onpointermove = onMove;
+    hit.onpointerleave = () => { xh.setAttribute('opacity', '0'); xdots.innerHTML = ''; tip.classList.remove('on'); };
+    $('#curveHint').textContent = L(
+      `Sol üst = daha yüksek kalite + daha küçük dosya. Fareyi grafiğin üzerinde gezdirerek her bpp değerinde eşit-kalite farkını görebilirsin. (${d.images} görsel, kaynak: ${d.source})`,
+      `Top-left = higher quality at smaller file size. Hover across the chart to inspect live equal-quality savings. (${d.images} images, source: ${d.source})`
+    );
+  }
+
+  // ---------- 3. QUALITY BANDS ----------
+  const BAND_NAMES = {
+    '10-40': ['q10–40 · Düşük', 'q10–40 · Low'],
+    '45-75': ['q45–75 · Web / Orta', 'q45–75 · Web / Medium'],
+    '78-90': ['q78–90 · Telefon / Yüksek', 'q78–90 · Phone / High'],
+    '91-97': ['q91–97 · Neredeyse kayıpsız', 'q91–97 · Near-lossless'],
+  };
+  function renderBands() {
+    makeDsButtons($('#bandDs'), bandDs, k => { bandDs = k; renderBands(); });
+    $$('#bandRef button').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.dataset.ref === bandRef));
+      b.onclick = () => { bandRef = b.dataset.ref; renderBands(); };
+    });
+    $$('#bandMetric button').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.dataset.m === bandMetric));
+      b.onclick = () => { bandMetric = b.dataset.m; renderBands(); };
+    });
+    const d = DATA.datasets[bandDs];
+    const grid = $('#bandGrid'), note = $('#bandNote');
+    const src = d ? (bandRef === 'jxl' ? d.bands_vs_jxl : d.bands_vs_jpeg) : null;
+    if (!d || !src || !Object.keys(src).length) {
+      grid.innerHTML = `<div class="pending-note" style="grid-column:1/-1">${L('Bu veri setinin kalite bandı verileri Colab ölçümüyle birlikte dolacak.', 'Quality band breakdown for this dataset will populate once the Colab run completes.')}</div>`;
+      note.textContent = '';
+      return;
+    }
+    const keys = (bandRef === 'jpeg' ? ['aiq_v5', 'aiq_v5_444', 'jxl', 'no_ai'] : ['aiq_v5', 'aiq_v5_444', 'no_ai']).filter(k => src[k]);
+    const bandOrder = ['10-40', '45-75', '78-90', '91-97'];
+    const nField = bandMetric === 's2' ? 'n_s2' : bandMetric === 'ssim' ? 'n_ssim' : 'n_psnr';
+
+    grid.innerHTML = bandOrder.map(bk => {
+      const items = keys.map(mk => {
+        const row = (src[mk] || []).find(r => r.band === bk);
+        return row ? { mk, val: row[bandMetric], n: row[nField] } : null;
+      }).filter(Boolean);
+      const maxAbs = Math.max(25, ...items.map(i => Math.abs(i.val || 0)));
+      const refN = items.find(i => i.mk === 'aiq_v5')?.n;
+      return `<div class="band-row">
+        <div class="band-head"><b>${L(BAND_NAMES[bk][0], BAND_NAMES[bk][1])}</b><span>${refN != null ? `n = ${refN}/${d.images}` : ''}</span></div>
+        ${items.map(it => {
+          const meta = SERIES_META[it.mk];
+          const w = it.val == null ? 0 : Math.min(100, Math.abs(it.val) / maxAbs * 100);
+          const col = it.val != null && it.val > 0 ? 'var(--bad)' : meta.color;
+          return `<div class="bar-item">
+            <span style="color:var(--ink-2);font-weight:600">${lang === 'tr' ? meta.tr : meta.en}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${w.toFixed(1)}%;background:${col}"></div></div>
+            <span class="bar-val ${it.val != null && it.val < 0 ? 'good' : it.val != null && it.val > 0 ? 'bad' : ''}">${pct(it.val, 1)}</span>
+          </div>`;
+        }).join('')}
+      </div>`;
+    }).join('');
+    note.textContent = L(
+      `Her bant JPEG'in ilgili kalite aralığıyla tanımlanır; negatif değerler ${bandRef === 'jxl' ? 'JPEG XL' : 'JPEG'}'e göre daha küçük dosya demektir. Düşük bantta (q10-40) JPEG XL'ın en düşük q5 ayarı bile bazı görsellerde JPEG q10'un üstünde kaldığı için çakışan görsel sayısı (n) ayrıca gösterilir.`,
+      `Each band is defined by JPEG's quality interval; negative values mean smaller files than ${bandRef === 'jxl' ? 'JPEG XL' : 'JPEG'}. In q10–40, JPEG XL's lowest q5 already exceeds JPEG q10 on some photos, so overlapping image count n is reported transparently.`
+    );
+  }
+
+  // ---------- 4. MODEL EVOLUTION & EVAL TABLE ----------
+  function renderModelEval() {
+    const ev = DATA.model_eval && DATA.model_eval.models ? DATA.model_eval.models : {};
+    const rows = (DATA.model && DATA.model.evolution) || [];
+    $('#modelEvalTable').innerHTML = `<table>
+      <thead><tr>
+        <th>${L('Model', 'Model')}</th>
+        <th>${L('Kodek Sürümü', 'Codec')}</th>
+        <th>${L('Mimari', 'Architecture')}</th>
+        <th class="n">${L('Parametre', 'Params')}</th>
+        <th class="n">${L('Boyut', 'Size')}</th>
+        <th>${L('Tablo Ailesi', 'Tables')}</th>
+        <th class="n">${L('Oracle Uyumu', 'Oracle Match')}</th>
+        <th class="n">${L('Pişmanlık (bit/blok)', 'Regret (bits/blk)')}</th>
+      </tr></thead>
+      <tbody>${rows.map(r => {
+        const info = ev[r.model];
+        const agree = info && info.oracle_agree_pct != null ? `%${nf(info.oracle_agree_pct, 1)}` : L('Colab bekleniyor', 'Pending Colab');
+        const bf = info && info.best_fixed ? info.best_fixed : null;
+        const reg = info && info.regret_bits_per_block != null
+          ? `${nf(info.regret_bits_per_block, 3)}${bf ? ` <span class="muted">(${L('sabit', 'fixed')}: ${nf(bf.regret, 2)})</span>` : ''}`
+          : '—';
+        return `<tr class="${r.model === 'aiq_v5' ? 'hi' : ''}">
+          <td><code>${r.model}</code></td>
+          <td>${r.codec}</td>
+          <td class="mono">${r.arch}</td>
+          <td class="n">${nf(r.params, 0)}</td>
+          <td class="n">${r.kb} KB</td>
+          <td>${r.tables}</td>
+          <td class="n">${agree}</td>
+          <td class="n">${reg}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table>` + (ev.aiq_v5 ? `<p class="muted" style="margin:8px 0 0">${L(`Kodak 24 + CLIC 100 üzerinden ${nf(ev.aiq_v5.samples, 0)} görülmemiş blokta ölçüldü; her model kendi tablo ailesi ve öğretmenine karşı değerlendirilir. aiq_v5, en iyi tek sabit tabloya göre pişmanlığı ${(ev.aiq_v5.best_fixed.regret / ev.aiq_v5.regret_bits_per_block).toFixed(1)}× azaltır.`, `Measured on ${nf(ev.aiq_v5.samples, 0)} unseen blocks (Kodak 24 + CLIC 100); each model is evaluated against its own table set and teacher. aiq_v5 cuts regret ${(ev.aiq_v5.best_fixed.regret / ev.aiq_v5.regret_bits_per_block).toFixed(1)}× vs the best single fixed table.`)}</p>` : '');
+  }
+
+  // ---------- 5. ALL DATASETS + TURNAROUND + SPEED ----------
+  function renderSummaryTables() {
+    const rows = DS_ORDER.map(k => {
+      const d = DATA.datasets[k];
+      const bj = d.bd?.jpeg?.aiq_v5;
+      const bx = d.bd?.jxl?.aiq_v5;
+      const bx444 = d.bd?.jxl?.aiq_v5_444;
+      const fmtC = v => v == null ? '<td class="n">—</td>' : `<td class="n ${v < 0 ? 'good' : 'bad'}">${pct(v, 2)}</td>`;
+      return `<tr>
+        <td><b>${dsLabel(k)}</b><div class="muted">${d.images || '?'} ${L('görsel', 'images')}</div></td>
+        ${fmtC(bj?.psnr_yuv)}${fmtC(bj?.psnr_rgb)}${fmtC(bj?.ssim)}${fmtC(bj?.s2)}
+        ${fmtC(bx?.psnr_yuv)}${fmtC(bx?.psnr_rgb)}${fmtC(bx?.ssim)}${fmtC(bx?.s2)}
+        ${fmtC(bx444?.s2)}
+      </tr>`;
+    }).join('');
+
+    $('#allDatasetsTable').innerHTML = `<table>
+      <thead>
+        <tr>
+          <th rowspan="2">${L('Veri Seti', 'Dataset')}</th>
+          <th colspan="4" class="n" style="text-align:center;border-bottom:2px solid var(--jpeg)">vs JPEG (BD-rate)</th>
+          <th colspan="4" class="n" style="text-align:center;border-bottom:2px solid var(--jxl)">vs JPEG XL v0.13 (BD-rate)</th>
+          <th class="n" style="border-bottom:2px solid var(--ai444)">4:4:4 vs JXL</th>
+        </tr>
+        <tr>
+          <th class="n">PSNR-YUV</th><th class="n">PSNR-RGB</th><th class="n">SSIM</th><th class="n">SSIM2</th>
+          <th class="n">PSNR-YUV</th><th class="n">PSNR-RGB</th><th class="n">SSIM</th><th class="n">SSIM2</th>
+          <th class="n">SSIM2</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+
+    const h8k = DATA.historical?.v08_kodak_vs_jxl;
+    const v9k = DATA.datasets?.kodak?.bd?.jxl?.aiq_v5;
+    $('#turnaroundBox').innerHTML = `<h3>${L('v0.8 (aiq_v4) → v0.9 (aiq_v5) sıçraması', 'The v0.8 (aiq_v4) → v0.9 (aiq_v5) leap')}</h3>
+      <p class="muted" style="margin:0 0 8px">${L('v0.8 yalnızca SSIM öğretmeni ve PSNR-HVS tablolarıyla Kodak\'ta PSNR-RGB\'de JPEG XL\'ın %12,6 gerisindeydi. v0.9\'da karma öğretmen (AIQ_MIX=0,45), MS-SSIM tabloları, CfL ve RDOQ bir araya gelince tablo tersine döndü:', 'With a pure-SSIM teacher and PSNR-HVS tables, v0.8 lagged JPEG XL by +12.6% in PSNR-RGB on Kodak. Combining the mixed teacher (AIQ_MIX=0.45), MS-SSIM tables, CfL and RDOQ in v0.9 reversed every metric:')}</p>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Kodak 24 vs JXL</th><th class="n">PSNR-YUV</th><th class="n">PSNR-RGB</th><th class="n">SSIM</th><th class="n">SSIM2</th></tr></thead>
+        <tbody>
+          <tr><td>v0.8 (<code>aiq_v4</code>)</td><td class="n bad">${pct(h8k?.psnr_yuv, 2)}</td><td class="n bad">${pct(h8k?.psnr, 2)}</td><td class="n bad">${pct(h8k?.ssim, 2)}</td><td class="n good">${pct(h8k?.s2, 2)}</td></tr>
+          <tr class="hi"><td>v0.9 (<code>aiq_v5</code>)</td><td class="n good">${pct(v9k?.psnr_yuv, 2)}</td><td class="n good">${pct(v9k?.psnr_rgb, 2)}</td><td class="n good">${pct(v9k?.ssim, 2)}</td><td class="n good">${pct(v9k?.s2, 2)}</td></tr>
+        </tbody>
+      </table></div>`;
+
+    // Clean median speed table on 4K (where 256-row parallel strips engage fully) plus Tecnick note
+    const spDsKey = ['fourk', 'tecnick', 'clic', 'kodak'].find(k => DATA.datasets[k] && !DATA.datasets[k].pending_curves && DATA.datasets[k].methods?.aiq_v5);
+    const spDs = spDsKey ? DATA.datasets[spDsKey] : null;
+    const spRows = spDs ? ['jpeg', 'jxl', 'aiq_v5', 'aiq_v5_444'].filter(k => spDs.methods[k]).map(k => {
+      const m = spDs.methods[k];
+      return `<tr class="${k === 'aiq_v5' ? 'hi' : ''}"><td>${lang === 'tr' ? SERIES_META[k].tr : SERIES_META[k].en}</td><td class="n">${nf(m.enc_ms_mp, 0)} ms/MP</td><td class="n">${nf(m.dec_ms_mp, 0)} ms/MP</td></tr>`;
+    }).join('') : '';
+    $('#speedBox').innerHTML = `<h3>${L('Kodlama ve açma hızı (medyan, q40–95)', 'Encode & decode speed (median, q40–95)')}</h3>
+      <p class="muted" style="margin:0 0 8px">${spDs ? L(`${dsLabel(spDsKey)} (256 satırlı paralel şeritler, uyku sıçramaları ayıklanmış). 4K fotoğraflarda AIQ v0.9 hem sıkıştırmada hem açmada cjxl -e 7 ile başa baş/öndedir.`, `${dsLabel(spDsKey)} (256-row parallel strips, CPU sleep spikes filtered). On 4K photos AIQ v0.9 matches/edges cjxl -e 7 in both encode and decode.`) : ''}</p>
+      <div class="tbl-wrap"><table><thead><tr><th>${L('Yöntem', 'Method')}</th><th class="n">${L('Sıkıştırma', 'Encode')}</th><th class="n">${L('Açma', 'Decode')}</th></tr></thead><tbody>${spRows}</tbody></table></div>`;
+  }
+
+  // ---------- 6. ABLATION & DIFFERENCES ----------
+  function renderAblation() {
+    const box = $('#ablationBox');
+    const abl = DATA.ablation;
+    if (!abl || !abl.steps || !abl.steps.length) {
+      box.innerHTML = `<div class="pending-note">${L('Kodak 24 adım adım ablasyon (AI\'sız kodek vs aiq_v5 + RDOQ izolasyonu) Colab ölçümü tamamlanınca otomatik çizilecek.', 'Kodak 24 step-by-step ablation (no-AI codec vs aiq_v5 + isolated RDOQ) will populate automatically from the Colab run.')}</div>`;
+    } else {
+      const maxAbs = Math.max(35, ...abl.steps.map(s => Math.abs(s.s2 ?? s.ssim)));
+      box.innerHTML = `<p class="muted" style="margin:0 0 8px">${L('SSIMULACRA2 BD-rate (vs JPEG) — turuncu = klasik kodek araçları, yeşil = aiq_v5 sinir ağı.', 'SSIMULACRA2 BD-rate vs JPEG — orange = classic codec tools, green = aiq_v5 neural net.')}</p>` +
+        abl.steps.map(s => {
+          const val = s.s2 != null ? s.s2 : s.ssim;
+          const w = Math.min(100, Math.abs(val) / maxAbs * 100);
+          return `<div class="wf-row">
+            <span>${lang === 'tr' ? s.label_tr : s.label_en}</span>
+            <div class="wf-track"><div class="wf-fill" style="width:${w.toFixed(1)}%;background:${s.kind === 'ai' ? 'var(--ai)' : 'var(--tool)'}"></div></div>
+            <span class="bar-val ${val < 0 ? 'good' : ''}">${pct(val, 1)}</span>
+          </div>`;
+        }).join('') +
+        (abl.ai_share ? `<p class="muted" style="margin:10px 0 0">${L(`Aynı v0.9 kodekte sadece aiq_v5 yapay zekâ seçiminin ek katkısı: SSIM2 <b>${pct(abl.ai_share.ai_delta_pp.s2, 2)}</b>, SSIM <b>${pct(abl.ai_share.ai_delta_pp.ssim, 2)}</b>, PSNR-RGB <b>${pct(abl.ai_share.ai_delta_pp.psnr_rgb, 2)}</b>.`, `Isolated contribution of aiq_v5 block selection inside the identical v0.9 codec: SSIM2 <b>${pct(abl.ai_share.ai_delta_pp.s2, 2)}</b>, SSIM <b>${pct(abl.ai_share.ai_delta_pp.ssim, 2)}</b>, PSNR-RGB <b>${pct(abl.ai_share.ai_delta_pp.psnr_rgb, 2)}</b>.`)}</p>` : '');
+    }
+
+    const diffRows = [
+      [['Renk ve örnekleme', 'Color & sampling'], 'YCbCr 4:2:0', 'YCbCr 4:2:0 / 4:4:4 + CfL', 'XYB + CfL'],
+      [['Dönüşüm blokları', 'Transform blocks'], '8×8 DCT', '8×8, 16×16, 32×32 DCT (RDO)', '8×8 .. 256×256 + dikdörtgen'],
+      [['Niceleme seçimi', 'Quantization'], L('Tek sabit tablo', '1 fixed table'), L('aiq_v5 (19.912 param) → MS-SSIM × 8 + RDOQ', 'aiq_v5 (19,912 params) → MS-SSIM × 8 + RDOQ'), 'Butteraugli AQ alanı'],
+      [['Tahmin', 'Prediction'], 'DC farkı', 'Komşu DC + AC işaret + CfL', 'DC + AC + CfL'],
+      [['Entropi kodlayıcı', 'Entropy coder'], 'Huffman', L('Bağlam uyarlamalı ikili aralık (256 şerit)', 'Context-adaptive binary range (256 strips)'), 'rANS + bağlam kümeleme'],
+      [['Çözücü filtreleri', 'Decoder filters'], L('Yok', 'None'), L('Gradyan + ince DC + EPF + deblock (0 AI)', 'Gradient + fine DC + EPF + deblock (0 AI)'), 'EPF + Gaborish'],
+      [['Kayıpsız / HDR', 'Lossless / HDR'], L('Hayır', 'No'), L('Yalnızca kayıplı sRGB (ICC→sRGB)', 'Lossy sRGB (ICC→sRGB)'), L('Evet (Modular + HDR)', 'Yes (Modular + HDR)')],
+    ];
+    $('#diffBody').innerHTML = diffRows.map(r => `<tr><td><b>${L(r[0][0], r[0][1])}</b></td><td>${r[1]}</td><td style="color:var(--ai);font-weight:600">${r[2]}</td><td>${r[3]}</td></tr>`).join('');
+  }
+
+  // ---------- 7. EVOLUTION TIMELINE v0.3 -> v0.9 ----------
+  function renderEvo() {
+    const items = [
+      { v: 'v0.3', t: ['İlk çalışan AIQ', 'First working AIQ'], p: ['AIQ1/2, 8×8 DCT, uyarlamalı ikili aralık kodlayıcı ve 7.912 parametreli aiq_v3 (flat × 8) modeli.', 'AIQ1/2, 8×8 DCT, adaptive binary range coder and 7,912-param aiq_v3 (flat × 8).'] },
+      { v: 'v0.4', t: ['16×16 blok + Deblock', '16×16 blocks + Deblock'], p: ['Düz bölgelerde 16×16 DCT ve blok sınırlarında kenar koruyucu blok izi temizleme (AIQ3).', '16×16 DCT on smooth regions and decoder-side deblocking filter (AIQ3).'] },
+      { v: 'v0.5', t: ['32×32 + EPF + aiq_v4', '32×32 + EPF + aiq_v4'], p: ['32×32 bloklar, kenar koruyan filtre (EPF), 19.912 parametreli 86→128→64→8 mimarisi ve PSNR-HVS tabloları.', '32×32 blocks, edge-preserving filter (EPF), 19,912-param 86→128→64→8 MLP and PSNR-HVS tables.'] },
+      { v: 'v0.6 – v0.7', t: ['Gradyan + İnce DC + AIQ6', 'Gradient + Fine DC + AIQ6'], p: ['Çözücüde gradyan geri kazanımı, büyük bloklarda ince DC, 256 satırlık paralel şeritler, komşu bağlamları ve AC işaret tahmini.', 'Decoder gradient restoration, fine DC on big blocks, 256-row parallel strips, neighbour contexts & AC sign prediction.'] },
+      { v: 'v0.8', t: ['Masaüstü + 4:4:4 + JXL', 'Desktop + 4:4:4 + JXL'], p: ['Yerel egui masaüstü uygulaması, 4:4:4 tam renk seçeneği, ICC/EXIF desteği ve libjxl v0.13.0 kıyaslaması.', 'Native egui desktop app, 4:4:4 full chroma, ICC/EXIF support and bundled libjxl v0.13.0 comparison.'] },
+      { v: 'v0.9 (Güncel)', t: ['aiq_v5 + MS-SSIM + CfL + RDOQ', 'aiq_v5 + MS-SSIM + CfL + RDOQ'], p: ['Karma öğretmen (0,55 SSIM + 0,45 SSE), MS-SSIM × 8 tabloları, CfL ve RDOQ (0,03): tüm 4 metrikte JPEG XL önünde!', 'Mixed teacher (0.55 SSIM + 0.45 SSE), MS-SSIM × 8 tables, CfL & RDOQ (0.03): ahead of JPEG XL across all 4 metrics!'], latest: true },
+    ];
+    $('#evoGrid').innerHTML = items.map(it => `<div class="mile ${it.latest ? 'latest' : ''}">
+      <div class="ver">${it.v}</div>
+      <h3>${L(it.t[0], it.t[1])}</h3>
+      <p>${L(it.p[0], it.p[1])}</p>
+    </div>`).join('');
+  }
+
+  // ---------- 8. 3-WAY VISUAL COMPARISON + DECISION MAP ----------
+  let cPic = 0, cMode = 'same_quality', cLeft = 'jpeg', cMap = false, cZoom = false, cSplit = 50;
+  const RAMP_HEX = ['#286eff', '#28bee6', '#28c850', '#a0d728', '#fad21e', '#fa8c1e', '#eb3228', '#aa28a0'];
+  const RAMP_INK = ['#fff', '#0b1220', '#0b1220', '#0b1220', '#0b1220', '#0b1220', '#fff', '#fff'];
+  const RAMP_SC = ['0.5', '0.7', '0.9', '1.2', '1.6', '2.1', '2.8', '3.7'];
+
+  function setCmpSplit(p) {
+    cSplit = Math.max(0, Math.min(100, p));
+    $('#cmpTop').style.clipPath = `inset(0 0 0 ${cSplit}%)`;
+    $('#cmpLine').style.left = cSplit + '%';
+    $('#cmpKnob').style.left = cSplit + '%';
+  }
+
+  function renderCmp() {
+    if (!PICS.length) return;
+    const p = PICS[cPic] || PICS[0];
+    const hasJxl = !!(p.jxl_same_quality || p.jxl_same_size);
+    const hasMap = !!p.map;
+    if (cLeft === 'jxl' && !hasJxl) cLeft = 'jpeg';
+    $('#cmpJxlBtn').style.display = hasJxl ? '' : 'none';
+    $('#cmpMapBtn').style.display = hasMap ? '' : 'none';
+
+    $('#cmpPic').innerHTML = PICS.map((x, i) => `<button data-i="${i}" aria-pressed="${i === cPic}">${x.img}</button>`).join('');
+    $$('#cmpPic button').forEach(b => b.onclick = () => { cPic = +b.dataset.i; renderCmp(); });
+    $$('#cmpMode button').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.m === cMode)); b.onclick = () => { cMode = b.dataset.m; renderCmp(); }; });
+    $$('#cmpLeft button').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.l === cLeft)); b.onclick = () => { cLeft = b.dataset.l; renderCmp(); }; });
+
+    $('#cmpMapBtn').setAttribute('aria-pressed', String(cMap));
+    $('#cmpZoomBtn').setAttribute('aria-pressed', String(cZoom));
+    $('#cmpOpWrap').style.display = cMap && hasMap ? 'inline-flex' : 'none';
+    $('#cmpRamp').style.display = cMap && hasMap ? 'flex' : 'none';
+
+    const ai = p[cMode];
+    const jxl = cMode === 'same_quality' ? p.jxl_same_quality : p.jxl_same_size;
+    const leftObj = cLeft === 'orig' ? { file: p.orig, label: L('Orijinal', 'Original') }
+      : cLeft === 'jxl' && jxl ? { file: jxl.file, label: `JPEG XL · ${KB(jxl.bytes)}` }
+      : { file: p.jpeg.file, label: `JPEG q${p.jpeg.q || 85} · ${KB(p.jpeg.bytes)}` };
+
+    const st = $('#cmpStage');
+    st.style.aspectRatio = `${p.w} / ${p.h}`;
+    st.classList.toggle('zoom2', cZoom);
+    $('#cmpImgA').src = 'pics/' + leftObj.file;
+    $('#cmpImgB').src = 'pics/' + ai.file;
+    $('#cmpTagA').textContent = leftObj.label;
+    $('#cmpTagB').textContent = `AIQ v0.9 · ${KB(ai.bytes)}`;
+
+    const imM = $('#cmpImgM');
+    if (cMap && hasMap) {
+      imM.style.display = 'block';
+      imM.src = 'pics/' + p.map;
+      imM.style.opacity = (+$('#cmpOp').value / 100).toFixed(2);
+      $('#cmpRamp').innerHTML = `<span class="muted" style="margin-right:4px">${L('ince', 'fine')}</span>` +
+        RAMP_SC.map((s, i) => `<div style="background:${RAMP_HEX[i]};color:${RAMP_INK[i]}">${s}</div>`).join('') +
+        `<span class="muted" style="margin-left:4px">${L('kaba', 'coarse')}</span>`;
+    } else {
+      imM.style.display = 'none';
+    }
+
+    const card = (title, col, obj, refBytes) => {
+      if (!obj) return '';
+      const diff = refBytes ? ((obj.bytes / refBytes - 1) * 100) : null;
+      return `<div class="card-sub" style="border-top:3px solid ${col}">
+        <div style="font-size:12px;font-weight:700;color:var(--muted)">${title}</div>
+        <div style="font-size:20px;font-weight:800;margin:2px 0" class="num">${KB(obj.bytes)} ${diff != null ? `<span class="${diff < 0 ? 'good' : 'bad'}" style="font-size:13px">${pct(diff, 1)}</span>` : ''}</div>
+        <div class="muted num">SSIM ${nf(obj.ssim, 4)} · PSNR ${nf(obj.psnr, 2)} dB${obj.s2 != null ? ` · SSIM2 ${nf(obj.s2, 1)}` : ''}</div>
+      </div>`;
+    };
+    $('#cmpStats').innerHTML =
+      card(`JPEG (q${p.jpeg.q || 85})`, 'var(--jpeg)', p.jpeg, null) +
+      (jxl ? card(`JPEG XL (q${jxl.q})`, 'var(--jxl)', jxl, p.jpeg.bytes) : '') +
+      card(`AIQ v0.9 (${ai.q ? 'q' + ai.q : cMode})`, 'var(--ai)', ai, p.jpeg.bytes);
+    setCmpSplit(cSplit);
+  }
+
+  $('#cmpMapBtn').onclick = () => { cMap = !cMap; renderCmp(); };
+  $('#cmpZoomBtn').onclick = () => { cZoom = !cZoom; renderCmp(); };
+  $('#cmpOp').oninput = e => { $('#cmpImgM').style.opacity = (+e.target.value / 100).toFixed(2); };
+  let cmpDrag = false;
+  $('#cmpStage').addEventListener('pointerdown', e => {
+    cmpDrag = true;
+    $('#cmpStage').setPointerCapture(e.pointerId);
+    const r = $('#cmpStage').getBoundingClientRect();
+    setCmpSplit((e.clientX - r.left) / r.width * 100);
+  });
+  $('#cmpStage').addEventListener('pointermove', e => {
+    if (!cmpDrag) return;
+    const r = $('#cmpStage').getBoundingClientRect();
+    setCmpSplit((e.clientX - r.left) / r.width * 100);
+  });
+  $('#cmpStage').addEventListener('pointerup', () => { cmpDrag = false; });
+
+  function renderAll() {
+    applyStatic();
+    renderHero();
+    renderCurve();
+    renderBands();
+    renderModelEval();
+    renderSummaryTables();
+    renderAblation();
+    renderEvo();
+    renderCmp();
+  }
+
+  $('#langBtn').onclick = () => {
+    lang = lang === 'tr' ? 'en' : 'tr';
+    try { localStorage.setItem('aiqLang', lang); } catch {}
+    renderAll();
+  };
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

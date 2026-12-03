@@ -1,54 +1,68 @@
-AIQ - AI-guided photo compression
-=================================
+AIQ v0.9 (aiq_v5 / AIQ6) — AI-guided photo compression
+======================================================
 
 ENGLISH
 
 Install
-  - Windows: run AIQ-Setup-windows-x64.exe (no administrator rights needed).
+  - Windows: run AIQ-Setup-windows-x64.exe (no administrator rights needed; includes
+    bundled official libjxl v0.13.0 cjxl/djxl for JPEG XL comparison).
     If SmartScreen warns "unknown publisher": More info -> Run anyway.
-  - macOS:   open AIQ-macos.dmg and drag AIQ into Applications. The first start shows a
-    warning (the app is not signed yet): System Settings -> Privacy & Security ->
-    "Open Anyway". Or in Terminal:  xattr -dr com.apple.quarantine /Applications/AIQ.app
-  - Linux:   unpack aiq-linux-x64.tar.gz and run:  sh install.sh
+  - macOS:   open AIQ-macos.dmg and drag AIQ into Applications (universal Apple silicon +
+    Intel, includes bundled libjxl v0.13.0). On first start: System Settings ->
+    Privacy & Security -> "Open Anyway" (or: xattr -dr com.apple.quarantine /Applications/AIQ.app).
+  - Linux:   unpack aiq-linux-x64.tar.gz and run: sh install.sh
+    (Optional JPEG XL comparison: install libjxl or set AIQ_JXL_BIN.)
 
-Use
-  - Double-click any .aiq file: it opens in AIQ.
-  - Start AIQ (Start menu / Applications / app menu) and drop a photo (PNG or JPG) on the
-    window, or use "Open...". AIQ compresses it right away.
-  - "Quality" works like JPEG quality: AIQ makes the smallest file that looks at least as
-    good as a JPEG at that quality. The bottom bar shows both sizes.
-  - "AIQ" / "Original" switches the view (or hold Space). Mouse wheel or pinch: zoom.
-    Drag: move. Double-click: fit to window.
-  - "Save .aiq..." saves the compressed file; "Save PNG..." saves the decoded picture.
-  - Windows: right-click a PNG/JPG -> "Compress with AIQ".
+Use (Desktop App & Browser App `aiq serve`)
+  - Double-click any .aiq file: it opens directly in AIQ.
+  - Drop a photo (PNG or JPG), use "Open...", or click any built-in 4K / Kodak sample photo.
+  - Pick Quality (10-100%, or presets: Web 70%, Phone 85%, High 90%, Near-lossless 95%).
+  - Pick Mode: "Same quality, smallest file" (match by SSIM or PSNR) or "Same size, best quality".
+  - Pick Search speed: Very fast (one-shot ~160 sample tiles), Fast, or Exact.
+  - Pick Color: Standard (4:2:0) for photos, or Full color (4:4:4) for sharp colored text/UI.
+  - Pick Compare with: JPEG or JPEG XL (when cjxl/djxl are bundled/available).
+  - Press Create (or Enter) to compress and compare.
+  - View modes: Reference <-> AI, Original <-> AI, or "The AI's decisions" (8-colour
+    per-block quantization map with photo opacity slider). Hold Space to peek at the original.
+    Mouse wheel / pinch zooms; drag pans; double-click zooms/fits.
+  - Save .aiq... / Download AIQ saves the AIQ6 file; Save PNG... exports the decoded image.
+  - Browser app (`aiq serve`): open /results/ for interactive v0.9 curves, model card and
+    /results/nasil-calisir.html for the interactive explainer.
 
-Everything runs on your own computer; photos are never uploaded anywhere.
+Everything runs 100% locally on your computer; photos are never uploaded anywhere.
 
-Command line (portable zip):  aiq encode photo.png photo.aiq --q 80
-                              aiq decode photo.aiq photo.png
-                              aiq serve      (browser version)
+Command line:
+  aiq encode photo.png photo.aiq --q 85 --metric ssim --k 0.08 --strip 256 --deblock --big --big32 --epf --grad --dcfine --cfl --tables "msssim:0.5,msssim:0.7,msssim:0.9,msssim:1.2,msssim:1.6,msssim:2.1,msssim:2.8,msssim:3.7" --mode model=models/aiq_v5.txt
+  aiq decode photo.aiq photo.png
+  aiq serve  (local browser app + /results/ website)
 
 
 TÜRKÇE
 
 Kurulum
-  - Windows: AIQ-Setup-windows-x64.exe'yi çalıştır (yönetici izni gerekmez).
+  - Windows: AIQ-Setup-windows-x64.exe'yi çalıştır (yönetici izni gerekmez; JPEG XL
+    kıyaslaması için resmi libjxl v0.13.0 cjxl/djxl paketle birlikte gelir).
     "Tanınmayan yayıncı" uyarısı çıkarsa: Ek bilgi -> Yine de çalıştır.
-  - macOS:   AIQ-macos.dmg'yi aç, AIQ'yu Uygulamalar (Applications) klasörüne sürükle.
-    İlk açılışta uyarı çıkar (uygulama henüz imzalı değil): Sistem Ayarları ->
-    Gizlilik ve Güvenlik -> "Yine de Aç". Ya da Terminal'de:
-    xattr -dr com.apple.quarantine /Applications/AIQ.app
-  - Linux:   aiq-linux-x64.tar.gz'yi aç ve şunu çalıştır:  sh install.sh
+  - macOS:   AIQ-macos.dmg'yi aç, AIQ'yu Uygulamalar (Applications) klasörüne sürükle
+    (Apple silicon + Intel evrensel paket, dahili libjxl v0.13.0). İlk açılışta:
+    Sistem Ayarları -> Gizlilik ve Güvenlik -> "Yine de Aç"
+    (veya Terminal'de: xattr -dr com.apple.quarantine /Applications/AIQ.app).
+  - Linux:   aiq-linux-x64.tar.gz'yi aç ve çalıştır: sh install.sh
+    (JPEG XL kıyaslaması için libjxl kur veya AIQ_JXL_BIN ortam değişkenini ayarla.)
 
-Kullanım
-  - Herhangi bir .aiq dosyasına çift tıkla: AIQ'da açılır.
-  - AIQ'yu başlat (Başlat menüsü / Uygulamalar / uygulama menüsü), pencereye bir fotoğraf
-    (PNG ya da JPG) sürükle ya da "Aç..." düğmesini kullan. AIQ hemen sıkıştırır.
-  - "Kalite", JPEG kalitesi gibi çalışır: AIQ, o kalitedeki bir JPEG kadar iyi görünen en
-    küçük dosyayı üretir. Alttaki çubuk iki boyutu da gösterir.
-  - "AIQ" / "Orijinal" görüntüyü değiştirir (ya da Boşluk tuşunu basılı tut). Fare
-    tekerleği ya da iki parmak: yakınlaştır. Sürükle: kaydır. Çift tık: pencereye sığdır.
-  - ".aiq kaydet..." sıkıştırılmış dosyayı, "PNG kaydet..." açılmış resmi kaydeder.
-  - Windows: PNG/JPG dosyasına sağ tık -> "AIQ ile sıkıştır".
+Kullanım (Masaüstü Uygulama ve Tarayıcı Uygulaması `aiq serve`)
+  - Herhangi bir .aiq dosyasına çift tıkla: doğrudan AIQ'da açılır.
+  - Bir fotoğraf (PNG/JPG) sürükle, "Aç..." ile seç ya da yerleşik 4K / Kodak örneklerinden tıkla.
+  - Kaliteyi seç (%10–100 veya hazır düğmeler: Web %70, Telefon %85, Yüksek %90, Neredeyse kayıpsız %95).
+  - Mod seç: "Aynı kalite, en küçük dosya" (SSIM veya PSNR eşitlemesi) ya da "Aynı boyut, en iyi kalite".
+  - Arama hızı: Çok hızlı (tek atış ≈160 örnek parça), Hızlı veya Tam arama.
+  - Renk modu: Standart (4:2:0) ya da Tam renk (4:4:4 — keskin renkli yazı ve grafikler için).
+  - Karşılaştır: JPEG veya JPEG XL (Windows/macOS'ta dahili gelir).
+  - "Oluştur" düğmesine (veya Enter) basarak sıkıştır ve karşılaştır.
+  - Görünümler: Referans <-> AI, Orijinal <-> AI veya "AI'nın kararları" (8 renkli blok
+    karar haritası + fotoğraf şeffaflık kaydırıcısı). Boşluk tuşunu basılı tutunca orijinal
+    görünür. Tekerlek/iki parmak yakınlaştırır, sürükleme gezdirir, çift tık sığdırır.
+  - Tarayıcı uygulamasında (`aiq serve`) üst çubuktan Sonuçlar (/results/) ve etkileşimli
+    "Nasıl çalışır" (/results/nasil-calisir.html) sayfalarına geçebilirsin.
 
-Her şey kendi bilgisayarında çalışır, fotoğraflar hiçbir yere gönderilmez.
+Her şey tamamen kendi bilgisayarında çalışır, fotoğraflar hiçbir yere gönderilmez.

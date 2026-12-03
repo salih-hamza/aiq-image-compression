@@ -1,0 +1,168 @@
+{
+  "datasets": "kodak24+clic102",
+  "qualities": "10,25,40,55,70,82,90,95,98",
+  "models": {
+    "aiq_v5": {
+      "model_file": "models/aiq_v5.txt",
+      "samples": 827186,
+      "regret_bits_per_block": 1.313,
+      "oracle_agree_pct": 85.1,
+      "best_fixed": {
+        "mode": 7,
+        "regret": 11.09,
+        "agree_pct": 59.4
+      },
+      "fixed_baselines": [
+        {
+          "mode": 0,
+          "regret": 60.227,
+          "agree_pct": 0.3
+        },
+        {
+          "mode": 1,
+          "regret": 46.754,
+          "agree_pct": 0.6
+        },
+        {
+          "mode": 2,
+          "regret": 37.999,
+          "agree_pct": 1.2
+        },
+        {
+          "mode": 3,
+          "regret": 29.633,
+          "agree_pct": 2.3
+        },
+        {
+          "mode": 4,
+          "regret": 22.177,
+          "agree_pct": 5.2
+        },
+        {
+          "mode": 5,
+          "regret": 17.645,
+          "agree_pct": 10.1
+        },
+        {
+          "mode": 6,
+          "regret": 14.761,
+          "agree_pct": 20.7
+        },
+        {
+          "mode": 7,
+          "regret": 11.09,
+          "agree_pct": 59.4
+        }
+      ],
+      "raw": "827186 samples\n  always mode 0: regret 60.227 bits/block, agrees with oracle 0.3%\n  always mode 1: regret 46.754 bits/block, agrees with oracle 0.6%\n  always mode 2: regret 37.999 bits/block, agrees with oracle 1.2%\n  always mode 3: regret 29.633 bits/block, agrees with oracle 2.3%\n  always mode 4: regret 22.177 bits/block, agrees with oracle 5.2%\n  always mode 5: regret 17.645 bits/block, agrees with oracle 10.1%\n  always mode 6: regret 14.761 bits/block, agrees with oracle 20.7%\n  always mode 7: regret 11.090 bits/block, agrees with oracle 59.4%\n  model: regret 1.313 bits/block, agrees with oracle 85.1%"
+    },
+    "aiq_v4": {
+      "model_file": "models/aiq_v4.txt",
+      "samples": 827186,
+      "regret_bits_per_block": 11.356,
+      "oracle_agree_pct": 78.6,
+      "best_fixed": {
+        "mode": 2,
+        "regret": 39.574,
+        "agree_pct": 3.1
+      },
+      "fixed_baselines": [
+        {
+          "mode": 0,
+          "regret": 43.453,
+          "agree_pct": 7.9
+        },
+        {
+          "mode": 1,
+          "regret": 41.195,
+          "agree_pct": 3.1
+        },
+        {
+          "mode": 2,
+          "regret": 39.574,
+          "agree_pct": 3.1
+        },
+        {
+          "mode": 3,
+          "regret": 41.405,
+          "agree_pct": 3.3
+        },
+        {
+          "mode": 4,
+          "regret": 48.038,
+          "agree_pct": 4.3
+        },
+        {
+          "mode": 5,
+          "regret": 59.017,
+          "agree_pct": 7.2
+        },
+        {
+          "mode": 6,
+          "regret": 75.951,
+          "agree_pct": 13.6
+        },
+        {
+          "mode": 7,
+          "regret": 93.595,
+          "agree_pct": 57.5
+        }
+      ],
+      "raw": "827186 samples\n  always mode 0: regret 43.453 bits/block, agrees with oracle 7.9%\n  always mode 1: regret 41.195 bits/block, agrees with oracle 3.1%\n  always mode 2: regret 39.574 bits/block, agrees with oracle 3.1%\n  always mode 3: regret 41.405 bits/block, agrees with oracle 3.3%\n  always mode 4: regret 48.038 bits/block, agrees with oracle 4.3%\n  always mode 5: regret 59.017 bits/block, agrees with oracle 7.2%\n  always mode 6: regret 75.951 bits/block, agrees with oracle 13.6%\n  always mode 7: regret 93.595 bits/block, agrees with oracle 57.5%\n  model: regret 11.356 bits/block, agrees with oracle 78.6%"
+    },
+    "aiq_v3": {
+      "model_file": "models/aiq_v3.txt",
+      "samples": 828553,
+      "regret_bits_per_block": 3.081,
+      "oracle_agree_pct": 82.1,
+      "best_fixed": {
+        "mode": 5,
+        "regret": 29.642,
+        "agree_pct": 9.4
+      },
+      "fixed_baselines": [
+        {
+          "mode": 0,
+          "regret": 95.42,
+          "agree_pct": 0.7
+        },
+        {
+          "mode": 1,
+          "regret": 75.361,
+          "agree_pct": 1.1
+        },
+        {
+          "mode": 2,
+          "regret": 61.831,
+          "agree_pct": 2.3
+        },
+        {
+          "mode": 3,
+          "regret": 46.489,
+          "agree_pct": 3.7
+        },
+        {
+          "mode": 4,
+          "regret": 35.67,
+          "agree_pct": 6.1
+        },
+        {
+          "mode": 5,
+          "regret": 29.642,
+          "agree_pct": 9.4
+        },
+        {
+          "mode": 6,
+          "regret": 30.442,
+          "agree_pct": 17.3
+        },
+        {
+          "mode": 7,
+          "regret": 36.339,
+          "agree_pct": 59.4
+        }
+      ],
+      "raw": "828553 samples\n  always mode 0: regret 95.420 bits/block, agrees with oracle 0.7%\n  always mode 1: regret 75.361 bits/block, agrees with oracle 1.1%\n  always mode 2: regret 61.831 bits/block, agrees with oracle 2.3%\n  always mode 3: regret 46.489 bits/block, agrees with oracle 3.7%\n  always mode 4: regret 35.670 bits/block, agrees with oracle 6.1%\n  always mode 5: regret 29.642 bits/block, agrees with oracle 9.4%\n  always mode 6: regret 30.442 bits/block, agrees with oracle 17.3%\n  always mode 7: regret 36.339 bits/block, agrees with oracle 59.4%\n  model: regret 3.081 bits/block, agrees with oracle 82.1%"
+    }
+  }
+}

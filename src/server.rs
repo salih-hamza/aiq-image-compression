@@ -15,30 +15,33 @@ use tiny_http::{Header, Method, Response, Server};
 
 const PAGE: &str = include_str!("../app/index.html");
 
-/// The archived results website (docs/archive/site), compiled in and served under /results/.
+/// The v0.9 results website (docs/site), compiled in and served under /results/.
 const SITE: &[(&str, &[u8], &str)] = &[
-    ("index.html", include_bytes!("../docs/archive/site/index.html"), "text/html; charset=utf-8"),
-    ("idea.html", include_bytes!("../docs/archive/site/idea.html"), "text/html; charset=utf-8"),
-    ("learn.html", include_bytes!("../docs/archive/site/learn.html"), "text/html; charset=utf-8"),
+    ("index.html", include_bytes!("../docs/site/index.html"), "text/html; charset=utf-8"),
+    ("idea.html", include_bytes!("../docs/site/idea.html"), "text/html; charset=utf-8"),
+    ("learn.html", include_bytes!("../docs/site/learn.html"), "text/html; charset=utf-8"),
     ("nasil-calisir.html", include_bytes!("../docs/nasil-calisir.html"), "text/html; charset=utf-8"),
-    ("site.css", include_bytes!("../docs/archive/site/site.css"), "text/css; charset=utf-8"),
-    ("fonts/sans-latin.woff2", include_bytes!("../docs/archive/site/fonts/sans-latin.woff2"), "font/woff2"),
-    ("fonts/sans-latin-ext.woff2", include_bytes!("../docs/archive/site/fonts/sans-latin-ext.woff2"), "font/woff2"),
-    ("fonts/serif-latin.woff2", include_bytes!("../docs/archive/site/fonts/serif-latin.woff2"), "font/woff2"),
-    ("fonts/serif-latin-ext.woff2", include_bytes!("../docs/archive/site/fonts/serif-latin-ext.woff2"), "font/woff2"),
-    ("results.js", include_bytes!("../docs/archive/site/results.js"), "application/javascript; charset=utf-8"),
-    ("v05.js", include_bytes!("../docs/archive/site/v05.js"), "application/javascript; charset=utf-8"),
-    ("jxl.js", include_bytes!("../docs/archive/site/jxl.js"), "application/javascript; charset=utf-8"),
-    ("final.js", include_bytes!("../docs/archive/site/final.js"), "application/javascript; charset=utf-8"),
-    ("pics/pics.js", include_bytes!("../docs/archive/site/pics/pics.js"), "application/javascript; charset=utf-8"),
-    ("pics/kodim03_orig.png", include_bytes!("../docs/archive/site/pics/kodim03_orig.png"), "image/png"),
-    ("pics/kodim03_jpeg.png", include_bytes!("../docs/archive/site/pics/kodim03_jpeg.png"), "image/png"),
-    ("pics/kodim03_ai_same_quality.png", include_bytes!("../docs/archive/site/pics/kodim03_ai_same_quality.png"), "image/png"),
-    ("pics/kodim03_ai_same_size.png", include_bytes!("../docs/archive/site/pics/kodim03_ai_same_size.png"), "image/png"),
-    ("pics/kodim23_orig.png", include_bytes!("../docs/archive/site/pics/kodim23_orig.png"), "image/png"),
-    ("pics/kodim23_jpeg.png", include_bytes!("../docs/archive/site/pics/kodim23_jpeg.png"), "image/png"),
-    ("pics/kodim23_ai_same_quality.png", include_bytes!("../docs/archive/site/pics/kodim23_ai_same_quality.png"), "image/png"),
-    ("pics/kodim23_ai_same_size.png", include_bytes!("../docs/archive/site/pics/kodim23_ai_same_size.png"), "image/png"),
+    ("site.css", include_bytes!("../docs/site/site.css"), "text/css; charset=utf-8"),
+    ("fonts/sans-latin.woff2", include_bytes!("../docs/site/fonts/sans-latin.woff2"), "font/woff2"),
+    ("fonts/sans-latin-ext.woff2", include_bytes!("../docs/site/fonts/sans-latin-ext.woff2"), "font/woff2"),
+    ("fonts/serif-latin.woff2", include_bytes!("../docs/site/fonts/serif-latin.woff2"), "font/woff2"),
+    ("fonts/serif-latin-ext.woff2", include_bytes!("../docs/site/fonts/serif-latin-ext.woff2"), "font/woff2"),
+    ("v09_data.js", include_bytes!("../docs/site/v09_data.js"), "application/javascript; charset=utf-8"),
+    ("pics/pics.js", include_bytes!("../docs/site/pics/pics.js"), "application/javascript; charset=utf-8"),
+    ("pics/kodim03_orig.png", include_bytes!("../docs/site/pics/kodim03_orig.png"), "image/png"),
+    ("pics/kodim03_jpeg.png", include_bytes!("../docs/site/pics/kodim03_jpeg.png"), "image/png"),
+    ("pics/kodim03_ai_same_quality.png", include_bytes!("../docs/site/pics/kodim03_ai_same_quality.png"), "image/png"),
+    ("pics/kodim03_ai_same_size.png", include_bytes!("../docs/site/pics/kodim03_ai_same_size.png"), "image/png"),
+    ("pics/kodim03_ai_map.png", include_bytes!("../docs/site/pics/kodim03_ai_map.png"), "image/png"),
+    ("pics/kodim03_jxl_same_quality.png", include_bytes!("../docs/site/pics/kodim03_jxl_same_quality.png"), "image/png"),
+    ("pics/kodim03_jxl_same_size.png", include_bytes!("../docs/site/pics/kodim03_jxl_same_size.png"), "image/png"),
+    ("pics/kodim23_orig.png", include_bytes!("../docs/site/pics/kodim23_orig.png"), "image/png"),
+    ("pics/kodim23_jpeg.png", include_bytes!("../docs/site/pics/kodim23_jpeg.png"), "image/png"),
+    ("pics/kodim23_ai_same_quality.png", include_bytes!("../docs/site/pics/kodim23_ai_same_quality.png"), "image/png"),
+    ("pics/kodim23_ai_same_size.png", include_bytes!("../docs/site/pics/kodim23_ai_same_size.png"), "image/png"),
+    ("pics/kodim23_ai_map.png", include_bytes!("../docs/site/pics/kodim23_ai_map.png"), "image/png"),
+    ("pics/kodim23_jxl_same_quality.png", include_bytes!("../docs/site/pics/kodim23_jxl_same_quality.png"), "image/png"),
+    ("pics/kodim23_jxl_same_size.png", include_bytes!("../docs/site/pics/kodim23_jxl_same_size.png"), "image/png"),
 ];
 /// Sample photos (Kodak, free to use) so the app can be tried without one's own photo.
 const SAMPLES: &[(&str, &[u8])] = &[
@@ -651,20 +654,17 @@ fn encode_reference(id: &str, img: &RgbImage, q: u8) -> Result<RefOut, String> {
     }
 }
 
-// Starting points for the probe search: for every reference quality (index) the AIQ setting
-// whose AVERAGE quality equals the reference's, read off the measured mean curves (JPEG: CLIC
-// 2020 valid, 102 photos; JPEG XL: Kodak, 24 photos; AIQ v0.7 with gradient restoration and fine
-// DC, work\v07d_*.json). Single photos differ from the
-// average by up to ~15 settings, so these only seed the search (or, in the hidden "table" test
-// mode, are used as they are). JPEG XL rows are local only (not for the public repository).
+// Starting points for the probe search: for every reference quality (index) the AIQ v0.9
+// (aiq_v5) setting whose mean quality equals the reference's, generated by
+// scripts/build_site_data.py from CLIC 2020 (100), Kodak 24, Tecnick 40 (final test).
 /// JPEG vs AIQ by SSIM: index = reference quality, value = AIQ setting
-const CAL_JPEG_SSIM: [u8; 101] = [1, 12, 12, 12, 12, 12, 15, 17, 20, 22, 26, 27, 29, 31, 33, 35, 37, 39, 41, 43, 46, 47, 48, 50, 51, 53, 54, 55, 56, 58, 59, 59, 60, 61, 62, 63, 63, 64, 65, 66, 66, 67, 67, 68, 68, 69, 69, 69, 70, 70, 71, 71, 71, 72, 72, 73, 73, 74, 74, 75, 75, 76, 76, 76, 77, 77, 78, 78, 79, 79, 79, 80, 80, 81, 81, 81, 82, 83, 83, 83, 84, 84, 85, 85, 86, 87, 87, 87, 88, 89, 89, 90, 91, 91, 92, 93, 94, 95, 96, 100, 100];
+const CAL_JPEG_SSIM: [u8; 101] = [1, 14, 14, 14, 14, 14, 17, 20, 24, 27, 32, 35, 38, 41, 44, 47, 50, 53, 56, 58, 61, 62, 64, 66, 67, 68, 69, 70, 72, 73, 74, 75, 75, 76, 77, 77, 78, 78, 79, 79, 80, 80, 81, 81, 81, 82, 82, 82, 83, 83, 83, 84, 84, 84, 84, 85, 85, 85, 86, 86, 86, 86, 87, 87, 87, 88, 88, 88, 89, 89, 89, 89, 90, 90, 90, 90, 91, 91, 91, 92, 92, 92, 93, 93, 93, 94, 94, 94, 95, 95, 95, 96, 96, 97, 97, 97, 98, 98, 99, 99, 99];
 /// JPEG vs AIQ by PSNR: index = reference quality, value = AIQ setting
-const CAL_JPEG_PSNR: [u8; 101] = [1, 10, 10, 10, 10, 10, 13, 16, 18, 21, 25, 26, 28, 30, 31, 34, 36, 38, 40, 43, 45, 47, 48, 49, 51, 52, 54, 55, 56, 58, 59, 60, 61, 61, 62, 63, 64, 65, 65, 66, 67, 67, 68, 68, 68, 69, 69, 70, 70, 71, 71, 71, 72, 72, 73, 73, 74, 74, 75, 75, 76, 76, 76, 77, 77, 77, 78, 78, 79, 79, 80, 80, 81, 81, 82, 82, 83, 83, 84, 84, 85, 85, 86, 86, 87, 87, 88, 88, 89, 90, 90, 91, 92, 92, 93, 94, 95, 95, 96, 97, 97];
+const CAL_JPEG_PSNR: [u8; 101] = [1, 10, 10, 10, 10, 10, 12, 15, 18, 21, 25, 28, 30, 33, 35, 38, 41, 44, 46, 49, 52, 54, 56, 58, 59, 61, 62, 63, 65, 66, 67, 68, 69, 70, 71, 71, 72, 73, 74, 74, 75, 75, 76, 76, 77, 77, 78, 78, 78, 79, 79, 79, 80, 80, 81, 81, 81, 82, 82, 82, 83, 83, 83, 84, 84, 84, 85, 85, 86, 86, 86, 87, 87, 87, 87, 88, 88, 88, 89, 89, 90, 90, 90, 91, 91, 91, 92, 92, 93, 93, 94, 94, 95, 95, 96, 96, 97, 97, 98, 98, 98];
 /// JXL vs AIQ by SSIM: index = reference quality, value = AIQ setting
-const CAL_JXL_SSIM: [u8; 101] = [1, 24, 24, 24, 24, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 51, 52, 52, 53, 53, 54, 54, 55, 55, 56, 56, 57, 57, 57, 58, 59, 59, 60, 60, 61, 61, 62, 62, 63, 64, 64, 65, 66, 66, 67, 67, 68, 69, 69, 70, 71, 71, 72, 73, 74, 75, 76, 76, 77, 78, 79, 79, 80, 81, 82, 83, 83, 84, 85, 86, 87, 87, 88, 89, 89, 90, 91, 92, 93, 94, 94, 95, 96, 98, 98];
+const CAL_JXL_SSIM: [u8; 101] = [1, 32, 32, 32, 32, 32, 34, 35, 36, 38, 39, 41, 43, 45, 47, 50, 51, 53, 55, 56, 58, 60, 61, 63, 64, 66, 67, 68, 68, 69, 70, 71, 71, 72, 72, 72, 73, 73, 74, 74, 75, 75, 76, 76, 76, 77, 77, 78, 78, 79, 79, 80, 80, 80, 81, 81, 82, 82, 82, 83, 83, 84, 84, 84, 85, 85, 86, 86, 87, 87, 88, 88, 89, 89, 89, 90, 90, 91, 91, 92, 92, 92, 93, 93, 94, 94, 95, 95, 95, 96, 96, 96, 97, 97, 97, 98, 98, 98, 99, 99, 99];
 /// JXL vs AIQ by PSNR: index = reference quality, value = AIQ setting
-const CAL_JXL_PSNR: [u8; 101] = [1, 25, 25, 25, 25, 25, 25, 26, 26, 27, 28, 28, 29, 30, 30, 31, 33, 35, 38, 40, 43, 44, 45, 47, 48, 50, 51, 52, 52, 53, 54, 55, 55, 56, 56, 57, 57, 57, 58, 58, 59, 59, 60, 60, 61, 61, 62, 62, 63, 64, 64, 65, 65, 66, 66, 67, 67, 68, 69, 69, 70, 71, 71, 72, 72, 73, 74, 75, 76, 76, 77, 78, 78, 79, 79, 80, 81, 82, 82, 83, 84, 84, 85, 86, 87, 87, 88, 89, 90, 90, 91, 92, 93, 93, 94, 95, 96, 97, 100, 100, 100];
+const CAL_JXL_PSNR: [u8; 101] = [1, 29, 29, 29, 29, 29, 30, 31, 32, 33, 34, 35, 37, 38, 40, 41, 44, 47, 49, 52, 55, 57, 58, 60, 61, 63, 64, 65, 66, 67, 67, 68, 68, 69, 69, 70, 70, 70, 71, 71, 72, 72, 73, 73, 74, 74, 75, 75, 76, 76, 77, 77, 78, 78, 79, 79, 79, 80, 80, 81, 81, 82, 82, 83, 83, 84, 84, 85, 85, 86, 86, 86, 87, 87, 88, 88, 88, 89, 89, 90, 90, 91, 91, 92, 92, 93, 93, 94, 94, 95, 95, 96, 96, 97, 97, 98, 98, 99, 99, 99, 99];
 
 /// Starting setting for the probe search (see the CAL_ tables); None for other reference codecs.
 fn calibrated(refc: &str, by_psnr: bool, jq: u8) -> Option<u8> {
@@ -1566,7 +1566,7 @@ pub fn probe_q_size(img: &RgbImage, refc: &str, jq: u8, cfg: &Config, strat: &St
 /// CLIC + Kodak): where the sample searches start, so they usually end after one round.
 fn typical_q(jq: u8) -> u8 {
     const JQ: [f32; 19] = [10., 15., 20., 25., 30., 35., 40., 45., 50., 55., 60., 65., 70., 75., 80., 85., 90., 95., 100.];
-    const AQ: [f32; 19] = [28., 43., 55., 63., 69., 72., 75., 77., 78., 80., 81., 82., 84., 86., 88., 90., 93., 96., 100.];
+    const AQ: [f32; 19] = [32., 47., 61., 68., 74., 77., 80., 82., 83., 85., 86., 88., 89., 90., 92., 94., 95., 97., 99.];
     let x = (jq as f32).clamp(10.0, 100.0);
     let i = JQ.iter().rposition(|&v| v <= x).unwrap_or(0).min(JQ.len() - 2);
     let t = (x - JQ[i]) / (JQ[i + 1] - JQ[i]);

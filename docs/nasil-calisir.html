@@ -242,8 +242,8 @@ footer { margin-top: 5em; padding-top: 1.4em; border-top: 1px solid var(--line);
 </head>
 <body>
 <header class="top"><div class="in">
-  <a class="logo" href="#ust"><svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="11" height="11" rx="3" fill="#286eff"/><rect x="14" y="1" width="11" height="11" rx="3" fill="#28c850"/><rect x="1" y="14" width="11" height="11" rx="3" fill="#fad21e"/><rect x="14" y="14" width="11" height="11" rx="3" fill="#aa28a0"/></svg>AIQ'nun içi</a>
-  <nav class="links" aria-label="Kısayollar"><a href="#dct">DCT</a><a href="#ai">Yapay zekâ</a><a href="#entropi">Entropi</a><a href="#tablo">Karşılaştırma</a><a href="#secenek">Seçenekler</a><a href="#alternatif">Alternatifler</a></nav>
+  <a class="logo" href="#ust"><svg viewBox="0 0 26 26" aria-hidden="true"><rect x="1" y="1" width="11" height="11" rx="3" fill="#286eff"/><rect x="14" y="1" width="11" height="11" rx="3" fill="#28c850"/><rect x="1" y="14" width="11" height="11" rx="3" fill="#fad21e"/><rect x="14" y="14" width="11" height="11" rx="3" fill="#aa28a0"/></svg>AIQ v0.9 · İçi</a>
+  <nav class="links" id="site-nav" aria-label="Sayfalar"><a id="nav-app" href="/" style="display:none">Uygulama</a><a id="nav-res" href="site/index.html">Sonuçlar</a><a id="nav-idea" href="site/idea.html">Fikir · JXL</a><a id="nav-learn" href="site/learn.html">Öğren</a><a href="#tablo">Tablo</a></nav>
   <button id="theme" class="icon-btn" type="button" aria-label="Açık / koyu tema"><svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg><svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/></svg></button>
 </div></header>
 <div class="wrap">
@@ -506,8 +506,8 @@ seçim = argmax(çıkış)</div>
 <div class="eq">J = D + λ · R
 <span class="c">λ küçükse kaliteye, büyükse küçük dosyaya öncelik verilir</span>
 AIQ:  D = 0,55 · SSIM kaybı + 0,45 · SSE        <span class="c">(AIQ_MIX = 0,45)</span>
-      λ ∝ adım^0,75                           <span class="c">(AIQ_LAM_POW = 0,75)</span></div>
-<p>Sadece SSIM'e bakan bir öğretmen düz alanlarda hatalar bırakıyordu; kare hata (SSE) ile karıştırmak bunu düzeltti. λ'nın adımla 0,75 üssüyle büyümesi ise yüksek kalitede %5–7 kazanç getirdi.</p>
+      λ ∝ (ortalama adım²)^0,75 = adım^1,5      <span class="c">(AIQ_LAM_POW = 0,75; q50'de normalize)</span></div>
+<p>Sadece SSIM'e bakan bir öğretmen düz alanlarda hatalar bırakıyordu; kare hata (SSE) ile karıştırmak bunu düzeltti. λ'nın ortalama kare adımın 0,75 üssüyle (adım^1,5) büyümesi ise yüksek kalitede %5–7 kazanç getirdi.</p>
 <div class="demo" id="demo-rd">
   <h3>Deney: λ değiştikçe seçim nasıl değişir?</h3>
   <p class="hint">DCT laboratuvarındaki blok, 8 niceleme gücüyle sıkıştırılıyor. Her nokta bir güç: sağa gittikçe daha çok bit, aşağı indikçe daha az hata. λ'yı değiştirin; yeşil halka J'yi en küçük yapan seçimi gösterir (bit sayısı kaba bir tahmindir).</p>
@@ -621,7 +621,7 @@ SSIM = [(2μₓμᵧ + C₁)(2σₓᵧ + C₂)] / [(μₓ² + μᵧ² + C₁)(σ
 </ul>
 <h3>BD-rate: iki eğriyi tek sayıyla karşılaştırmak</h3>
 <p>Bir kodlayıcı tek bir noktayla değil, kalite ayarı değiştikçe çizdiği "dosya boyutu – kalite" eğrisiyle tanımlanır. <strong>Bjøntegaard delta rate</strong> (BD-rate), iki eğri arasındaki ortalama dosya boyutu farkını verir: aynı kalite aralığında, log(bit) üzerinden iki eğrinin arasındaki alan. −%10, "aynı kalitede ortalama %10 daha küçük dosya" demektir.</p>
-<div class="note"><b>AIQ'nun sonuçları</b> (JPEG XL'a göre BD-rate; PSNR-YUV / PSNR-RGB / SSIM / SSIMULACRA2): Kodak −1,8 / −8,5 / −5,6 / −15,6 % · Tecnick (eğitimde hiç kullanılmadı) −12,9 / −24,3 / −8,7 / −4,9 % · CLIC −1,9 / −9,8 / −3,7 / −12,6 %. JPEG'e göre dosyalar %34–61 daha küçük. Her dosyanın çözücüde bit-bit aynı açıldığı doğrulandı.</div>
+<div class="note"><b>AIQ v0.9'un sonuçları</b> (JPEG XL v0.13.0'a göre BD-rate; PSNR-YUV / PSNR-RGB / SSIM / SSIMULACRA2): Tecnick 40 (hiç görülmedi) −12,9 / −24,3 / −8,7 / −4,9 % · CLIC 100 (15 kalite, hiç görülmedi) −1,2 / −8,4 / −7,2 / −14,0 % · 6× 4K −9,6 / −18,0 / −9,5 / −10,8 % · Kodak 24 −1,8 / −8,5 / −5,6 / −15,6 %. JPEG'e göre dosyalar %29–64 daha küçük; 827.186 görülmemiş blokta oracle uyumu %85,1 (pişmanlık 1,313 bit/blok). Her dosyanın çözücüde bit-bit aynı açıldığı <code>--verify</code> ile doğrulandı.</div>
 
 <h2 id="ogrenilmis">Uçtan uca öğrenen kodlayıcılar</h2>
 <div class="where"><span class="tag t-no">AIQ'da yok</span><span class="tag c-ml">JPEG AI · araştırma kodlayıcıları (Ballé ve ark.)</span></div>
@@ -659,7 +659,7 @@ SSIM = [(2μₓμᵧ + C₁)(2σₓᵧ + C₂)] / [(μₓ² + μᵧ² + C₁)(σ
 <div class="opt"><div><h3>Arama</h3><div class="mock"><span class="on">Çok hızlı</span><span class="">Hızlı</span><span class="">Tam arama</span></div></div><div><p>Doğru AIQ kalitesini bulmanın üç yolu. <b>Çok hızlı:</b> fotoğraftan ≈160 küçük örnek parça alınır, ayar onlarda bulunur ve fotoğraf bir kez sıkıştırılır (ortalama 1,13 tam sıkıştırma, dosya kesin aramaya göre ≈%1,3 büyük). <b>Hızlı:</b> daha büyük örnek parçalarda birkaç tur yapılır, sonradan düzeltilmez. <b>Tam arama:</b> önce örnekte, sonra bütün fotoğrafta kesin sonuca kadar aranır.</p><p class="when"><b>Ne zaman hangisi:</b> günlük kullanımda çok hızlı (12 MP'lik fotoğraf 2 çekirdekte ≈3 sn, tam aramada ≈14 sn). Ölçüm ya da makale için kesin sonuç gerekiyorsa tam arama. Not: çok hızlı arama yalnızca SSIM ile çalışır; PSNR seçilince hızlı aramaya geçer.</p></div></div>
 <div class="opt"><div><h3>Eşitle</h3><div class="mock"><span class="on">SSIM</span><span class="">PSNR</span></div></div><div><p>Yalnızca "Aynı kalite" modunda görünür; hedefin neye göre ölçüleceğini belirler. <b>SSIM:</b> parlaklık ve iki renk kanalında yapısal benzerlik; göze daha yakın. <b>PSNR:</b> düz piksel hatası; her piksel farkı eşit sayılır.</p><p class="when"><b>Ne zaman hangisi:</b> fotoğrafın göze nasıl göründüğü önemliyse SSIM (varsayılan). Bir mühendislik tablosunda PSNR ile karşılaştırma isteniyorsa PSNR. Aynı fotoğrafta iki ölçüt farklı kazanç gösterebilir; bu normaldir.</p></div></div>
 <div class="opt"><div><h3>Renk</h3><div class="mock"><span class="on">Standart (4:2:0)</span><span class="">Tam renk (4:4:4)</span></div></div><div><p><b>4:2:0:</b> renk kanalları yatayda ve dikeyde yarı çözünürlükte; dosya küçük (AIQ ayrıca 4:2:0'da renk 32×32 bloklarını kapatarak küçük renk lekelerini korur). <b>4:4:4:</b> renk çözünürlüğü hiç düşürülmez; ham örnek sayısı RGB ile aynıdır (piksel başına 3), ama YCbCr ayrımı, renk nicelemesi, CfL ve 32×32 renk blokları sayesinde sıkıştırılmış dosya RGB'den çok küçüktür — 4:2:0'a göre yalnızca biraz büyür. (Arada bir de <b>4:2:2</b> var: yalnızca yatayda yarı; AIQ'da yok, yayıncılıkta yaygın.)</p><p class="when"><b>Ne zaman hangisi:</b> doğa, insan ve manzara fotoğraflarında 4:2:0 neredeyse her zaman yeterli. Kırmızı yazı, logo, ekran görüntüsü, ince renkli çizgiler ya da çok doygun renkler varsa 4:4:4. Yukarıdaki renk deneyinde üçünü yan yana karşılaştırabilirsin.</p></div></div>
-<div class="opt"><div><h3>Karşılaştır</h3><div class="mock"><span class="on">JPEG</span><span class="">JPEG XL</span></div></div><div><p>AIQ'nun hangi formatla yarışacağı. JPEG XL seçeneği, bilgisayarda resmî <code>cjxl</code>/<code>djxl</code> araçları varsa görünür (<code>AIQ_JXL_BIN</code> ortam değişkeni).</p><p class="when"><b>Ne zaman hangisi:</b> günlük kullanımda JPEG (herkesin cihazında açılan format). AIQ'nun en güçlü rakiple kıyasını görmek için JPEG XL.</p></div></div>
+<div class="opt"><div><h3>Karşılaştır</h3><div class="mock"><span class="on">JPEG</span><span class="">JPEG XL</span></div></div><div><p>AIQ'nun hangi formatla yarışacağı. Windows ve macOS sürümlerinde resmî <code>cjxl</code>/<code>djxl</code> (libjxl v0.13.0) araçları paketle birlikte gelir; Linux'ta veya özel kurulumda <code>AIQ_JXL_BIN</code> ortam değişkeni kullanılabilir.</p><p class="when"><b>Ne zaman hangisi:</b> günlük kullanımda JPEG (herkesin cihazında açılan format). AIQ'nun en güçlü rakiple kıyasını görmek için JPEG XL.</p></div></div>
 <div class="opt"><div><h3>Görünüm</h3><div class="mock"><span class="">JPEG ↔ AI</span><span class="">Orijinal ↔ AI</span><span class="on">AI'nın kararları</span></div></div><div><p>Ayırıcıyla iki görüntüyü yan yana karşılaştırırsın. <b>AI'nın kararları</b> her 8×8 bloğa seçilen gücü renkle gösterir; yanındaki <b>Fotoğraf %</b> kaydırıcısı arkadaki fotoğrafın ne kadar görüneceğini ayarlar. Boşluk tuşunu basılı tutunca AI yerine orijinal görünür; üstteki düğmeyle açık/koyu tema seçilir.</p><p class="when"><b>İpucu:</b> AIQ'nun nerede kazandığını anlamak için önce kararlar haritasına, sonra o bölgeye yakınlaşıp JPEG ↔ AI karşılaştırmasına bak.</p></div></div>
 <div class="opt"><div><h3>Uzmanlar için (komut satırı)</h3><div class="mock"><span class="">--444</span><span class="">--xyb</span><span class="">--no-cfl</span><span class="">--no-deblock</span><span class="">--no-epf</span><span class="">--no-grad</span></div></div><div><p>Uygulamada görünmeyen anahtarlar: <code>--xyb</code> (XYB renk uzayı), <code>--no-cfl</code> (CfL kapat), <code>--no-deblock</code>, <code>--no-epf</code>, <code>--no-grad</code> (çözücü filtrelerini kapatır), <code>--no-big</code> / <code>--no-big32</code> / <code>--no-dcfine</code> (büyük blokları ve ince DC'yi kapatır). Test için ortam değişkenleri: <code>AIQ_RDOQ</code>, <code>AIQ_MIX</code>, <code>AIQ_LAM_POW</code>, <code>AIQ_CHROMA_CAP</code>, <code>AIQ_CHROMA_HQ</code>.</p><p class="when"><b>Ne işe yarar:</b> bir aracın katkısını ölçmek (ablasyon) için. Örneğin <code>--no-epf</code> ile ve onsuz sıkıştırıp farkına bakmak. Günlük kullanımda gerek yok.</p></div></div>
 </div>
@@ -709,9 +709,18 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const fmt = (v, d = 1) => v.toLocaleString('tr-TR', { minimumFractionDigits: d, maximumFractionDigits: d });
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
-/* theme */
+/* site nav paths (works both at /results/nasil-calisir.html and GitHub Pages /docs/nasil-calisir.html) */
+const inResults = location.pathname.includes('/results/');
+if (inResults) {
+  const na = $('#nav-app'); if (na) na.style.display = '';
+  $('#nav-res').href = 'index.html';
+  $('#nav-idea').href = 'idea.html';
+  $('#nav-learn').href = 'learn.html';
+}
+
+/* theme (synced with aiqTheme across all AIQ pages) */
 const root = document.documentElement, tb = $('#theme');
-const setTheme = (t, keep = true) => { root.dataset.theme = t; tb.setAttribute('aria-label', t === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'); if (keep) { try { localStorage.setItem('aiq-tema', t); } catch (e) {} } redrawAll(); };
+const setTheme = (t, keep = true) => { root.dataset.theme = t; tb.setAttribute('aria-label', t === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'); if (keep) { try { localStorage.setItem('aiqTheme', t); localStorage.setItem('aiq-tema', t); } catch (e) {} } redrawAll(); };
 tb.onclick = () => setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
 
 /* toc highlight */
@@ -1139,7 +1148,7 @@ function journeyDraw(now) {
         const col = ['#286eff', '#28bee6', '#28c850', '#a0d728', '#fad21e', '#fa8c1e', '#eb3228', '#aa28a0'][D.pick];
         c.strokeStyle = col; c.lineWidth = 4; c.strokeRect(x0 - 5, y0 - 5, size + 10, size + 10);
         c.fillStyle = col; c.beginPath(); c.arc(x0 + size + 6, y0 - 6, 17, 0, 7); c.fill();
-        c.fillStyle = '#fff'; c.font = '700 12px IBM Plex Mono, monospace'; c.textAlign = 'center'; c.fillText(fmt(SCALES[D.pick]), x0 + size + 6, y0 - 2);
+        c.fillStyle = (D.pick >= 1 && D.pick <= 5) ? '#0b1220' : '#fff'; c.font = '700 12px IBM Plex Mono, monospace'; c.textAlign = 'center'; c.fillText(fmt(SCALES[D.pick]), x0 + size + 6, y0 - 2);
       }
     }
     else if (i === 4) {
@@ -1188,7 +1197,7 @@ $('#pl-ac').addEventListener('click', () => {
 });
 
 function redrawAll() { drawBasis(); updDCT(); drawAC(); drawBlk(); drawWav(); if (!J.playing) journeyDraw(performance.now()); }
-let saved = null; try { saved = localStorage.getItem('aiq-tema'); } catch (e) {}
+let saved = null; try { saved = localStorage.getItem('aiqTheme') || localStorage.getItem('aiq-tema'); } catch (e) {}
 const qp = new URLSearchParams(location.search).get('tema');
 if (qp) saved = qp === 'koyu' ? 'dark' : 'light';
 setTheme(saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'), !!saved && !qp);
