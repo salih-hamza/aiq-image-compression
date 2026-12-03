@@ -41,6 +41,19 @@ jobs:
       - name: Test (decode an example from the command line)
         shell: bash
         run: ./target/release/aiq.exe decode examples/kodim23/aiq.aiq k23.png && test -s k23.png
+      - name: JPEG XL tools (official libjxl v0.13.0, x64 static)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.13.0 -R libjxl/libjxl --pattern jxl-x64-windows-static.zip -D jxl-dl
+          7z x -y -ojxl-dl jxl-dl/jxl-x64-windows-static.zip > /dev/null
+          mkdir -p jxl-win
+          cp jxl-dl/x64-windows-static/bin/cjxl.exe jxl-dl/x64-windows-static/bin/djxl.exe jxl-win/
+          cp jxl-dl/x64-windows-static/licenses/LICENSE.libjxl jxl-win/
+          ./jxl-win/cjxl.exe k23.png k23.jxl -q 80 -e 7
+          ./jxl-win/djxl.exe k23.jxl k23_dec.png
+          test -s k23.jxl && test -s k23_dec.png
       - name: Installer
         shell: pwsh
         run: |
@@ -51,8 +64,9 @@ jobs:
       - name: Portable zip
         shell: bash
         run: |
-          mkdir -p dist/aiq-windows-x64
+          mkdir -p dist/aiq-windows-x64/jxl
           cp target/release/aiq.exe README.md LICENSE docs/HOW_TO_USE.txt dist/aiq-windows-x64/
+          cp jxl-win/* dist/aiq-windows-x64/jxl/
           cp -r examples samples dist/aiq-windows-x64/
           cd dist && 7z a -bso0 aiq-windows-x64.zip aiq-windows-x64
       - name: UI test (install, open an .aiq by its file type, screenshot)

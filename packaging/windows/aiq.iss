@@ -48,6 +48,8 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\docs\HOW_TO_USE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\examples\*"; DestDir: "{app}\examples"; Flags: ignoreversion recursesubdirs
 Source: "..\..\samples\*"; DestDir: "{app}\samples"; Flags: ignoreversion recursesubdirs
+; JPEG XL tools (official libjxl v0.13.0, downloaded by release.yml) for the JPEG XL comparison
+Source: "..\..\jxl-win\*"; DestDir: "{app}\jxl"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\AIQ"; Filename: "{app}\aiq.exe"
